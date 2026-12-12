@@ -225,7 +225,11 @@ const renderAuth = (auth) => {
         if (auth.skipLogin) {
             lines.push(row('logon', 'skipped (--skip-login)'));
         } else if (auth.logonUser) {
-            lines.push(row('logon user', `${auth.logonUser.directory}\\${auth.logonUser.userId}`));
+            // `session` signs in with no password (issue #1259); say so beside the user.
+            const method = auth.loginMethod === 'session' ? ' (session)' : '';
+            lines.push(
+                row('logon user', `${auth.logonUser.directory}\\${auth.logonUser.userId}${method}`)
+            );
         }
 
         return lines;

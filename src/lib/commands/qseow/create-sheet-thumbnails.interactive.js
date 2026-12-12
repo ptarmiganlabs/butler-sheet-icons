@@ -3,6 +3,7 @@ import { qseowVerifyContentLibraryExists } from '../../qseow/qseow-contentlibrar
 import { listAppsByTag, listAllApps } from '../../qseow/qseow-app-lookup.js';
 import { qseowCreateThumbnails } from '../../qseow/qseow-create-thumbnails.js';
 import {
+    QSEOW_LOGIN_METHODS,
     QSEOW_LOGON_CREDENTIALS,
     suppliedCredentials,
     describeCredentials,
@@ -51,6 +52,7 @@ const CONNECTION_KEYS = [
     'apiuserdir',
     'apiuserid',
     'skipLogin',
+    'loginMethod',
     ...QSEOW_LOGON_KEYS,
 ];
 
@@ -95,6 +97,88 @@ const SECTIONS = [
     ['Sheet filtering', [FILTERING, ...SHEET_FILTER_KEYS]],
     ['Advanced', [ADVANCED, ...ADVANCED_KEYS]],
 ];
+
+/**
+ * Ask how the browser signs in, and no password when the answer needs none (issue #1259).
+ *
+ * Only asked when the virtual proxy does not sign the browser in by itself: a yes to the
+ * `--skip-login` question already decided that, and `skip` is not offered again here.
+ *
+ * @param {object} spec - Any connection question.
+ *
+ * @returns {object} The question, reworded or made conditional where it is one of these.
+ */
+const askedAsLoginMethodQuestion = (spec) => {
+    if (spec.key === 'loginMethod') {
+        return {
+            ...spec,
+            message: 'How should the browser sign in?',
+            hint: "'form' types a user and password into the login page. 'session' needs no password: it makes a Qlik Sense session for the user with the client certificate, through the proxy service API (port 4243 unless --qpsport says otherwise).",
+            choices: QSEOW_LOGIN_METHODS.filter((method) => method !== 'skip'),
+            default: spec.default ?? 'form',
+            when: (ctx) => ctx.answers.skipLogin !== true,
+            // A password already supplied would reach the run, which refuses it with `session`.
+            // Said here, where the choice is made - the same rule as the worker's.
+            probe: (ctx) => {
+                // Only a supplied value can be `skip` - it is not among the choices - and then the
+                // skip-login question, which would have checked this, is not asked.
+                if (ctx.answers.loginMethod === 'skip') {
+                    const supplied = suppliedCredentials(ctx.answers, QSEOW_LOGON_CREDENTIALS);
+                    if (supplied.length > 0) {
+                        throw new Error(
+                            `--login-method skip is set, and ${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set as well, on the command line or in the environment. The run refuses logon credentials when nothing is typed into a login page. Remove ${supplied.length === 1 ? 'it' : 'them'} and start again.`
+                        );
+                    }
+                    return;
+                }
+
+                if (ctx.answers.loginMethod !== 'session' || !isSupplied(ctx.answers.logonpwd)) {
+                    return;
+                }
+
+                const [, , pwd] = QSEOW_LOGON_CREDENTIALS;
+                throw new Error(
+                    `${describeCredentials([pwd])} is already set, on the command line or in the environment, and the run refuses a password alongside --login-method session. Answer form, or remove it and start again.`
+                );
+            },
+        };
+    }
+
+    // A --login-method supplied on the command line or in the environment is not asked about, so
+    // the questions before and after it have to read it: `skip` already answers the skip-login
+    // question and leaves no logon user to ask for, and any other value refuses a yes to it.
+    if (spec.key === 'skipLogin') {
+        const { when: asked, probe: checked } = spec;
+        return {
+            ...spec,
+            when: (ctx) => ctx.answers.loginMethod !== 'skip' && (asked ? asked(ctx) : true),
+            probe: async (ctx) => {
+                await checked?.(ctx);
+
+                const method = ctx.answers.loginMethod;
+                if (ctx.answers.skipLogin === true && isSupplied(method) && method !== 'skip') {
+                    throw new Error(
+                        `--login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) is already set, on the command line or in the environment, and the run refuses it alongside --skip-login. Answer no, or remove it and start again.`
+                    );
+                }
+            },
+        };
+    }
+
+    if (QSEOW_LOGON_KEYS.includes(spec.key)) {
+        const asked = spec.when;
+        const needed =
+            spec.key === 'logonpwd'
+                ? (method) => method !== 'session' && method !== 'skip'
+                : (method) => method !== 'skip';
+        return {
+            ...spec,
+            when: (ctx) => needed(ctx.answers.loginMethod) && (asked ? asked(ctx) : true),
+        };
+    }
+
+    return spec;
+};
 
 export default {
     commandPath: 'qseow create-sheet-thumbnails',
@@ -191,7 +275,8 @@ export default {
                           },
                       }
                     : askedUnlessSkipLogin(spec, QSEOW_LOGON_KEYS)
-            );
+            )
+            .map(askedAsLoginMethodQuestion);
 
         const appSource = appSourceQuestion({
             needs: ['logonpwd'],

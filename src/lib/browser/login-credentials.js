@@ -134,3 +134,91 @@ export const checkLoginCredentials = (
         delete options[key];
     }
 };
+
+/**
+ * The ways a QSEoW run can sign its browser in, as `--login-method` accepts them (issue #1259).
+ *
+ * - `form` types `--logonuserdir`, `--logonuserid` and `--logonpwd` into the login page.
+ * - `skip` types nothing: the virtual proxy signs the browser in by itself. The same as
+ *   `--skip-login`, which stays.
+ * - `session` makes a Qlik Sense proxy session for the logon user with the client certificate,
+ *   and needs no password.
+ *
+ * Here, not beside the strategy, for the reason {@link QSEOW_LOGON_CREDENTIALS} gives.
+ */
+export const QSEOW_LOGIN_METHODS = Object.freeze(['form', 'skip', 'session']);
+
+/**
+ * Works out which login method a QSEoW run uses, and checks its credentials against it.
+ *
+ * `--login-method` and `--skip-login` both say something about the same choice. They agree when
+ * only one is given, or when `--skip-login` comes with `--login-method skip`; any other pair is
+ * an option error, because guessing which one the operator meant would sign in some other way
+ * than they expect. The answer is written back to `options`: `loginMethod` always, and
+ * `skipLogin: true` for `skip`, which is what everything downstream of the sign-in reads.
+ *
+ * Then the credentials:
+ *
+ * - `form` and `skip` as {@link checkLoginCredentials} has always checked them;
+ * - `session` needs `--logonuserdir` and `--logonuserid`, the user the session is made for, and
+ *   refuses `--logonpwd`: nothing is typed, and a password left in the environment is one this
+ *   method exists to remove.
+ *
+ * @param {object} options - Command options. `loginMethod` and `skipLogin` are normalised.
+ * @param {object} params - Check parameters.
+ * @param {string} params.logPrefix - Log prefix, e.g. `'QSEOW'`.
+ * @param {Function} params.ErrorClass - Platform error class to throw.
+ * @param {object} params.logger - Logger instance.
+ *
+ * @returns {'form'|'skip'|'session'} The login method.
+ *
+ * @throws {Error} An instance of `ErrorClass`, naming the flags and variables involved.
+ */
+export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass, logger }) => {
+    const given = isSupplied(options.loginMethod) ? String(options.loginMethod).trim() : undefined;
+
+    if (given !== undefined && !QSEOW_LOGIN_METHODS.includes(given)) {
+        throw new ErrorClass(
+            `${logPrefix}: --login-method (BSI_QSEOW_CST_LOGIN_METHOD) is "${given}", which is not one of ${QSEOW_LOGIN_METHODS.join(', ')}.`
+        );
+    }
+
+    if (options.skipLogin === true && given !== undefined && given !== 'skip') {
+        throw new ErrorClass(
+            `${logPrefix}: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${given} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them - from the environment as well as the command line.`
+        );
+    }
+
+    const method = options.skipLogin === true ? 'skip' : (given ?? 'form');
+    options.loginMethod = method;
+    if (method === 'skip') {
+        options.skipLogin = true;
+    }
+
+    if (method !== 'session') {
+        checkLoginCredentials(options, {
+            credentials: QSEOW_LOGON_CREDENTIALS,
+            onConflict: 'reject',
+            logPrefix,
+            ErrorClass,
+            logger,
+        });
+        return method;
+    }
+
+    const [userDir, userId, pwd] = QSEOW_LOGON_CREDENTIALS;
+    const missing = [userDir, userId].filter(({ key }) => !isSupplied(options[key]));
+    if (missing.length > 0) {
+        throw new ErrorClass(
+            `${logPrefix}: missing ${describeCredentials(missing)}. With --login-method session they name the user the Qlik Sense session is made for.`
+        );
+    }
+
+    if (isSupplied(options[pwd.key])) {
+        throw new ErrorClass(
+            `${logPrefix}: --login-method session signs the browser in without a password, but ${describeCredentials([pwd])} is set as well. Remove it - from the environment as well as the command line - or use --login-method form.`
+        );
+    }
+
+    return method;
+};

@@ -76,6 +76,8 @@ const mockGlobals = jest.unstable_mockModule('../../../globals.js', () => ({
     // run-report.js (imported for the report recorders) links these two.
     getLoggingLevel: jest.fn().mockReturnValue('info'),
     setLoggingLevel: jest.fn(),
+    // qseow-qrs.js, which the session sign-in's virtual proxy lookup links (issue #1259).
+    bsiExecutablePath: '/opt/bsi',
 }));
 
 const mockQseowEnigma = jest.unstable_mockModule('../qseow-enigma.js', () => ({
@@ -96,6 +98,19 @@ const mockQseowLogout = jest.unstable_mockModule('../qseow-logout.js', () => ({
     // A pass-through, so the assertions below see the options and session facts the caller
     // handed over. What the real builder picks out is covered in qseow_logout.test.js.
     buildQseowLogoutOptions: (options, session) => ({ ...options, ...session }),
+}));
+
+// The session strategy (issue #1259) has its own suite. Here only its handle matters: that every
+// way out of an app's browser session hands it to the logout.
+const qpsSessionEnd = jest.fn().mockResolvedValue(true);
+const mockSessionLogin = jest.unstable_mockModule('../qseow-session-login.js', () => ({
+    QSEOW_SESSION_LOGIN_METHOD: 'session',
+    startQpsSessionSignIn: jest.fn(async () => ({
+        cookieName: 'X-Qlik-Session',
+        user: 'ACME\\svc_thumbs',
+        end: qpsSessionEnd,
+    })),
+    assertQpsSessionSignedIn: jest.fn(async () => 'ACME\\svc_thumbs'),
 }));
 
 const mockQseowQrs = jest.unstable_mockModule('../qseow-qrs.js', () => ({
@@ -174,6 +189,7 @@ beforeAll(async () => {
         mockQseowUpdateSheets,
         mockQseowLogout,
         mockQseowQrs,
+        mockSessionLogin,
         mockBrowserInstall,
         mockBrowserDetect,
         mockDetermineSheetExcludeStatus,
@@ -879,6 +895,76 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
                 expect.anything(),
                 expect.anything()
             );
+        });
+    });
+
+    describe('--login-method session: every way out hands the session to the logout (issue #1259)', () => {
+        const sessionOptions = (overrides = {}) => {
+            const { logonpwd: _p, ...rest } = defaultOptions;
+            return {
+                ...rest,
+                logonuserdir: 'ACME',
+                logonuserid: 'svc_thumbs',
+                loginMethod: 'session',
+                ...overrides,
+            };
+        };
+
+        /**
+         * The session each logout was handed, by its `end`.
+         *
+         * @returns {Array<Function|undefined>} One entry per logout.
+         */
+        const loggedOutWith = () =>
+            qseowLogoutQuietly.mock.calls.map((call) => call[1].qpsSession?.end);
+
+        beforeEach(() => {
+            qpsSessionEnd.mockClear();
+        });
+
+        test('a clean run types nothing, and its logout carries the session', async () => {
+            const browser = setupHappyPath();
+
+            await qseowProcessApp('test-app-id', sessionOptions());
+
+            expect(browser._page.keyboard.type).not.toHaveBeenCalled();
+            expect(loggedOutWith()).toEqual([qpsSessionEnd]);
+            expect(logger.info).toHaveBeenCalledWith(
+                'Signed the browser in as ACME\\svc_thumbs through a Qlik Sense proxy session (--login-method session)'
+            );
+        });
+
+        test('a failing sheet loop still hands the session to the logout', async () => {
+            const browser = setupHappyPath();
+            browser._page.waitForSelector.mockRejectedValue(new Error('#grid-wrap timed out'));
+
+            await expect(qseowProcessApp('test-app-id', sessionOptions())).rejects.toThrow();
+
+            expect(loggedOutWith()).toEqual([qpsSessionEnd]);
+        });
+
+        test('an interrupted run still hands the session to the logout', async () => {
+            const browser = setupHappyPath();
+            browser._page.waitForSelector.mockImplementation(async () => {
+                markInterrupted('SIGINT');
+                throw new Error('Target closed');
+            });
+
+            try {
+                await expect(qseowProcessApp('test-app-id', sessionOptions())).rejects.toThrow();
+            } finally {
+                resetInterruptState();
+            }
+
+            expect(loggedOutWith()).toEqual([qpsSessionEnd]);
+        });
+
+        test('the after-overview capture signs in with its own session and ends that one too', async () => {
+            setupHappyPath();
+
+            await qseowProcessApp('test-app-id', sessionOptions({ captureOverviewAfter: true }));
+
+            expect(loggedOutWith()).toEqual([qpsSessionEnd, qpsSessionEnd]);
         });
     });
 

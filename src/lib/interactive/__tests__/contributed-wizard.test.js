@@ -61,6 +61,7 @@ const answers = (overrides = {}) => ({
     apiuserdir: 'INTERNAL',
     apiuserid: 'sa_api',
     skipLogin: false,
+    loginMethod: 'form',
     logonuserdir: 'ACME',
     logonuserid: 'goran',
     logonpwd: 'a-password',

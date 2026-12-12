@@ -406,7 +406,8 @@ export const renderBoardPlan = (report, ctx) => {
                 rows.push(
                     planRow(ctx, {
                         label: 'logon user',
-                        value: `${plan.auth.logonUser.directory}\\${plan.auth.logonUser.userId}`,
+                        // `session` signs in with no password (issue #1259); say so beside the user.
+                        value: `${plan.auth.logonUser.directory}\\${plan.auth.logonUser.userId}${plan.auth.loginMethod === 'session' ? ' (session)' : ''}`,
                     })
                 );
             }

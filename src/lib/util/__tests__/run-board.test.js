@@ -492,6 +492,21 @@ describe('the plan block', () => {
         expect(plan).not.toContain('undefined');
     });
 
+    test('a QSEoW run with --login-method session marks the logon user with it', () => {
+        const report = makeReport();
+        report.plan.auth = {
+            apiUser: { directory: 'Internal', userId: 'sa_api' },
+            certFile: './cert/client.pem',
+            logonUser: { directory: 'ACME', userId: 'svc_thumbs' },
+            skipLogin: false,
+            loginMethod: 'session',
+        };
+
+        const plan = stripAnsi(renderBoardPlan(report, uniCtx()));
+
+        expect(plan).toMatch(/logon user\s+ACME\\svc_thumbs \(session\)/);
+    });
+
     test('a removal without media files renders an api user alone and the narrower warning', () => {
         // The qseow remove-sheet-icons shape: an API identity but no web UI
         // logon, and a removal that leaves the content library alone.

@@ -415,6 +415,23 @@ describe('renderRunPlanLines - Cloud', () => {
         expect(text).not.toContain('logon user');
         expect(text).not.toContain('undefined');
     });
+
+    test('a QSEoW run with --login-method session names the logon user and the method', () => {
+        const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: true });
+        recordSelection(report, { namedAppIds: ['a'], selectorAppIds: [], selector: null });
+        report.plan = {
+            auth: {
+                apiUser: { directory: 'Internal', userId: 'sa_api' },
+                certFile: './cert/client.pem',
+                logonUser: { directory: 'ACME', userId: 'svc_thumbs' },
+                skipLogin: false,
+                loginMethod: 'session',
+            },
+        };
+
+        const text = renderRunPlanLines(report).join('\n');
+        expect(text).toMatch(/logon user\s+ACME\\svc_thumbs \(session\)/);
+    });
 });
 
 describe('renderRunVerdictLines', () => {

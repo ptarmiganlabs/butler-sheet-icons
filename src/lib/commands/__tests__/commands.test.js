@@ -2333,3 +2333,63 @@ describe('the diagnostic option factory splits its environment variables deliber
         }
     );
 });
+
+describe('qseow create-sheet-thumbnails --login-method (issue #1259)', () => {
+    const loginMethodOption = () =>
+        thumbnailCommand(buildQseowCommand()).options.find((opt) => opt.long === '--login-method');
+
+    /**
+     * Parses `--login-method` in isolation, from argv words and an environment value.
+     *
+     * @param {string[]} argv - Words after the program name.
+     * @param {string} [envValue] - What BSI_QSEOW_CST_LOGIN_METHOD holds; unset when omitted.
+     *
+     * @returns {{ value: unknown, error: Error|undefined }} The parsed value, or the error.
+     */
+    const parse = (argv, envValue) => {
+        const option = loginMethodOption();
+        const saved = process.env[option.envVar];
+        if (envValue === undefined) {
+            delete process.env[option.envVar];
+        } else {
+            process.env[option.envVar] = envValue;
+        }
+
+        try {
+            const parent = new Command();
+            parent.exitOverride().configureOutput({ writeErr: () => {} });
+            parent.addOption(option);
+            parent.parse(['node', 'test', ...argv]);
+            return { value: parent.opts().loginMethod, error: undefined };
+        } catch (error) {
+            return { value: undefined, error };
+        } finally {
+            if (saved === undefined) {
+                delete process.env[option.envVar];
+            } else {
+                process.env[option.envVar] = saved;
+            }
+        }
+    };
+
+    test('is declared with its three choices, its variable, and no Commander default', () => {
+        const option = loginMethodOption();
+
+        expect(option.argChoices).toEqual(['form', 'skip', 'session']);
+        expect(option.envVar).toBe('BSI_QSEOW_CST_LOGIN_METHOD');
+        // The worker applies `form`: a declared default could not be told apart from an
+        // explicit `--login-method form` next to --skip-login.
+        expect(option.defaultValue).toBeUndefined();
+    });
+
+    test('takes a value from the command line or the environment', () => {
+        expect(parse(['--login-method', 'session']).value).toBe('session');
+        expect(parse([], 'session').value).toBe('session');
+        expect(parse([]).value).toBeUndefined();
+    });
+
+    test('refuses a method it does not know, from either source', () => {
+        expect(parse(['--login-method', 'ticket']).error?.message).toMatch(/allowed choices/i);
+        expect(parse([], 'header').error?.message).toMatch(/allowed choices/i);
+    });
+});
