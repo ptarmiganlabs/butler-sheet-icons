@@ -9,6 +9,7 @@ import { resolveCloudAppSelection } from '../cloud-app-selection.js';
 import {
     readSheetIconState,
     sheetIdsWithIcon,
+    sheetTitlesMissingIcon,
     sheetTitlesWithIcon,
 } from '../../test-helpers/sheet-icon-state.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
@@ -312,11 +313,16 @@ test(
         const mediaRestored = await readThumbnailMediaCounts(saasInstance, appIds);
 
         for (const appId of appIds) {
-            // The same sheets carry an icon again. The URLs are not compared: they are derived
-            // from the app id and the sheet number, so they say nothing a fresh upload would not.
-            expect(sheetIdsWithIcon(iconsRestored[appId])).toEqual(
-                sheetIdsWithIcon(iconsBefore[appId])
-            );
+            // Every sheet that carried an icon carries one again, named by title when one does
+            // not. Not "the same sheets": the arrange step runs only when no sheet has an icon,
+            // so an app that starts with icons on some of its sheets is taken as it is, and the
+            // restore then gives an icon to every sheet it captures. Arranging that case too is
+            // no way round it, because one sheet of the CI app is always excluded (hidden by a
+            // show condition): the app never reaches "every sheet has an icon", and the arrange
+            // would run a full create pass on every run - the cost the comment above warns about.
+            // The URLs are not compared: they are derived from the app id and the sheet number,
+            // so they say nothing a fresh upload would not.
+            expect(sheetTitlesMissingIcon(iconsBefore[appId], iconsRestored[appId])).toEqual([]);
 
             // And the media files are back. Not compared to `mediaBefore`: removal deletes every
             // image in the folder, including ones left by earlier runs with different blur
