@@ -138,7 +138,8 @@ export const findQpsSessionCookie = (cookies, prefix) => {
 const qpsApiUrl = ({ host, qpsport, prefix }, path) => {
     const normalized = normalizeVirtualProxyPrefix(prefix);
     const port = qpsport ?? QSEOW_DEFAULT_QPS_PORT;
-    return `https://${host}:${port}/qps${normalized ? `/${normalized}` : ''}${path}`;
+    const proxyPath = normalized ? `/${normalized}` : '';
+    return `https://${host}:${port}/qps${proxyPath}${path}`;
 };
 
 /**

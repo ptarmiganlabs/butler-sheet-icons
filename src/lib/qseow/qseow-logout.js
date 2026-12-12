@@ -219,8 +219,9 @@ const endOwnSession = async (page, options) => {
 
     // Not recorded as unreachable: a status is an answer about this call, and the next logout
     // asks again.
+    const detail = result.message ? ` (${result.message})` : '';
     explainFallback(endpoint, [
-        `The Qlik Sense proxy API at ${endpoint} did not end this run's session: HTTP ${result.status}${result.message ? ` (${result.message})` : ''}. ${consequence}`,
+        `The Qlik Sense proxy API at ${endpoint} did not end this run's session: HTTP ${result.status}${detail}. ${consequence}`,
     ]);
     return false;
 };
