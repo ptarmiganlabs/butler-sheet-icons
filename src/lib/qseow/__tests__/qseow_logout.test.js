@@ -1,4 +1,8 @@
-import { describe, expect, jest, test } from '@jest/globals';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { afterAll, beforeEach, describe, expect, jest, test } from '@jest/globals';
 
 const logger = {
     debug: jest.fn(),
@@ -9,25 +13,58 @@ const logger = {
 };
 const sleep = jest.fn().mockResolvedValue(undefined);
 
-jest.unstable_mockModule('../../../globals.js', () => ({ logger, sleep }));
+// `bsiExecutablePath` because the QPS session module resolves certificate paths against it.
+jest.unstable_mockModule('../../../globals.js', () => ({
+    logger,
+    sleep,
+    bsiExecutablePath: '/opt/bsi',
+}));
+
+// The HTTP client is the only thing mocked on the QPS API path, so the cookie selection, the
+// URL and the certificate handling below are the real ones.
+const axiosMock = jest.fn();
+jest.unstable_mockModule('axios', () => ({ default: axiosMock }));
 
 const {
     QSEOW_LOGOUT_API_TIMEOUT_MS,
     QSEOW_LOGOUT_BUTTON_SELECTOR,
+    buildQseowLogoutOptions,
     qseowLogout,
     qseowLogoutQuietly,
+    resetQpsSessionApiState,
 } = await import('../qseow-logout.js');
+
+// Real files, because the module reads them; the HTTP client is mocked, so their content is
+// never offered to a server.
+const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsi-logout-test-'));
+const certfile = path.join(certDir, 'client.pem');
+const certkeyfile = path.join(certDir, 'client_key.pem');
+fs.writeFileSync(certfile, 'test certificate');
+fs.writeFileSync(certkeyfile, 'test key');
+
+afterAll(() => {
+    fs.rmSync(certDir, { recursive: true, force: true });
+});
+
+beforeEach(() => {
+    resetQpsSessionApiState();
+});
 
 /**
  * Builds a page mock for the API and hub logout paths.
  *
+ * @param {Array<{name: string, value: string}>} [cookies] - What the browser context holds.
+ *
  * @returns {object} Puppeteer-shaped page mock.
  */
-const buildPage = () => {
+const buildPage = (cookies = [{ name: 'X-Qlik-Session', value: 'session-a' }]) => {
     const userMenuButton = { click: jest.fn().mockResolvedValue(undefined) };
     const logoutButton = { click: jest.fn().mockResolvedValue(undefined) };
+    const readCookies = jest.fn().mockResolvedValue(cookies);
 
     return {
+        browserContext: jest.fn(() => ({ cookies: readCookies })),
+        readCookies,
         evaluate: jest.fn().mockResolvedValue(204),
         goto: jest.fn().mockResolvedValue(undefined),
         waitForSelector: jest.fn().mockResolvedValue(undefined),
@@ -234,5 +271,235 @@ describe('qseowLogoutQuietly', () => {
         page.goto.mockRejectedValue(new Error('hub unavailable'));
 
         await expect(qseowLogout(page, logoutOptions, hubUserPageButton)).resolves.toBe(false);
+    });
+});
+
+describe('qseowLogout ends only its own session through the QPS API (#1256)', () => {
+    // What the three call sites pass: the connection details the QPS API needs, on top of the
+    // fields the older paths use.
+    const qpsLogoutOptions = {
+        ...logoutOptions,
+        host: 'sense.example.com',
+        qpsport: '4243',
+        certfile,
+        certkeyfile,
+        rejectUnauthorized: false,
+        logonuserdir: 'ACME',
+        logonuserid: 'jane',
+    };
+
+    /**
+     * The one request the QPS API path made.
+     *
+     * @returns {object} The axios request config.
+     */
+    const onlyQpsRequest = () => {
+        expect(axiosMock).toHaveBeenCalledTimes(1);
+        return axiosMock.mock.calls[0][0];
+    };
+
+    test('ends the session named by the browser cookie and does not log out the user', async () => {
+        axiosMock.mockResolvedValue({
+            status: 200,
+            data: { Session: { SessionId: 'session-a' }, LastSessionForUser: false },
+        });
+        const page = buildPage();
+
+        await expect(qseowLogout(page, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+
+        const request = onlyQpsRequest();
+        expect(request.method).toBe('delete');
+        const url = new URL(request.url);
+        expect(`${url.origin}${url.pathname}`).toBe(
+            'https://sense.example.com:4243/qps/session/session-a'
+        );
+        const xrfKey = url.searchParams.get('xrfkey');
+        expect(xrfKey).toMatch(/^[a-f0-9]{16}$/);
+        expect(request.headers).toEqual({ 'X-Qlik-Xrfkey': xrfKey });
+        expect(request.httpsAgent.options.cert.toString()).toBe('test certificate');
+        expect(request.httpsAgent.options.key.toString()).toBe('test key');
+        expect(request.httpsAgent.options.rejectUnauthorized).toBe(false);
+        // Bounded both ways: a silently dropped connection must not hold the run.
+        expect(request.timeout).toBeGreaterThan(0);
+        expect(request.signal).toBeInstanceOf(AbortSignal);
+
+        // The point of the change: the logout that ends every session of the user never ran.
+        expect(page.evaluate).not.toHaveBeenCalled();
+        expect(page.goto).not.toHaveBeenCalled();
+        expect(logger.info).not.toHaveBeenCalled();
+    });
+
+    test('uses the virtual proxy prefix and --qpsport, and finds the prefixed cookie', async () => {
+        axiosMock.mockResolvedValue({ status: 200, data: { LastSessionForUser: true } });
+        const page = buildPage([
+            { name: 'X-Qlik-Session-form', value: 'session-form' },
+            { name: 'unrelated', value: 'x' },
+        ]);
+
+        await expect(
+            qseowLogout(
+                page,
+                { ...qpsLogoutOptions, prefix: '/form/', qpsport: '14243' },
+                hubUserPageButton
+            )
+        ).resolves.toBe(true);
+
+        const url = new URL(onlyQpsRequest().url);
+        expect(`${url.origin}${url.pathname}`).toBe(
+            'https://sense.example.com:14243/qps/form/session/session-form'
+        );
+    });
+
+    test('passes --rejectUnauthorized through to the certificate check', async () => {
+        axiosMock.mockResolvedValue({ status: 200, data: {} });
+
+        await qseowLogout(
+            buildPage(),
+            { ...qpsLogoutOptions, rejectUnauthorized: 'true' },
+            hubUserPageButton
+        );
+
+        expect(onlyQpsRequest().httpsAgent.options.rejectUnauthorized).toBe(true);
+    });
+
+    test('falls back to the full logout when the QPS API cannot be reached, and says what that costs', async () => {
+        axiosMock.mockRejectedValue(
+            Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:4243'), {
+                code: 'ECONNREFUSED',
+            })
+        );
+        const page = buildPage();
+
+        await expect(qseowLogout(page, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+
+        expect(page.evaluate).toHaveBeenCalledTimes(1);
+        expect(page.evaluate.mock.calls[0][1]).toBe('/qps/user');
+        const info = logger.info.mock.calls.map(([message]) => String(message)).join('\n');
+        expect(info).toContain('sense.example.com:4243');
+        expect(info).toContain('ECONNREFUSED');
+        expect(info).toContain('ACME\\jane out of their other Qlik Sense sessions');
+        expect(info).toContain('--qpsport');
+    });
+
+    test('does not retry an unreachable QPS API for every later logout in the run', async () => {
+        // Two logouts per app with the after-overview capture: a blocked port would otherwise
+        // cost a timeout and the same three lines each time.
+        axiosMock.mockRejectedValue(new Error('timeout of 10000ms exceeded'));
+
+        await qseowLogout(buildPage(), qpsLogoutOptions, hubUserPageButton);
+        const infoAfterFirst = logger.info.mock.calls.length;
+        const page = buildPage();
+        await expect(qseowLogout(page, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+
+        expect(axiosMock).toHaveBeenCalledTimes(1);
+        expect(page.evaluate).toHaveBeenCalledTimes(1);
+        expect(logger.info.mock.calls.length).toBe(infoAfterFirst);
+        expect(logger.verbose).toHaveBeenCalledWith(expect.stringContaining('failed earlier'));
+    });
+
+    test('falls back without blaming the endpoint when the session is already gone (404)', async () => {
+        axiosMock.mockResolvedValue({
+            status: 404,
+            data: "No session with id 'session-a' found.",
+        });
+
+        const first = buildPage();
+        await expect(qseowLogout(first, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+        await qseowLogout(buildPage(), qpsLogoutOptions, hubUserPageButton);
+
+        // Harmless when the session is gone (a dead cookie makes the proxy's DELETE a no-op),
+        // and it still releases the session if the 404 was about some other id.
+        expect(first.evaluate).toHaveBeenCalledTimes(1);
+        // About one session, not the endpoint: the next logout tries the API again.
+        expect(axiosMock).toHaveBeenCalledTimes(2);
+        expect(logger.info).not.toHaveBeenCalled();
+    });
+
+    test('falls back and reports the status when the QPS API refuses the call', async () => {
+        axiosMock.mockResolvedValue({ status: 403, data: 'Forbidden' });
+        const page = buildPage();
+
+        await expect(qseowLogout(page, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+
+        expect(page.evaluate).toHaveBeenCalledTimes(1);
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('HTTP 403 (Forbidden)'));
+    });
+
+    test('does not guess between session cookies it cannot tell apart', async () => {
+        const page = buildPage([
+            { name: 'X-Qlik-Session-a', value: 'one' },
+            { name: 'X-Qlik-Session-b', value: 'two' },
+        ]);
+
+        await expect(qseowLogout(page, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+
+        expect(axiosMock).not.toHaveBeenCalled();
+        expect(page.evaluate).toHaveBeenCalledTimes(1);
+        expect(logger.info).toHaveBeenCalledWith(
+            expect.stringContaining('Could not tell which browser cookie')
+        );
+    });
+
+    test('falls back quietly when the browser cookies cannot be read', async () => {
+        // An interrupted run has already closed the browser; the fallback reports that case.
+        const page = buildPage();
+        page.readCookies.mockRejectedValue(new Error('Target closed'));
+
+        await expect(qseowLogout(page, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+
+        expect(axiosMock).not.toHaveBeenCalled();
+        expect(page.evaluate).toHaveBeenCalledTimes(1);
+        expect(logger.info).not.toHaveBeenCalled();
+    });
+
+    test('names the signed-in user generically when no logon user was given (--skip-login)', async () => {
+        axiosMock.mockRejectedValue(new Error('connect EHOSTUNREACH'));
+
+        await qseowLogout(
+            buildPage(),
+            { ...qpsLogoutOptions, logonuserdir: undefined, logonuserid: undefined },
+            hubUserPageButton
+        );
+
+        expect(logger.info).toHaveBeenCalledWith(
+            expect.stringContaining('the signed-in user out of their other')
+        );
+    });
+});
+
+describe('buildQseowLogoutOptions', () => {
+    test('carries what all three logout paths need, and nothing secret', () => {
+        const built = buildQseowLogoutOptions(
+            {
+                host: 'sense.example.com',
+                qpsport: '4243',
+                prefix: 'form',
+                certfile: './cert/client.pem',
+                certkeyfile: './cert/client_key.pem',
+                rejectUnauthorized: false,
+                logonuserdir: 'ACME',
+                logonuserid: 'jane',
+                logonpwd: 'secret',
+                pagewait: 2,
+                senseVersion: '2026-May',
+                appid: ['x'],
+            },
+            { hubUrl: 'https://sense.example.com/form/hub', pageTimeout: 90000 }
+        );
+
+        expect(built).toEqual({
+            host: 'sense.example.com',
+            qpsport: '4243',
+            prefix: 'form',
+            certfile: './cert/client.pem',
+            certkeyfile: './cert/client_key.pem',
+            rejectUnauthorized: false,
+            logonuserdir: 'ACME',
+            logonuserid: 'jane',
+            hubUrl: 'https://sense.example.com/form/hub',
+            pageTimeout: 90000,
+            pagewait: 2,
+            senseVersion: '2026-May',
+        });
     });
 });

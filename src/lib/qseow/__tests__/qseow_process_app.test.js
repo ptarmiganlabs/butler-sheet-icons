@@ -93,6 +93,9 @@ const mockQseowUpdateSheets = jest.unstable_mockModule('../qseow-updatesheets.js
 const mockQseowLogout = jest.unstable_mockModule('../qseow-logout.js', () => ({
     qseowLogout: jest.fn().mockResolvedValue(true),
     qseowLogoutQuietly: jest.fn().mockResolvedValue(undefined),
+    // A pass-through, so the assertions below see the options and session facts the caller
+    // handed over. What the real builder picks out is covered in qseow_logout.test.js.
+    buildQseowLogoutOptions: (options, session) => ({ ...options, ...session }),
 }));
 
 const mockQseowQrs = jest.unstable_mockModule('../qseow-qrs.js', () => ({

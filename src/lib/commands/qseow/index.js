@@ -24,6 +24,7 @@ import { addInteractiveOption } from '../../interactive/interactive-option.js';
 import { addDryRunOption } from '../dry-run-option.js';
 import { runCommand } from '../run-command.js';
 import { buildQseowConnectionOptions } from '../qseow-connection-options.js';
+import { QSEOW_DEFAULT_QPS_PORT } from '../../qseow/qseow-qps-port.js';
 import { buildQseowRemoveSheetIconsCommand } from './remove-sheet-icons.js';
 
 /**
@@ -99,6 +100,21 @@ const buildQseowCommand = () => {
                     })
                 )
                 .env('BSI_QSEOW_CST_PORT')
+        )
+        .addOption(
+            // Also only this command's: it is how a browser session ends without signing the
+            // logon user out of their other Qlik Sense sessions (issue #1256).
+            new Option(
+                '--qpsport <port>',
+                "Qlik Sense proxy service (QPS) API port. Used to end only this run's browser session when it finishes, so the logon user stays signed in to Qlik Sense elsewhere"
+            )
+                .argParser((value) =>
+                    parsePositiveInteger(value, {
+                        errorMessage: 'QPS port must be a non-negative integer.',
+                    })
+                )
+                .default(String(QSEOW_DEFAULT_QPS_PORT))
+                .env('BSI_QSEOW_CST_QPS_PORT')
         )
         .addOption(connection.schemaversion)
         .addOption(connection.certfile)
