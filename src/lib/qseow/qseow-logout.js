@@ -99,25 +99,11 @@ export const buildQseowLogoutOptions = (options, { hubUrl, pageTimeout }) => ({
     certfile: options.certfile,
     certkeyfile: options.certkeyfile,
     rejectUnauthorized: options.rejectUnauthorized,
-    logonuserdir: options.logonuserdir,
-    logonuserid: options.logonuserid,
     hubUrl,
     pageTimeout,
     pagewait: options.pagewait,
     senseVersion: options.senseVersion,
 });
-
-/**
- * Names the account a fallback logout signs out everywhere, as precisely as the options allow.
- *
- * @param {object} options - Logout options.
- *
- * @returns {string} `DIR\user` when the logon user was given, otherwise a description.
- */
-const describeLogonUser = (options) =>
-    options.logonuserdir && options.logonuserid
-        ? `${options.logonuserdir}\\${options.logonuserid}`
-        : 'the signed-in user';
 
 /**
  * Ends only this run's proxy session, through the QPS API on 4243 (issue #1256).
@@ -145,7 +131,10 @@ const endOwnSession = async (page, options) => {
 
     const qpsport = options.qpsport ?? QSEOW_DEFAULT_QPS_PORT;
     const endpoint = `${options.host}:${qpsport}`;
-    const consequence = `Logging out through the Qlik Sense proxy instead, which also signs ${describeLogonUser(options)} out of their other Qlik Sense sessions on this virtual proxy.`;
+    // The account is not named here. The run card already says who the logon user is, and an
+    // account name read from the environment in this line is what CodeQL reports as clear-text
+    // logging of sensitive data (PR #1260).
+    const consequence = `Logging out through the Qlik Sense proxy instead, which also signs the logon user out of their other Qlik Sense sessions on this virtual proxy.`;
 
     if (unreachableQpsApis.has(endpoint)) {
         logger.verbose(

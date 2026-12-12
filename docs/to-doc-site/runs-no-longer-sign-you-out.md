@@ -52,7 +52,7 @@ The run still works and still signs out, but in the old way, which also ends you
 
 ```text
 info: QSEOW: Could not reach the Qlik Sense proxy API at sense.example.com:4243 to end only this run's session: connect ECONNREFUSED 10.0.0.10:4243
-info: QSEOW: Logging out through the Qlik Sense proxy instead, which also signs COMPANY\jane out of their other Qlik Sense sessions on this virtual proxy.
+info: QSEOW: Logging out through the Qlik Sense proxy instead, which also signs the logon user out of their other Qlik Sense sessions on this virtual proxy.
 info: QSEOW: To keep those sessions signed in, allow this machine to reach port 4243 on the Qlik Sense server, or set --qpsport if the proxy API listens on another port.
 ```
 

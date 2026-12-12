@@ -284,8 +284,6 @@ describe('qseowLogout ends only its own session through the QPS API (#1256)', ()
         certfile,
         certkeyfile,
         rejectUnauthorized: false,
-        logonuserdir: 'ACME',
-        logonuserid: 'jane',
     };
 
     /**
@@ -377,7 +375,7 @@ describe('qseowLogout ends only its own session through the QPS API (#1256)', ()
         const info = logger.info.mock.calls.map(([message]) => String(message)).join('\n');
         expect(info).toContain('sense.example.com:4243');
         expect(info).toContain('ECONNREFUSED');
-        expect(info).toContain('ACME\\jane out of their other Qlik Sense sessions');
+        expect(info).toContain('signs the logon user out of their other Qlik Sense sessions');
         expect(info).toContain('--qpsport');
     });
 
@@ -517,18 +515,25 @@ describe('qseowLogout ends only its own session through the QPS API (#1256)', ()
         expect(logger.info).not.toHaveBeenCalled();
     });
 
-    test('names the signed-in user generically when no logon user was given (--skip-login)', async () => {
-        axiosMock.mockRejectedValue(new Error('connect EHOSTUNREACH'));
+    test('never names the logon account in what it logs', async () => {
+        // The run card already says who the logon user is. An account name read from the
+        // environment in these lines is what CodeQL reports as clear-text logging (PR #1260).
+        axiosMock.mockRejectedValue(
+            Object.assign(new Error('connect EHOSTUNREACH'), { code: 'EHOSTUNREACH' })
+        );
 
         await qseowLogout(
             buildPage(),
-            { ...qpsLogoutOptions, logonuserdir: undefined, logonuserid: undefined },
+            { ...qpsLogoutOptions, logonuserdir: 'ACME', logonuserid: 'jane' },
             hubUserPageButton
         );
 
-        expect(logger.info).toHaveBeenCalledWith(
-            expect.stringContaining('the signed-in user out of their other')
-        );
+        const logged = [...logger.info.mock.calls, ...logger.verbose.mock.calls]
+            .map(([message]) => String(message))
+            .join('\n');
+        expect(logged).toContain('the logon user');
+        expect(logged).not.toContain('jane');
+        expect(logged).not.toContain('ACME');
     });
 });
 
@@ -552,6 +557,7 @@ describe('buildQseowLogoutOptions', () => {
             { hubUrl: 'https://sense.example.com/form/hub', pageTimeout: 90000 }
         );
 
+        // Neither the password nor the account: the logout needs neither.
         expect(built).toEqual({
             host: 'sense.example.com',
             qpsport: '4243',
@@ -559,8 +565,6 @@ describe('buildQseowLogoutOptions', () => {
             certfile: './cert/client.pem',
             certkeyfile: './cert/client_key.pem',
             rejectUnauthorized: false,
-            logonuserdir: 'ACME',
-            logonuserid: 'jane',
             hubUrl: 'https://sense.example.com/form/hub',
             pageTimeout: 90000,
             pagewait: 2,
