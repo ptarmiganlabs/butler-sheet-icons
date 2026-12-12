@@ -222,8 +222,9 @@ const renderAuth = (auth) => {
         // remove-sheet-icons works over the engine session alone, so it has
         // no logon identity to report and must not render one. With
         // --skip-login the proxy signs the browser in, so there is none to name.
+        // `--login-method skip` sets the same `skipLogin`, so both flags are named.
         if (auth.skipLogin) {
-            lines.push(row('logon', 'skipped (--skip-login)'));
+            lines.push(row('logon', 'skipped (--skip-login or --login-method skip)'));
         } else if (auth.logonUser) {
             // `session` signs in with no password (issue #1259); say so beside the user.
             const method = auth.loginMethod === 'session' ? ' (session)' : '';

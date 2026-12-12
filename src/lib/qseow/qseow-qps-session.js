@@ -150,6 +150,38 @@ const qpsApiUrl = ({ host, qpsport, prefix }, path) => {
 };
 
 /**
+ * An https.Agent that says when one of its connections has finished the TLS handshake.
+ *
+ * A request is only written once the handshake is done, so a call that ends before then - a
+ * firewall that drops the connection attempt, or an interrupt while it hangs - sent nothing.
+ */
+class ConnectionWatchingAgent extends https.Agent {
+    /**
+     * Makes the agent.
+     *
+     * @param {object} options - https.Agent options.
+     * @param {Function} onSecureConnect - Called when a connection finishes its handshake.
+     */
+    constructor(options, onSecureConnect) {
+        super(options);
+        this.onSecureConnect = onSecureConnect;
+    }
+
+    /**
+     * Opens a connection as https.Agent does, and watches it for the end of the handshake.
+     *
+     * @param {...unknown} args - As for https.Agent.
+     *
+     * @returns {object|undefined} The socket.
+     */
+    createConnection(...args) {
+        const socket = super.createConnection(...args);
+        socket?.once?.('secureConnect', this.onSecureConnect);
+        return socket;
+    }
+}
+
+/**
  * Makes one call to the QPS API with the client certificate.
  *
  * The plumbing {@link createQpsSession} and {@link deleteQpsSession} share: the xrfkey, the
@@ -172,6 +204,9 @@ const qpsApiUrl = ({ host, qpsport, prefix }, path) => {
  *     call stopped this way throws an error with code `BSI_QPS_CALL_STOPPED`, not a timeout.
  *
  * @returns {Promise<{status: number, data: unknown}>} The HTTP status and the parsed body.
+ *
+ * A timed-out or stopped call throws with `connected` set: `false` when the TLS connection to the
+ * proxy API never opened, so no request can have been written.
  */
 const qpsApiRequest = async (
     { host, qpsport, prefix, certfile, certkeyfile, rejectUnauthorized, timeoutMs },
@@ -189,6 +224,18 @@ const qpsApiRequest = async (
     const deadline = AbortSignal.timeout(timeoutMs);
     const signal = stopSignal ? AbortSignal.any([deadline, stopSignal]) : deadline;
 
+    let connected = false;
+    const httpsAgent = new ConnectionWatchingAgent(
+        {
+            cert,
+            key,
+            rejectUnauthorized: rejectUnauthorized === true || rejectUnauthorized === 'true',
+        },
+        () => {
+            connected = true;
+        }
+    );
+
     let response;
     try {
         response = await axios({
@@ -199,11 +246,7 @@ const qpsApiRequest = async (
                 ...(data === undefined ? {} : { 'Content-Type': 'application/json' }),
             },
             ...(data === undefined ? {} : { data }),
-            httpsAgent: new https.Agent({
-                cert,
-                key,
-                rejectUnauthorized: rejectUnauthorized === true || rejectUnauthorized === 'true',
-            }),
+            httpsAgent,
             timeout: timeoutMs,
             signal,
             validateStatus: () => true,
@@ -216,12 +259,13 @@ const qpsApiRequest = async (
         if (stopSignal?.aborted) {
             throw Object.assign(new Error('Stopped before the proxy answered'), {
                 code: QPS_CALL_STOPPED,
+                connected,
             });
         }
         if (deadline.aborted || err?.code === 'ECONNABORTED') {
             throw Object.assign(
                 new Error(`No answer from ${new URL(url).host} within ${timeoutMs / 1000} s`),
-                { code: 'ETIMEDOUT' }
+                { code: 'ETIMEDOUT', connected }
             );
         }
         throw err;
@@ -247,7 +291,8 @@ const qpsApiRequest = async (
  *
  * - a `CertError` when the client certificate or key cannot be read;
  * - an error with code `ETIMEDOUT` when there is no answer within the timeout, including a
- *   firewall that silently drops the connection attempt;
+ *   firewall that silently drops the connection attempt; its `connected` is `false` when the
+ *   TLS connection never opened, so nothing was sent;
  * - the network error otherwise (refused, unreachable, reset, TLS failure).
  *
  * {@link isQpsApiUnreachable} tells which of those mean the port cannot be reached at all.

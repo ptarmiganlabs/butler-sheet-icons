@@ -95,18 +95,33 @@ export const QSEOW_SESSION_USER_TIMEOUT_MS = 5000;
  * at all: without `--skip-login` the proxy was expected to serve its login form, and the fix is
  * usually a different proxy; with it, the account running BSI was refused.
  *
+ * With `--login-method session` the browser carried a session cookie, so the proxy falling back
+ * to Windows authentication means it did not take that cookie.
+ *
  * @param {Error} err - The error from `page.goto`.
  * @param {string} appUrl - The URL that was being opened.
  * @param {boolean} skipLogin - Whether `--skip-login` is set.
+ * @param {string} [sessionCookieName] - With `--login-method session`, the cookie the session was
+ *     handed to the browser under.
  *
  * @returns {Error} A `QseowError` explaining it, or `err` itself for any other failure.
  */
-const explainNavigationError = (err, appUrl, skipLogin) => {
+const explainNavigationError = (err, appUrl, skipLogin, sessionCookieName) => {
     if (!String(err?.message).includes('ERR_INVALID_AUTH_CREDENTIALS')) {
         return err;
     }
 
     const prefix = `QSEOW APP: the browser could not sign in at ${appUrl} (ERR_INVALID_AUTH_CREDENTIALS).`;
+
+    if (sessionCookieName) {
+        return new QseowError(
+            `${prefix} The virtual proxy asked for Windows authentication, so it did not take the ` +
+                `session Butler Sheet Icons made, from the ${sessionCookieName} cookie. Check that ` +
+                'the virtual proxy given by --prefix is linked to the proxy on --host, and that its ' +
+                `session cookie name in the QMC is ${sessionCookieName}.`,
+            { cause: err }
+        );
+    }
 
     if (skipLogin) {
         return new QseowError(
@@ -297,7 +312,7 @@ const openWithQpsSession = async (
     try {
         response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
     } catch (err) {
-        throw explainNavigationError(err, appUrl, false);
+        throw explainNavigationError(err, appUrl, false, cookieName);
     }
 
     await sleep(options.pagewait * 1000);

@@ -608,6 +608,25 @@ describe('openQseowAppOverviewPage with --login-method session (issue #1259)', (
         expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
     });
 
+    test('a proxy that asks for Windows authentication did not take the session cookie', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(
+            new Error(
+                'net::ERR_INVALID_AUTH_CREDENTIALS at https://sense.example.com/sense/app/app-1'
+            )
+        );
+
+        const err = await open(page, SESSION).catch((e) => e);
+
+        expect(err).toBeInstanceOf(QseowError);
+        expect(err.message).toContain('did not take the session');
+        expect(err.message).toContain('X-Qlik-Session cookie');
+        // Not the form-login advice, which does not apply to a session.
+        expect(err.message).not.toContain('--skip-login');
+        expect(err.message).not.toContain("'Form'");
+        expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
+    });
+
     test('has nothing to end when the session could not be made', async () => {
         startQpsSessionSignIn.mockRejectedValue(new QseowError('header virtual proxy'));
         const page = buildPage();

@@ -1,4 +1,6 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -146,6 +148,26 @@ const fakePage = (overrides = {}) => {
 };
 
 /**
+ * Has the call's agent open a connection and finish its TLS handshake, as a real call does
+ * before it writes the request. The fake proxy answers without it, so a call that never comes
+ * here is one whose connection never opened.
+ *
+ * @param {object} config - The axios config of the call.
+ *
+ * @returns {void}
+ */
+const connectThrough = (config) => {
+    const socket = new EventEmitter();
+    const open = jest.spyOn(https.Agent.prototype, 'createConnection').mockReturnValue(socket);
+    try {
+        config.httpsAgent.createConnection({});
+    } finally {
+        open.mockRestore();
+    }
+    socket.emit('secureConnect');
+};
+
+/**
  * Ids of the sessions on the fake proxy.
  *
  * @returns {string[]} In the order they were made.
@@ -273,6 +295,27 @@ describe('startQpsSessionSignIn', () => {
         expect(logger.warn).toHaveBeenCalledWith(
             expect.stringContaining('Using the conventional cookie name X-Qlik-Session-form')
         );
+    });
+
+    test('reads the virtual proxy once per run, however many sign-ins it has', async () => {
+        qrsGet.mockResolvedValue({ statusCode: 403, body: 'Forbidden' });
+        const options = baseOptions();
+
+        // Two apps, each with the main and the after-capture sign-in.
+        for (let i = 0; i < 4; i += 1) {
+            const page = fakePage();
+            const handle = await startQpsSessionSignIn(page, options);
+            expect(page.setCookie).toHaveBeenCalledWith(
+                expect.objectContaining({ name: 'X-Qlik-Session-form' })
+            );
+            await handle.end();
+        }
+
+        expect(qrsGet).toHaveBeenCalledTimes(1);
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        // Another run reads it again.
+        await startQpsSessionSignIn(fakePage(), baseOptions());
+        expect(qrsGet).toHaveBeenCalledTimes(2);
     });
 
     test('a refused session is an error with the status, and nothing to end', async () => {
@@ -407,6 +450,7 @@ describe('a create that fails without an answer still ends the session it may ha
      * @returns {Function} An override for the fake proxy's next call.
      */
     const makesItThen = (lose) => async (config) => {
+        connectThrough(config);
         qps.sessions.set(config.data.SessionId, 'ACME\\svc_thumbs');
         return lose(config);
     };
@@ -483,6 +527,39 @@ describe('a create that fails without an answer still ends the session it may ha
         expectOnlyOurDelete();
     });
 
+    test('a connection that never opens times out having sent nothing: no delete, no warning', async () => {
+        // A firewall that drops the connection attempt: no handshake, then the timeout.
+        qps.next.push(() => {
+            throw Object.assign(new Error('timeout of 10000ms exceeded'), {
+                code: 'ECONNABORTED',
+            });
+        });
+
+        const error = await startQpsSessionSignIn(fakePage(), baseOptions()).catch((e) => e);
+
+        expect(error).toBeInstanceOf(QseowError);
+        expect(error.message).toContain('reach port 4243');
+        expect(error.message).not.toContain('did not answer in time');
+        expect(calls()).toEqual(['POST /qps/form/session']);
+        expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    test('an interrupt while the connection hangs sent nothing: no delete, no warning', async () => {
+        const { runInterruptActions } = await import('../../util/interrupt.js');
+        qps.next.push((config) => {
+            markInterrupted('SIGINT');
+            runInterruptActions();
+            expect(config.signal.aborted).toBe(true);
+            throw Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' });
+        });
+
+        const error = await startQpsSessionSignIn(fakePage(), baseOptions()).catch((e) => e);
+
+        expect(error.message).toContain('The run was interrupted.');
+        expect(calls()).toEqual(['POST /qps/form/session']);
+        expect(logger.warn).not.toHaveBeenCalled();
+    });
+
     test('a refused connection sent nothing, so nothing is deleted or warned about', async () => {
         qps.next.push(() => {
             throw Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:4243'), {
@@ -555,6 +632,8 @@ describe('assertQpsSessionSignedIn', () => {
 
     test('the access-pass page fails authentication with that message, not a sheet failure', async () => {
         const page = fakePage({
+            // Where Qlik Sense sends a user without an access pass: away from the app.
+            url: () => 'https://sense.example.com/form/hub/',
             evaluate: jest
                 .fn()
                 .mockResolvedValue('You cannot access Qlik Sense because you have no access pass.'),
@@ -579,6 +658,29 @@ describe('assertQpsSessionSignedIn', () => {
         await expect(
             assertQpsSessionSignedIn(page, params({ httpFailure: 'opening x ended on HTTP 403' }))
         ).rejects.toThrow('no access pass');
+    });
+
+    test('an app page is never taken for the access-pass page, whatever its text says', async () => {
+        // The app's description is part of the overview's text.
+        const page = fakePage({
+            url: () => 'https://sense.example.com/form/sense/app/app-1/overview',
+            evaluate: jest.fn().mockResolvedValue('If you have no access pass, contact IT.'),
+        });
+
+        await expect(assertQpsSessionSignedIn(page, params())).resolves.toBe('ACME\\svc_thumbs');
+        expect(page.evaluate).not.toHaveBeenCalled();
+    });
+
+    test('a hub address that carries an app URL in its query is still checked', async () => {
+        const page = fakePage({
+            url: () =>
+                'https://sense.example.com/form/hub/?returnTo=%2Fform%2Fsense%2Fapp%2Fapp-1#/sense/app/app-1',
+            evaluate: jest
+                .fn()
+                .mockResolvedValue('You cannot access Qlik Sense because you have no access pass.'),
+        });
+
+        await expect(assertQpsSessionSignedIn(page, params())).rejects.toThrow('no access pass');
     });
 
     test('an app that only talks about access passes is not taken for the access-pass page', async () => {

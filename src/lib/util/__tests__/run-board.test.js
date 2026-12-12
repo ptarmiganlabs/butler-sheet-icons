@@ -487,7 +487,7 @@ describe('the plan block', () => {
 
         const plan = stripAnsi(renderBoardPlan(report, uniCtx()));
 
-        expect(plan).toContain('skipped (--skip-login)');
+        expect(plan).toContain('skipped (--skip-login or --login-method skip)');
         expect(plan).not.toContain('logon user');
         expect(plan).not.toContain('undefined');
     });

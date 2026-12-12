@@ -148,12 +148,34 @@ export const resolveQpsSessionCookieName = async (options) => {
     return qpsSessionCookieName({ configuredName: config.sessionCookieHeaderName, prefix, secure });
 };
 
+/** The cookie name of each run, keyed on its options object, which every sign-in shares. */
+const cookieNamesByRun = new WeakMap();
+
+/**
+ * {@link resolveQpsSessionCookieName}, once per run.
+ *
+ * The prefix and the virtual proxy cannot change during a run, and every app signs in twice with
+ * `--capture-overview-after`. Read once, a QRS that cannot be read warns once rather than twice
+ * per app, and a refused virtual proxy is refused with the same message for each app.
+ *
+ * @param {object} options - Command options, the run's own object.
+ *
+ * @returns {Promise<string>} The cookie name.
+ */
+const cookieNameForRun = (options) => {
+    if (!cookieNamesByRun.has(options)) {
+        cookieNamesByRun.set(options, resolveQpsSessionCookieName(options));
+    }
+    return cookieNamesByRun.get(options);
+};
+
 /**
  * Error codes that mean no request reached the proxy API.
  *
  * A connection that never opened, and a TLS handshake that failed to verify the server's
  * certificate: a request is only written once the handshake has succeeded. A timeout is not one
- * of them, since it can come after the request was sent, and neither is a reset.
+ * of them, since it can come after the request was sent, and neither is a reset; a timeout or a
+ * stop says itself whether the connection had opened (`connected`).
  */
 const NOTHING_SENT_CODES = new Set([
     'ECONNREFUSED',
@@ -176,11 +198,13 @@ const NOTHING_SENT_CODES = new Set([
  *
  * @param {unknown} err - What the create threw.
  *
- * @returns {boolean} `true` for an unreadable certificate, a connection that never opened, or a
- *     server certificate that failed verification.
+ * @returns {boolean} `true` for an unreadable certificate, a connection that never opened -
+ *     refused, or timed out or stopped before the handshake finished - or a server certificate
+ *     that failed verification.
  */
 const nothingWasSent = (err) =>
     err instanceof CertError ||
+    err?.connected === false ||
     NOTHING_SENT_CODES.has(err?.code) ||
     NOTHING_SENT_CODES.has(err?.cause?.code);
 
@@ -201,7 +225,7 @@ const createFailureRemedy = (err, qpsport) => {
     if (code === QPS_CALL_STOPPED) {
         return ' The run was interrupted.';
     }
-    if (code === 'ETIMEDOUT') {
+    if (code === 'ETIMEDOUT' && err?.connected !== false) {
         return ` The proxy API did not answer in time. If the Qlik Sense server is busy, run again; if port ${qpsport} is blocked rather than slow, allow this machine to reach it, or set --qpsport if the proxy API listens on another port.`;
     }
     if (isQpsApiUnreachable(err)) {
@@ -244,7 +268,7 @@ export const startQpsSessionSignIn = async (page, options) => {
         rejectUnauthorized: options.rejectUnauthorized,
     };
 
-    const cookieName = await resolveQpsSessionCookieName(options);
+    const cookieName = await cookieNameForRun(options);
 
     // The id is made here, before the proxy is asked, so that a create which times out, is
     // reset after it was sent, or is stopped by an interrupt can still be ended by that id: the
@@ -406,7 +430,8 @@ export const startQpsSessionSignIn = async (page, options) => {
  * The hub's own message is "You cannot access Qlik Sense because you have no access pass." The
  * page is English in the browser BSI launches. Matched on "you have no access pass", not on
  * "no access pass" alone: the check reads the whole page, and an app that reports on licences
- * can well have a sheet called "Users with no access pass".
+ * can well have a sheet called "Users with no access pass". And only off the app: see
+ * {@link isOnApp}.
  */
 const NO_ACCESS_PASS_PATTERN = /you have no access pass/i;
 
@@ -423,6 +448,26 @@ const pageText = async (page) => {
         return String(await page.evaluate(() => globalThis.document.body?.innerText ?? ''));
     } catch {
         return '';
+    }
+};
+
+/**
+ * Whether the browser is still on an app, rather than sent somewhere else.
+ *
+ * Qlik Sense sends a user without an access pass away from the app, to the hub's message. A page
+ * still on the app was let in, and its own text - the description, sheet titles - may well
+ * mention access passes, so the access-pass check is not run there.
+ *
+ * @param {object} page - Puppeteer page.
+ *
+ * @returns {boolean} `true` when the page's URL path is an app's.
+ */
+const isOnApp = (page) => {
+    try {
+        // The path only: a hub address can carry the app's URL in its query or hash.
+        return /\/sense\/app\//i.test(new URL(String(page.url?.() ?? '')).pathname);
+    } catch {
+        return false;
     }
 };
 
@@ -459,7 +504,7 @@ export const assertQpsSessionSignedIn = async (
     const prefix = normalizeVirtualProxyPrefix(options.prefix);
     const notSignedIn = `${logPrefix}: not signed in with --login-method session`;
 
-    if (NO_ACCESS_PASS_PATTERN.test(await pageText(page))) {
+    if (!isOnApp(page) && NO_ACCESS_PASS_PATTERN.test(await pageText(page))) {
         throw new QseowError(
             `${notSignedIn}: the proxy accepted the session, but Qlik Sense says ${user} has no access pass. Give ${user} an access pass under License management in the QMC, or use a user who has one, then run again.`
         );

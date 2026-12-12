@@ -1,4 +1,6 @@
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -189,6 +191,31 @@ describe('deleteQpsSession', () => {
         expect(error.message).toBe('No answer from sense.example.com:4243 within 0.05 s');
         expect(error.message).not.toContain('canceled');
         expect(isQpsApiUnreachable(error)).toBe(true);
+        // No connection was opened, so nothing can have been sent.
+        expect(error.connected).toBe(false);
+    });
+
+    test('says a timeout came after the TLS connection opened, when it did', async () => {
+        axiosMock.mockImplementationOnce((config) => {
+            const socket = new EventEmitter();
+            const open = jest
+                .spyOn(https.Agent.prototype, 'createConnection')
+                .mockReturnValue(socket);
+            try {
+                expect(config.httpsAgent.createConnection({})).toBe(socket);
+            } finally {
+                open.mockRestore();
+            }
+            socket.emit('secureConnect');
+            return Promise.reject(
+                Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' })
+            );
+        });
+
+        await expect(deleteQpsSession(target)).rejects.toMatchObject({
+            code: 'ETIMEDOUT',
+            connected: true,
+        });
     });
 
     test("reports axios's own response timeout the same way", async () => {

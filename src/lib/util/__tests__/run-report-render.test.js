@@ -411,7 +411,7 @@ describe('renderRunPlanLines - Cloud', () => {
         };
 
         const text = renderRunPlanLines(report).join('\n');
-        expect(text).toContain('skipped (--skip-login)');
+        expect(text).toContain('skipped (--skip-login or --login-method skip)');
         expect(text).not.toContain('logon user');
         expect(text).not.toContain('undefined');
     });
