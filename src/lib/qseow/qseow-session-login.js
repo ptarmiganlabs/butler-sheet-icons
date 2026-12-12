@@ -85,7 +85,7 @@ const sessionUserLabel = (options) => `${options.logonuserdir}\\${options.logonu
  *
  * @returns {string} The escaped text.
  */
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 /**
  * The proxy's text for a status, with the session id taken out should the proxy echo it.
@@ -317,7 +317,8 @@ export const startQpsSessionSignIn = async (page, options) => {
             stopCreate.abort();
             return;
         }
-        end();
+        // Not awaited: the signal handler cannot wait, and `end()` never rejects.
+        void end();
     });
 
     let created;

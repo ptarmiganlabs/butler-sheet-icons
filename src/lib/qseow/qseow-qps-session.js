@@ -406,7 +406,7 @@ export const QSEOW_HEADER_AUTH_METHODS = Object.freeze([1, 2]);
  * @returns {string} E.g. `HeaderStaticUserDirectory`, or `unknown (7)`.
  */
 export const describeVirtualProxyAuthMethod = (method) =>
-    QSEOW_VIRTUAL_PROXY_AUTH_METHODS[method] ?? `unknown (${method})`;
+    QSEOW_VIRTUAL_PROXY_AUTH_METHODS[method] ?? `unknown (${JSON.stringify(method)})`;
 
 /** `code` of the error {@link readVirtualProxySessionConfig} throws for an ambiguous prefix. */
 export const AMBIGUOUS_VIRTUAL_PROXY = 'BSI_AMBIGUOUS_VIRTUAL_PROXY';
