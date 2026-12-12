@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.5.3](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v5.5.2...butler-sheet-icons-v5.5.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* sign out only the run's own Qlik Sense session on QSEoW ([906dc6e](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/906dc6e94c135c3685415012e18882e57e197b17)), closes [#1256](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1256)
+
+
+### Documentation
+
+* archive the published sign-out draft ([e08f2e9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/e08f2e9bc60f46e9fcd9dc81fe10b976126e190e))
+
 ## [5.5.2](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v5.5.1...butler-sheet-icons-v5.5.2) (2026-11-24)
 
 
