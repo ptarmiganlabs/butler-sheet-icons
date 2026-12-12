@@ -4,6 +4,13 @@ import { logger, sleep } from '../../globals.js';
 import { isInterrupted } from '../util/interrupt.js';
 import { describeWithCauses } from '../util/log-error.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
+import { CertError } from '../util/errors.js';
+import {
+    QSEOW_DEFAULT_QPS_PORT,
+    deleteQpsSession,
+    findQpsSessionCookie,
+    isQpsApiUnreachable,
+} from './qseow-qps-session.js';
 
 /** The stable selector for the Qlik Sense hub logout item. */
 export const QSEOW_LOGOUT_BUTTON_SELECTOR =
@@ -14,6 +21,210 @@ export const QSEOW_LOGOUT_API_TIMEOUT_MS = 30000;
 
 const FALLBACK_SELECTOR_TIMEOUT = 15000;
 const DEFAULT_PAGE_TIMEOUT = 90000;
+
+/**
+ * QPS API endpoints (`host:port`) found unreachable earlier in this run.
+ *
+ * A firewall that blocks 4243 blocks it for every app, and each logout would otherwise wait out
+ * the API timeout again - twice per app with the after-overview capture. So once a port is
+ * known to be unreachable, later logouts in the same run go straight to the fallback.
+ *
+ * Only an unreachable port is recorded (see `isQpsApiUnreachable`). A reset connection, a TLS
+ * failure, a certificate that could not be read or an HTTP status other than 200 is about one
+ * call, and skipping the rest of the run's attempts for it would sign the user out everywhere
+ * on every later app - the very behaviour this step exists to avoid.
+ */
+const unreachableQpsApis = new Set();
+
+/**
+ * QPS API endpoints whose fallback has already been explained at `info` in this run.
+ *
+ * Separate from {@link unreachableQpsApis}: a failure that is retried on every logout, such as
+ * a proxy answering 403, is still explained once rather than once per logout.
+ */
+const explainedQpsApis = new Set();
+
+/**
+ * Forgets what earlier logouts found out about the QPS API, so each test starts from a fresh
+ * run.
+ *
+ * @returns {void}
+ */
+export const resetQpsSessionApiState = () => {
+    unreachableQpsApis.clear();
+    explainedQpsApis.clear();
+};
+
+/**
+ * Says why this logout falls back to ending all of the user's sessions.
+ *
+ * At `info` the first time for an endpoint, so an administrator sees the reason and the cost
+ * once; at `verbose` afterwards, so a run over many apps does not repeat it for every logout.
+ *
+ * @param {string} endpoint - QPS API `host:port`.
+ * @param {string[]} lines - The explanation, one log line each, without the `QSEOW:` prefix.
+ *
+ * @returns {void}
+ */
+const explainFallback = (endpoint, lines) => {
+    if (explainedQpsApis.has(endpoint)) {
+        logger.verbose(`QSEOW: ${lines.join(' ')}`);
+        return;
+    }
+
+    explainedQpsApis.add(endpoint);
+    for (const line of lines) {
+        logger.info(`QSEOW: ${line}`);
+    }
+};
+
+/**
+ * Collects what a logout needs from the command options.
+ *
+ * One builder rather than an object literal at each of the three places a QSEoW browser session
+ * ends - the main session, the after-overview capture and the `--change-app-owner` sign-in - so
+ * a field the logout starts to need cannot reach two of them and miss the third.
+ *
+ * @param {object} options - Command options.
+ * @param {object} session - Facts about the browser session being ended.
+ * @param {string} session.hubUrl - URL of the Qlik Sense hub the session signed in to.
+ * @param {number} session.pageTimeout - Navigation timeout in milliseconds.
+ *
+ * @returns {object} Options for {@link qseowLogout} and {@link qseowLogoutQuietly}.
+ */
+export const buildQseowLogoutOptions = (options, { hubUrl, pageTimeout }) => ({
+    host: options.host,
+    qpsport: options.qpsport,
+    prefix: options.prefix,
+    certfile: options.certfile,
+    certkeyfile: options.certkeyfile,
+    rejectUnauthorized: options.rejectUnauthorized,
+    hubUrl,
+    pageTimeout,
+    pagewait: options.pagewait,
+    senseVersion: options.senseVersion,
+});
+
+/**
+ * Ends only this run's proxy session, through the QPS API on 4243 (issue #1256).
+ *
+ * The browser-facing logout further down ends every session the logon user has on the virtual
+ * proxy, so a run used to sign that person out of their own browser as well. This reads the
+ * session id from the browser's cookie and ends that one session by id instead.
+ *
+ * Returns `false` - never throws - whenever the session could not be ended this way, and the
+ * caller then falls back to the logout that ends all of them. That fallback is no worse than
+ * the behaviour before this function existed, and it is harmless when the session is already
+ * gone: sent with a dead cookie, `DELETE /qps/user` answers 204 and touches nothing.
+ *
+ * @param {object} page - Puppeteer page holding the authenticated session.
+ * @param {object} options - Logout options, as built by {@link buildQseowLogoutOptions}.
+ *
+ * @returns {Promise<boolean>} `true` when this run's session was ended and nothing else is
+ *     needed.
+ */
+const endOwnSession = async (page, options) => {
+    // Without these there is no way to reach the QPS API, so this step does not apply.
+    if (!options.host || !options.certfile || !options.certkeyfile) {
+        return false;
+    }
+
+    const qpsport = options.qpsport ?? QSEOW_DEFAULT_QPS_PORT;
+    const endpoint = `${options.host}:${qpsport}`;
+    // The account is not named here. The run card already says who the logon user is, and an
+    // account name read from the environment in this line is what CodeQL reports as clear-text
+    // logging of sensitive data (PR #1260).
+    const consequence = `Logging out through the Qlik Sense proxy instead, which also signs the logon user out of their other Qlik Sense sessions on this virtual proxy.`;
+
+    if (unreachableQpsApis.has(endpoint)) {
+        logger.verbose(
+            `QSEOW: The Qlik Sense proxy API at ${endpoint} could not be reached earlier in this run. ${consequence}`
+        );
+        return false;
+    }
+
+    let cookies;
+    try {
+        cookies = await page.browserContext().cookies();
+    } catch (err) {
+        // The usual cause is an interrupted run whose browser is already closed. The fallback
+        // below reports that case in its own words.
+        logger.verbose(`QSEOW: Could not read the browser's cookies: ${describeWithCauses(err)}`);
+        return false;
+    }
+
+    const sessionCookie = findQpsSessionCookie(cookies, options.prefix);
+    if (!sessionCookie) {
+        explainFallback(endpoint, [
+            `Could not tell which browser cookie holds this run's Qlik Sense session, so it cannot be ended on its own. ${consequence}`,
+        ]);
+        return false;
+    }
+
+    let result;
+    try {
+        result = await deleteQpsSession({
+            host: options.host,
+            qpsport,
+            prefix: options.prefix,
+            sessionId: sessionCookie.value,
+            certfile: options.certfile,
+            certkeyfile: options.certkeyfile,
+            rejectUnauthorized: options.rejectUnauthorized,
+        });
+    } catch (err) {
+        if (err instanceof CertError) {
+            explainFallback(endpoint, [
+                `Could not read the client certificate to end only this run's session through the Qlik Sense proxy API: ${describeWithCauses(err)}`,
+                consequence,
+                'Check that --certfile and --certkeyfile name readable files.',
+            ]);
+            return false;
+        }
+
+        if (isQpsApiUnreachable(err)) {
+            unreachableQpsApis.add(endpoint);
+            explainFallback(endpoint, [
+                `Could not reach the Qlik Sense proxy API at ${endpoint} to end only this run's session: ${describeWithCauses(err)}`,
+                consequence,
+                `To keep those sessions signed in, allow this machine to reach port ${qpsport} on the Qlik Sense server, or set --qpsport if the proxy API listens on another port.`,
+            ]);
+            return false;
+        }
+
+        // Reached, but the call failed: a reset connection, a TLS failure. Tried again on the
+        // next logout, since nothing says it will fail the same way.
+        explainFallback(endpoint, [
+            `The call to the Qlik Sense proxy API at ${endpoint} to end only this run's session failed: ${describeWithCauses(err)}`,
+            consequence,
+        ]);
+        return false;
+    }
+
+    if (result.status === 200) {
+        logger.verbose(
+            `QSEOW: Ended this run's Qlik Sense session through the proxy API at ${endpoint}. Other sessions of the same user stay signed in.`
+        );
+        return true;
+    }
+
+    if (result.status === 404) {
+        // Most likely the session has already ended. Not certain, though, so the fallback still
+        // runs: with a dead cookie it does nothing, and with a live one it releases the session.
+        logger.verbose(
+            `QSEOW: The Qlik Sense proxy API at ${endpoint} has no session with this run's id. It may already have ended; logging out through the proxy as well in case it has not.`
+        );
+        return false;
+    }
+
+    // Not recorded as unreachable: a status is an answer about this call, and the next logout
+    // asks again.
+    const detail = result.message ? ` (${result.message})` : '';
+    explainFallback(endpoint, [
+        `The Qlik Sense proxy API at ${endpoint} did not end this run's session: HTTP ${result.status}${detail}. ${consequence}`,
+    ]);
+    return false;
+};
 
 /**
  * Builds the Qlik Proxy Service session endpoint for a virtual proxy.
@@ -126,12 +337,23 @@ const logoutViaHub = async (page, logoutOptions, xpathHubUserPageButton, legacyL
 /**
  * Ends the authenticated QSEoW browser session.
  *
- * The QPS API is preferred because it is independent of Sense web-client markup and of the
- * logged-in user's menu contents. The DOM path remains as a compatibility fallback for virtual
- * proxies or authentication modes where the browser-side DELETE is not accepted.
+ * Three ways, tried in order, each a fallback for the one before:
+ *
+ * 1. End only this run's session by id, through the QPS API on `--qpsport` (4243) with the
+ *    client certificate. The logon user's other sessions - their own browser, typically - stay
+ *    signed in (issue #1256).
+ * 2. `DELETE /qps/user` from the page, on the hub's port. Independent of Sense web-client markup,
+ *    but it ends every session the user has on this virtual proxy, which is what the hub's own
+ *    Log out does too.
+ * 3. The hub's user menu, for virtual proxies or authentication modes where the browser-side
+ *    DELETE is not accepted.
  *
  * @param {object} page - Puppeteer page holding the authenticated session.
- * @param {object} options - Logout options.
+ * @param {object} options - Logout options, as built by {@link buildQseowLogoutOptions}.
+ * @param {string} [options.host] - Qlik Sense server host name, for the QPS API.
+ * @param {number|string} [options.qpsport] - QPS API port. Defaults to 4243.
+ * @param {string} [options.certfile] - Client certificate file, for the QPS API.
+ * @param {string} [options.certkeyfile] - Client certificate key file, for the QPS API.
  * @param {string} [options.prefix] - Qlik Sense virtual proxy prefix.
  * @param {string} options.hubUrl - URL of the Qlik Sense hub.
  * @param {number} options.pageTimeout - Navigation timeout in milliseconds.
@@ -145,12 +367,18 @@ const logoutViaHub = async (page, logoutOptions, xpathHubUserPageButton, legacyL
  *     still close the browser and release the engine session.
  */
 export const qseowLogout = async (page, options, xpathHubUserPageButton, legacyLogoutButton) => {
+    if (await endOwnSession(page, options)) {
+        return true;
+    }
+
     let apiStatus;
 
     try {
         apiStatus = await logoutViaApi(page, options.prefix, QSEOW_LOGOUT_API_TIMEOUT_MS);
         if (apiStatus === 204) {
-            logger.verbose(`QSEOW: Logged out via QPS session API`);
+            logger.verbose(
+                `QSEOW: Logged out through the proxy's /qps/user, which ends every session of this user on this virtual proxy`
+            );
             return true;
         }
 

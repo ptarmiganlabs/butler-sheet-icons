@@ -20,8 +20,9 @@
     "qseow create-sheet-thumbnails": {
         "--host": "--host qlik-server.company.com",
         "--engineport": "--engineport 4748",
-        "--qrsport": "--qrsport 4243",
+        "--qrsport": "--qrsport 14242",
         "--port": "--port 8443",
+        "--qpsport": "--qpsport 14243",
         "--certfile": "--certfile ./cert/client.pem",
         "--certkeyfile": "--certkeyfile ./cert/client_key.pem",
         "--rejectUnauthorized": "--rejectUnauthorized true",

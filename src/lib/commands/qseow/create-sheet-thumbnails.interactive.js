@@ -67,6 +67,7 @@ const ADVANCED_KEYS = [
     'engineport',
     'qrsport',
     'port',
+    'qpsport',
     'schemaversion',
     'rejectUnauthorized',
     'secure',

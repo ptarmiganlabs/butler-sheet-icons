@@ -916,6 +916,7 @@ describe('progressive disclosure', () => {
                 engineport: '4747',
                 qrsport: '4242',
                 port: '', // optional, left blank on purpose
+                qpsport: '4243',
                 schemaversion: '12.612.0',
                 rejectUnauthorized: false,
                 secure: true,
@@ -939,6 +940,8 @@ describe('progressive disclosure', () => {
 
         const asked = runtime.asked.map((a) => a.key);
         expect(asked).toContain('engineport');
+        // With the other ports: only a server whose proxy API is not on 4243 needs it (#1256).
+        expect(asked).toContain('qpsport');
         expect(asked).toContain('senseVersion');
         // Behind the advanced gate rather than in the main flow: most runs never name a
         // browser cache directory, and an unplaced key would be asked last and ungated.
@@ -964,6 +967,7 @@ describe('progressive disclosure', () => {
                 engineport: '4747',
                 qrsport: '4242',
                 port: '',
+                qpsport: '4243',
                 schemaversion: '12.612.0',
                 rejectUnauthorized: false,
                 secure: true,

@@ -22,7 +22,7 @@ import { activeLiveView } from '../util/run-live.js';
 import { addAppToReport, recordPlannedSheet, recordAppOutcome } from '../util/run-report.js';
 import { appProgressLine, sheetProgressLine } from '../util/run-report-render.js';
 import { captureSheetImage, blurSheetImage } from './sheet-screenshot.js';
-import { qseowLogoutQuietly } from './qseow-logout.js';
+import { buildQseowLogoutOptions, qseowLogoutQuietly } from './qseow-logout.js';
 import { getQseowHubSelectors } from './qseow-selectors.js';
 import { logError, logAppFailure, describeWithCauses } from '../util/log-error.js';
 import {
@@ -428,18 +428,15 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                         // fail, and a run of failures could take the server to the point where
                         // it refuses to open apps at all.
                         //
-                        // The API path avoids a version- and privilege-dependent hub menu. The
-                        // fallback remains available for virtual proxies or authentication
-                        // modes that do not accept the browser-side QPS DELETE.
+                        // `qseowLogout` ends only this run's session where the QPS API allows it,
+                        // so the logon user stays signed in elsewhere (#1256), and falls back to
+                        // the logout that ends all of the user's sessions on this virtual proxy.
                         await qseowLogoutQuietly(
                             signedInPage,
-                            {
-                                prefix: options.prefix,
+                            buildQseowLogoutOptions(options, {
                                 hubUrl: signedInHubUrl,
                                 pageTimeout,
-                                pagewait: options.pagewait,
-                                senseVersion: options.senseVersion,
-                            },
+                            }),
                             xpathHubUserPageButton,
                             legacyLogoutButton
                         );

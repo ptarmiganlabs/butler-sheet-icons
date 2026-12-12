@@ -19,7 +19,10 @@ jest.unstable_mockModule('../../browser/browser-launch.js', () => ({
     launchBrowserForApp: jest.fn(),
     closeBrowserQuietly: jest.fn(),
 }));
-jest.unstable_mockModule('../qseow-logout.js', () => ({ qseowLogoutQuietly: jest.fn() }));
+jest.unstable_mockModule('../qseow-logout.js', () => ({
+    qseowLogoutQuietly: jest.fn(),
+    buildQseowLogoutOptions: (options, session) => ({ ...options, ...session }),
+}));
 jest.unstable_mockModule('../../util/image-dir.js', () => ({ removeStaleImage: jest.fn() }));
 
 // The account is the machine's; a fixed one keeps the messages assertable on any host. The helper

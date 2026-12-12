@@ -3,7 +3,7 @@ import { launchBrowserForApp, closeBrowserQuietly } from '../browser/browser-lau
 import { QseowError } from '../util/errors.js';
 import { formLogin, assertAuthenticated } from '../browser/form-login.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
-import { qseowLogoutQuietly } from './qseow-logout.js';
+import { buildQseowLogoutOptions, qseowLogoutQuietly } from './qseow-logout.js';
 import { removeStaleImage } from '../util/image-dir.js';
 import { currentAccount } from '../util/os-account.js';
 import { getQseowHubSelectors } from './qseow-selectors.js';
@@ -439,13 +439,7 @@ export const captureQseowOverviewAfter = async (
         // overview" when the screenshot is already on disk.
         await qseowLogoutQuietly(
             signedInPage,
-            {
-                prefix: options.prefix,
-                hubUrl: signedInHubUrl,
-                pageTimeout,
-                pagewait: options.pagewait,
-                senseVersion: options.senseVersion,
-            },
+            buildQseowLogoutOptions(options, { hubUrl: signedInHubUrl, pageTimeout }),
             userMenuButton,
             legacyLogoutButton
         );
@@ -541,13 +535,7 @@ export const readQseowBrowserUser = async (options) => {
     } finally {
         await qseowLogoutQuietly(
             page,
-            {
-                prefix: options.prefix,
-                hubUrl,
-                pageTimeout,
-                pagewait: options.pagewait,
-                senseVersion: options.senseVersion,
-            },
+            buildQseowLogoutOptions(options, { hubUrl, pageTimeout }),
             hubSelectors.userMenuButton,
             hubSelectors.legacyLogoutButton
         );
