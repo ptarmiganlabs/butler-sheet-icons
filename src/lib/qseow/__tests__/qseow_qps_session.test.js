@@ -15,7 +15,9 @@ const {
     defaultQpsSessionCookieName,
     deleteQpsSession,
     findQpsSessionCookie,
+    isQpsApiUnreachable,
 } = await import('../qseow-qps-session.js');
+const { CertError } = await import('../../util/errors.js');
 
 const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsi-qps-test-'));
 const certfile = path.join(certDir, 'client.pem');
@@ -122,5 +124,73 @@ describe('deleteQpsSession', () => {
         axiosMock.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
 
         await expect(deleteQpsSession(target)).rejects.toThrow('ECONNREFUSED');
+    });
+
+    test('gives up on a call that never answers, and says it timed out', async () => {
+        // What a firewall that drops the connection attempt looks like to axios: nothing,
+        // until the request's own signal aborts it with a bare "canceled". A real, short
+        // timeout rather than fake timers, because AbortSignal.timeout runs on Node's own clock.
+        axiosMock.mockImplementationOnce(
+            (config) =>
+                new Promise((_resolve, reject) => {
+                    config.signal.addEventListener('abort', () => {
+                        reject(Object.assign(new Error('canceled'), { code: 'ERR_CANCELED' }));
+                    });
+                })
+        );
+
+        const started = Date.now();
+        const error = await deleteQpsSession({ ...target, timeoutMs: 50 }).catch((err) => err);
+
+        expect(Date.now() - started).toBeLessThan(2000);
+        expect(error.code).toBe('ETIMEDOUT');
+        expect(error.message).toBe('No answer from sense.example.com:4243 within 0.05 s');
+        expect(error.message).not.toContain('canceled');
+        expect(isQpsApiUnreachable(error)).toBe(true);
+    });
+
+    test("reports axios's own response timeout the same way", async () => {
+        axiosMock.mockRejectedValueOnce(
+            Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' })
+        );
+
+        await expect(deleteQpsSession(target)).rejects.toMatchObject({
+            code: 'ETIMEDOUT',
+            message: 'No answer from sense.example.com:4243 within 10 s',
+        });
+    });
+
+    test('throws a CertError, without calling the API, when the key cannot be read', async () => {
+        const error = await deleteQpsSession({
+            ...target,
+            certkeyfile: path.join(certDir, 'missing-key.pem'),
+        }).catch((err) => err);
+
+        expect(error).toBeInstanceOf(CertError);
+        expect(error.message).toContain('missing-key.pem');
+        expect(axiosMock).not.toHaveBeenCalled();
+    });
+});
+
+describe('isQpsApiUnreachable', () => {
+    test.each([
+        ['ECONNREFUSED', true],
+        ['EHOSTUNREACH', true],
+        ['ENETUNREACH', true],
+        ['ENOTFOUND', true],
+        ['EAI_AGAIN', true],
+        ['ETIMEDOUT', true],
+        // Reached, but this one call failed.
+        ['ECONNRESET', false],
+        ['ERR_TLS_CERT_ALTNAME_INVALID', false],
+        [undefined, false],
+    ])('code %p is unreachable: %p', (code, expected) => {
+        expect(isQpsApiUnreachable(Object.assign(new Error('x'), { code }))).toBe(expected);
+    });
+
+    test('looks at the cause too, and tolerates non-errors', () => {
+        expect(isQpsApiUnreachable(new Error('x', { cause: { code: 'ECONNREFUSED' } }))).toBe(true);
+        expect(isQpsApiUnreachable(undefined)).toBe(false);
+        expect(isQpsApiUnreachable('ECONNREFUSED')).toBe(false);
     });
 });

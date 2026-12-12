@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import axios from 'axios';
 
 import { getCertFilePaths } from '../util/cert.js';
+import { CertError } from '../util/errors.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
 import { QSEOW_DEFAULT_QPS_PORT } from './qseow-qps-port.js';
 
@@ -12,6 +13,64 @@ export { QSEOW_DEFAULT_QPS_PORT };
 
 /** How long a QPS API call may take before it is abandoned. */
 export const QSEOW_QPS_API_TIMEOUT_MS = 10000;
+
+/**
+ * Error codes that mean the QPS API port cannot be reached from this machine at all.
+ *
+ * Refused, no route, no such host, or no answer within the timeout. Each of these says
+ * something about the network path to the port that will be just as true on the next call.
+ * A reset connection, a TLS failure or an HTTP status says something about one call and
+ * is not included.
+ */
+const UNREACHABLE_CODES = new Set([
+    'ECONNREFUSED',
+    'EHOSTUNREACH',
+    'ENETUNREACH',
+    'ENOTFOUND',
+    'EAI_AGAIN',
+    'ETIMEDOUT',
+]);
+
+/**
+ * Tells whether an error from {@link deleteQpsSession} means the QPS API port is unreachable.
+ *
+ * For a caller deciding whether trying again later in the same run is worth it: an unreachable
+ * port stays unreachable, and each attempt against one that drops connections costs the full
+ * timeout.
+ *
+ * @param {unknown} err - What {@link deleteQpsSession} threw.
+ *
+ * @returns {boolean} `true` when the port cannot be reached; `false` for anything else.
+ */
+export const isQpsApiUnreachable = (err) =>
+    UNREACHABLE_CODES.has(err?.code) || UNREACHABLE_CODES.has(err?.cause?.code);
+
+/**
+ * Reads the client certificate and key for a QPS API call.
+ *
+ * Separate from the request so that a certificate that cannot be read is reported as that,
+ * rather than as a QPS API that could not be reached - the two need different fixes.
+ *
+ * @param {string} certfile - Client certificate file, as given to `--certfile`.
+ * @param {string} certkeyfile - Client certificate key file, as given to `--certkeyfile`.
+ *
+ * @returns {{cert: Buffer, key: Buffer}} The certificate and key.
+ *
+ * @throws {CertError} When either file cannot be resolved or read.
+ */
+const readClientCertificate = (certfile, certkeyfile) => {
+    try {
+        const { fileCert, fileCertKey } = getCertFilePaths({ certfile, certkeyfile });
+        return { cert: fs.readFileSync(fileCert), key: fs.readFileSync(fileCertKey) };
+    } catch (err) {
+        if (err instanceof CertError) {
+            throw err;
+        }
+        throw new CertError(`Could not read the client certificate or key: ${err.message}`, {
+            cause: err,
+        });
+    }
+};
 
 /**
  * The cookie name a virtual proxy uses for its session unless an administrator chose another.
@@ -95,8 +154,14 @@ const qpsApiUrl = ({ host, qpsport, prefix }, path) => {
  * same way.
  *
  * Never throws for an HTTP status; the caller decides what a 404 or a 403 means for it. It does
- * throw when the API cannot be reached at all (refused, unreachable, timed out, TLS failure),
- * because that is a property of the network rather than of the session.
+ * throw when the call cannot be made or gets no HTTP answer:
+ *
+ * - a `CertError` when the client certificate or key cannot be read;
+ * - an error with code `ETIMEDOUT` when there is no answer within the timeout, including a
+ *   firewall that silently drops the connection attempt;
+ * - the network error otherwise (refused, unreachable, reset, TLS failure).
+ *
+ * {@link isQpsApiUnreachable} tells which of those mean the port cannot be reached at all.
  *
  * @param {object} target - The session to end and where its proxy is.
  * @param {string} target.host - Qlik Sense server host name.
@@ -124,26 +189,44 @@ export const deleteQpsSession = async ({
     rejectUnauthorized,
     timeoutMs = QSEOW_QPS_API_TIMEOUT_MS,
 }) => {
+    const { cert, key } = readClientCertificate(certfile, certkeyfile);
+
     // QPS requires an xrfkey of exactly 16 characters, repeated in the header.
     const xrfKey = crypto.randomBytes(8).toString('hex');
-    const { fileCert, fileCertKey } = getCertFilePaths({ certfile, certkeyfile });
+    const url = qpsApiUrl({ host, qpsport, prefix }, `/session/${encodeURIComponent(sessionId)}`);
 
-    const response = await axios({
-        method: 'delete',
-        url: `${qpsApiUrl({ host, qpsport, prefix }, `/session/${encodeURIComponent(sessionId)}`)}?xrfkey=${xrfKey}`,
-        headers: { 'X-Qlik-Xrfkey': xrfKey },
-        httpsAgent: new https.Agent({
-            cert: fs.readFileSync(fileCert),
-            key: fs.readFileSync(fileCertKey),
-            rejectUnauthorized: rejectUnauthorized === true || rejectUnauthorized === 'true',
-        }),
-        // `timeout` only covers waiting for a response. A firewall that drops the connection
-        // attempt silently would otherwise hold the run for the operating system's connect
-        // timeout, once per logout, so the signal bounds the connection as well.
-        timeout: timeoutMs,
-        signal: AbortSignal.timeout(timeoutMs),
-        validateStatus: () => true,
-    });
+    // `timeout` only covers waiting for a response. A firewall that drops the connection
+    // attempt silently would otherwise hold the run for the operating system's connect timeout
+    // (over a minute on macOS), once per logout, so the signal bounds the connection as well.
+    const signal = AbortSignal.timeout(timeoutMs);
+
+    let response;
+    try {
+        response = await axios({
+            method: 'delete',
+            url: `${url}?xrfkey=${xrfKey}`,
+            headers: { 'X-Qlik-Xrfkey': xrfKey },
+            httpsAgent: new https.Agent({
+                cert,
+                key,
+                rejectUnauthorized: rejectUnauthorized === true || rejectUnauthorized === 'true',
+            }),
+            timeout: timeoutMs,
+            signal,
+            validateStatus: () => true,
+        });
+    } catch (err) {
+        // Either bound can end the call: the signal surfaces as axios's bare "canceled", the
+        // response timeout as ECONNABORTED. Both mean the same thing to an administrator. No
+        // `cause`: the original says nothing more, and the log would append its "canceled".
+        if (signal.aborted || err?.code === 'ECONNABORTED') {
+            throw Object.assign(
+                new Error(`No answer from ${new URL(url).host} within ${timeoutMs / 1000} s`),
+                { code: 'ETIMEDOUT' }
+            );
+        }
+        throw err;
+    }
 
     const body = response.data;
     return {

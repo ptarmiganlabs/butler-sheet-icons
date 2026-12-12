@@ -382,9 +382,14 @@ describe('qseowLogout ends only its own session through the QPS API (#1256)', ()
     });
 
     test('does not retry an unreachable QPS API for every later logout in the run', async () => {
-        // Two logouts per app with the after-overview capture: a blocked port would otherwise
-        // cost a timeout and the same three lines each time.
-        axiosMock.mockRejectedValue(new Error('timeout of 10000ms exceeded'));
+        // Two logouts per app with the after-overview capture: a port that drops connections
+        // would otherwise cost the full timeout and the same three lines each time. The code is
+        // what deleteQpsSession throws for a call that got no answer in time.
+        axiosMock.mockRejectedValue(
+            Object.assign(new Error('No answer from sense.example.com:4243 within 10 s'), {
+                code: 'ETIMEDOUT',
+            })
+        );
 
         await qseowLogout(buildPage(), qpsLogoutOptions, hubUserPageButton);
         const infoAfterFirst = logger.info.mock.calls.length;
@@ -394,7 +399,33 @@ describe('qseowLogout ends only its own session through the QPS API (#1256)', ()
         expect(axiosMock).toHaveBeenCalledTimes(1);
         expect(page.evaluate).toHaveBeenCalledTimes(1);
         expect(logger.info.mock.calls.length).toBe(infoAfterFirst);
-        expect(logger.verbose).toHaveBeenCalledWith(expect.stringContaining('failed earlier'));
+        expect(logger.verbose).toHaveBeenCalledWith(
+            expect.stringContaining('could not be reached earlier in this run')
+        );
+    });
+
+    test('tries the QPS API again after a one-off failure, and explains it only once', async () => {
+        // A reset connection says nothing about the next call. Remembering it would sign the
+        // user out everywhere on every later app of the run - the behaviour #1256 removes.
+        axiosMock
+            .mockRejectedValueOnce(
+                Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+            )
+            .mockResolvedValueOnce({ status: 200, data: { LastSessionForUser: false } });
+
+        const first = buildPage();
+        await expect(qseowLogout(first, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+        const second = buildPage();
+        await expect(qseowLogout(second, qpsLogoutOptions, hubUserPageButton)).resolves.toBe(true);
+
+        expect(axiosMock).toHaveBeenCalledTimes(2);
+        expect(first.evaluate).toHaveBeenCalledTimes(1);
+        // The retry succeeded, so the second logout left the user's other sessions alone.
+        expect(second.evaluate).not.toHaveBeenCalled();
+        const info = logger.info.mock.calls.map(([message]) => String(message)).join('\n');
+        expect(info).toContain('socket hang up');
+        // Reached, so the firewall advice would send the administrator the wrong way.
+        expect(info).not.toContain('--qpsport');
     });
 
     test('falls back without blaming the endpoint when the session is already gone (404)', async () => {
@@ -423,6 +454,40 @@ describe('qseowLogout ends only its own session through the QPS API (#1256)', ()
 
         expect(page.evaluate).toHaveBeenCalledTimes(1);
         expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('HTTP 403 (Forbidden)'));
+    });
+
+    test('asks again on the next logout after a refusal, but explains it once', async () => {
+        axiosMock.mockResolvedValue({ status: 403, data: 'Forbidden' });
+
+        await qseowLogout(buildPage(), qpsLogoutOptions, hubUserPageButton);
+        await qseowLogout(buildPage(), qpsLogoutOptions, hubUserPageButton);
+
+        expect(axiosMock).toHaveBeenCalledTimes(2);
+        expect(logger.info).toHaveBeenCalledTimes(1);
+        expect(logger.verbose).toHaveBeenCalledWith(expect.stringContaining('HTTP 403'));
+    });
+
+    test('reports an unreadable client certificate as that, not as an unreachable port', async () => {
+        const page = buildPage();
+        const missing = path.join(certDir, 'no-such-key.pem');
+
+        await expect(
+            qseowLogout(page, { ...qpsLogoutOptions, certkeyfile: missing }, hubUserPageButton)
+        ).resolves.toBe(true);
+        await qseowLogout(
+            buildPage(),
+            { ...qpsLogoutOptions, certkeyfile: missing },
+            hubUserPageButton
+        );
+
+        expect(axiosMock).not.toHaveBeenCalled();
+        expect(page.evaluate).toHaveBeenCalledTimes(1);
+        const info = logger.info.mock.calls.map(([message]) => String(message)).join('\n');
+        expect(info).toContain('Could not read the client certificate');
+        expect(info).toContain('no-such-key.pem');
+        expect(info).toContain('--certfile and --certkeyfile');
+        expect(info).not.toContain('Could not reach');
+        expect(info).not.toContain('--qpsport');
     });
 
     test('does not guess between session cookies it cannot tell apart', async () => {

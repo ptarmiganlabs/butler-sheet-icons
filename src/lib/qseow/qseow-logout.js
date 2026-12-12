@@ -4,10 +4,12 @@ import { logger, sleep } from '../../globals.js';
 import { isInterrupted } from '../util/interrupt.js';
 import { describeWithCauses } from '../util/log-error.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
+import { CertError } from '../util/errors.js';
 import {
     QSEOW_DEFAULT_QPS_PORT,
     deleteQpsSession,
     findQpsSessionCookie,
+    isQpsApiUnreachable,
 } from './qseow-qps-session.js';
 
 /** The stable selector for the Qlik Sense hub logout item. */
@@ -21,23 +23,59 @@ const FALLBACK_SELECTOR_TIMEOUT = 15000;
 const DEFAULT_PAGE_TIMEOUT = 90000;
 
 /**
- * QPS API endpoints (`host:port`) that could not end a session earlier in this run.
+ * QPS API endpoints (`host:port`) found unreachable earlier in this run.
  *
  * A firewall that blocks 4243 blocks it for every app, and each logout would otherwise wait out
- * the API timeout and repeat the same explanation - twice per app with the after-overview
- * capture. So the first failure is explained at `info`, and later logouts in the same run go
- * straight to the fallback with a `verbose` line. A 404 is not recorded here: it is about one
- * session, not about the endpoint.
+ * the API timeout again - twice per app with the after-overview capture. So once a port is
+ * known to be unreachable, later logouts in the same run go straight to the fallback.
+ *
+ * Only an unreachable port is recorded (see `isQpsApiUnreachable`). A reset connection, a TLS
+ * failure, a certificate that could not be read or an HTTP status other than 200 is about one
+ * call, and skipping the rest of the run's attempts for it would sign the user out everywhere
+ * on every later app - the very behaviour this step exists to avoid.
  */
-const unavailableQpsApis = new Set();
+const unreachableQpsApis = new Set();
 
 /**
- * Forgets which QPS API endpoints failed, so each test starts from a fresh run.
+ * QPS API endpoints whose fallback has already been explained at `info` in this run.
+ *
+ * Separate from {@link unreachableQpsApis}: a failure that is retried on every logout, such as
+ * a proxy answering 403, is still explained once rather than once per logout.
+ */
+const explainedQpsApis = new Set();
+
+/**
+ * Forgets what earlier logouts found out about the QPS API, so each test starts from a fresh
+ * run.
  *
  * @returns {void}
  */
 export const resetQpsSessionApiState = () => {
-    unavailableQpsApis.clear();
+    unreachableQpsApis.clear();
+    explainedQpsApis.clear();
+};
+
+/**
+ * Says why this logout falls back to ending all of the user's sessions.
+ *
+ * At `info` the first time for an endpoint, so an administrator sees the reason and the cost
+ * once; at `verbose` afterwards, so a run over many apps does not repeat it for every logout.
+ *
+ * @param {string} endpoint - QPS API `host:port`.
+ * @param {string[]} lines - The explanation, one log line each, without the `QSEOW:` prefix.
+ *
+ * @returns {void}
+ */
+const explainFallback = (endpoint, lines) => {
+    if (explainedQpsApis.has(endpoint)) {
+        logger.verbose(`QSEOW: ${lines.join(' ')}`);
+        return;
+    }
+
+    explainedQpsApis.add(endpoint);
+    for (const line of lines) {
+        logger.info(`QSEOW: ${line}`);
+    }
 };
 
 /**
@@ -109,9 +147,9 @@ const endOwnSession = async (page, options) => {
     const endpoint = `${options.host}:${qpsport}`;
     const consequence = `Logging out through the Qlik Sense proxy instead, which also signs ${describeLogonUser(options)} out of their other Qlik Sense sessions on this virtual proxy.`;
 
-    if (unavailableQpsApis.has(endpoint)) {
+    if (unreachableQpsApis.has(endpoint)) {
         logger.verbose(
-            `QSEOW: The Qlik Sense proxy API at ${endpoint} failed earlier in this run. ${consequence}`
+            `QSEOW: The Qlik Sense proxy API at ${endpoint} could not be reached earlier in this run. ${consequence}`
         );
         return false;
     }
@@ -128,9 +166,9 @@ const endOwnSession = async (page, options) => {
 
     const sessionCookie = findQpsSessionCookie(cookies, options.prefix);
     if (!sessionCookie) {
-        logger.info(
-            `QSEOW: Could not tell which browser cookie holds this run's Qlik Sense session, so it cannot be ended on its own. ${consequence}`
-        );
+        explainFallback(endpoint, [
+            `Could not tell which browser cookie holds this run's Qlik Sense session, so it cannot be ended on its own. ${consequence}`,
+        ]);
         return false;
     }
 
@@ -146,14 +184,31 @@ const endOwnSession = async (page, options) => {
             rejectUnauthorized: options.rejectUnauthorized,
         });
     } catch (err) {
-        unavailableQpsApis.add(endpoint);
-        logger.info(
-            `QSEOW: Could not reach the Qlik Sense proxy API at ${endpoint} to end only this run's session: ${describeWithCauses(err)}`
-        );
-        logger.info(`QSEOW: ${consequence}`);
-        logger.info(
-            `QSEOW: To keep those sessions signed in, allow this machine to reach port ${qpsport} on the Qlik Sense server, or set --qpsport if the proxy API listens on another port.`
-        );
+        if (err instanceof CertError) {
+            explainFallback(endpoint, [
+                `Could not read the client certificate to end only this run's session through the Qlik Sense proxy API: ${describeWithCauses(err)}`,
+                consequence,
+                'Check that --certfile and --certkeyfile name readable files.',
+            ]);
+            return false;
+        }
+
+        if (isQpsApiUnreachable(err)) {
+            unreachableQpsApis.add(endpoint);
+            explainFallback(endpoint, [
+                `Could not reach the Qlik Sense proxy API at ${endpoint} to end only this run's session: ${describeWithCauses(err)}`,
+                consequence,
+                `To keep those sessions signed in, allow this machine to reach port ${qpsport} on the Qlik Sense server, or set --qpsport if the proxy API listens on another port.`,
+            ]);
+            return false;
+        }
+
+        // Reached, but the call failed: a reset connection, a TLS failure. Tried again on the
+        // next logout, since nothing says it will fail the same way.
+        explainFallback(endpoint, [
+            `The call to the Qlik Sense proxy API at ${endpoint} to end only this run's session failed: ${describeWithCauses(err)}`,
+            consequence,
+        ]);
         return false;
     }
 
@@ -173,10 +228,11 @@ const endOwnSession = async (page, options) => {
         return false;
     }
 
-    unavailableQpsApis.add(endpoint);
-    logger.info(
-        `QSEOW: The Qlik Sense proxy API at ${endpoint} did not end this run's session: HTTP ${result.status}${result.message ? ` (${result.message})` : ''}. ${consequence}`
-    );
+    // Not recorded as unreachable: a status is an answer about this call, and the next logout
+    // asks again.
+    explainFallback(endpoint, [
+        `The Qlik Sense proxy API at ${endpoint} did not end this run's session: HTTP ${result.status}${result.message ? ` (${result.message})` : ''}. ${consequence}`,
+    ]);
     return false;
 };
 
