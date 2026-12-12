@@ -572,3 +572,59 @@ describe('buildQseowLogoutOptions', () => {
         });
     });
 });
+
+describe('a session Butler Sheet Icons made itself (--login-method session, issue #1259)', () => {
+    const qpsSessionWith = (ended) => ({
+        cookieName: 'X-Qlik-Session',
+        end: jest.fn(async () => ended),
+    });
+    const options = (qpsSession) =>
+        buildQseowLogoutOptions(
+            {
+                host: 'sense.example.com',
+                certfile,
+                certkeyfile,
+                prefix: '',
+                senseVersion: '2026-May',
+            },
+            { hubUrl: 'https://sense.example.com/hub', pageTimeout: 1000, qpsSession }
+        );
+
+    beforeEach(() => {
+        axiosMock.mockReset();
+    });
+
+    test('the builder carries the handle to the logout', () => {
+        const qpsSession = qpsSessionWith(true);
+
+        expect(options(qpsSession).qpsSession).toBe(qpsSession);
+        expect(options(undefined).qpsSession).toBeUndefined();
+    });
+
+    test.each([true, false])(
+        'is ended by its handle alone, never by /qps/user or the hub menu (ended: %p)',
+        async (ended) => {
+            const page = buildPage();
+            const qpsSession = qpsSessionWith(ended);
+
+            await expect(qseowLogout(page, options(qpsSession), '#menu', '#legacy')).resolves.toBe(
+                ended
+            );
+
+            expect(qpsSession.end).toHaveBeenCalledTimes(1);
+            // Neither fallback, each of which can end the user's other sessions too.
+            expect(page.evaluate).not.toHaveBeenCalled();
+            expect(page.goto).not.toHaveBeenCalled();
+            expect(page.browserContext).not.toHaveBeenCalled();
+            expect(axiosMock).not.toHaveBeenCalled();
+        }
+    );
+
+    test('qseowLogoutQuietly ends it even with no page, as after an interrupt closed the browser', async () => {
+        const qpsSession = qpsSessionWith(true);
+
+        await qseowLogoutQuietly(undefined, options(qpsSession), '#menu', '#legacy');
+
+        expect(qpsSession.end).toHaveBeenCalledTimes(1);
+    });
+});

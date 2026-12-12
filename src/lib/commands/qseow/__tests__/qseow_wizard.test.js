@@ -44,6 +44,7 @@ const baseAnswers = (overrides = {}) => ({
     apiuserdir: 'INTERNAL',
     apiuserid: 'sa_api',
     skipLogin: false,
+    loginMethod: 'form',
     logonuserdir: 'ACME',
     logonuserid: 'goran',
     logonpwd: 'a-password',
@@ -893,6 +894,7 @@ describe('progressive disclosure', () => {
             'apiuserdir',
             'apiuserid',
             'skipLogin',
+            'loginMethod',
             'logonuserdir',
             'logonuserid',
             'logonpwd',
@@ -1240,5 +1242,119 @@ describe('--skip-login in the wizard', () => {
 
         const attempts = runtime.asked.filter((entry) => entry.key === 'logonpwd');
         expect(attempts).toHaveLength(2);
+    });
+});
+
+describe('--login-method (issue #1259)', () => {
+    /**
+     * Answers for a session sign-in: a user, and no password queued.
+     *
+     * @returns {object} Answers for the scripted runtime.
+     */
+    const sessionAnswers = () => {
+        const answers = baseAnswers({ loginMethod: 'session', _review: 'run' });
+        delete answers.logonpwd;
+        return answers;
+    };
+
+    test('offers form and session, and asks no password for a session', async () => {
+        const runtime = scriptedRuntime(sessionAnswers());
+
+        await runInteractive({ path: PATH, runtime });
+
+        const question = runtime.asked.find((entry) => entry.key === 'loginMethod');
+        expect(question.choices.map((choice) => choice.value ?? choice)).toEqual([
+            'form',
+            'session',
+        ]);
+        const asked = runtime.asked.map((entry) => entry.key);
+        expect(asked).toContain('logonuserdir');
+        expect(asked).toContain('logonuserid');
+        expect(asked).not.toContain('logonpwd');
+
+        const bag = qseowCreateThumbnails.mock.calls[0][0];
+        expect(bag.loginMethod).toBe('session');
+        expect(bag).not.toHaveProperty('logonpwd');
+    });
+
+    test('is not asked once the operator says the proxy signs the browser in by itself', async () => {
+        const answers = baseAnswers({ skipLogin: true });
+        delete answers.loginMethod;
+        delete answers.logonuserdir;
+        delete answers.logonuserid;
+        delete answers.logonpwd;
+        const runtime = scriptedRuntime(answers);
+
+        await runInteractive({ path: PATH, runtime });
+
+        expect(runtime.asked.map((entry) => entry.key)).not.toContain('loginMethod');
+    });
+
+    test('refuses session while a password is already set, without showing it', async () => {
+        const runtime = scriptedRuntime({
+            ...sessionAnswers(),
+            loginMethod: ['session', 'form'],
+        });
+
+        await runInteractive({ path: PATH, presetOptions: { logonpwd: 'hunter2' }, runtime });
+
+        expect(runtime.asked.filter((entry) => entry.key === 'loginMethod')).toHaveLength(2);
+        expect(runtime.output()).toContain(
+            '--logonpwd (BSI_QSEOW_CST_LOGON_PWD) is already set, on the command line or in the environment, and the run refuses a password alongside --login-method session.'
+        );
+        expect(runtime.output()).not.toContain('hunter2');
+        expect(qseowCreateThumbnails.mock.calls[0][0].loginMethod).toBe('form');
+    });
+
+    test('a supplied skip asks neither the skip-login question nor a logon user', async () => {
+        const answers = baseAnswers({ _review: 'run' });
+        for (const key of ['loginMethod', 'skipLogin', 'logonuserdir', 'logonuserid', 'logonpwd']) {
+            delete answers[key];
+        }
+        const runtime = scriptedRuntime(answers);
+
+        await runInteractive({ path: PATH, presetOptions: { loginMethod: 'skip' }, runtime });
+
+        const asked = runtime.asked.map((entry) => entry.key);
+        for (const key of ['skipLogin', 'logonuserdir', 'logonuserid', 'logonpwd']) {
+            expect(asked).not.toContain(key);
+        }
+        expect(qseowCreateThumbnails.mock.calls[0][0].loginMethod).toBe('skip');
+    });
+
+    test('a supplied skip with a password already set is refused where it is checked', async () => {
+        const answers = baseAnswers({ loginMethod: 'form', _review: 'run' });
+        delete answers.logonpwd;
+        const runtime = scriptedRuntime(answers);
+
+        await runInteractive({
+            path: PATH,
+            presetOptions: { loginMethod: 'skip', logonpwd: 'hunter2' },
+            runtime,
+        });
+
+        expect(runtime.output()).toContain(
+            '--login-method skip is set, and --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is already set as well'
+        );
+        expect(runtime.output()).not.toContain('hunter2');
+        expect(qseowCreateThumbnails.mock.calls[0][0].loginMethod).toBe('form');
+    });
+
+    test('a supplied session refuses a yes to the skip-login question', async () => {
+        const answers = baseAnswers({ skipLogin: [true, false], _review: 'run' });
+        delete answers.loginMethod;
+        delete answers.logonpwd;
+        const runtime = scriptedRuntime(answers);
+
+        await runInteractive({ path: PATH, presetOptions: { loginMethod: 'session' }, runtime });
+
+        expect(runtime.asked.filter((entry) => entry.key === 'skipLogin')).toHaveLength(2);
+        expect(runtime.output()).toContain(
+            '--login-method session (BSI_QSEOW_CST_LOGIN_METHOD) is already set, on the command line or in the environment, and the run refuses it alongside --skip-login.'
+        );
+        const asked = runtime.asked.map((entry) => entry.key);
+        expect(asked).toContain('logonuserid');
+        expect(asked).not.toContain('logonpwd');
+        expect(qseowCreateThumbnails.mock.calls[0][0].loginMethod).toBe('session');
     });
 });

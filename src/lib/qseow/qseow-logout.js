@@ -89,10 +89,12 @@ const explainFallback = (endpoint, lines) => {
  * @param {object} session - Facts about the browser session being ended.
  * @param {string} session.hubUrl - URL of the Qlik Sense hub the session signed in to.
  * @param {number} session.pageTimeout - Navigation timeout in milliseconds.
+ * @param {object} [session.qpsSession] - With `--login-method session`, the handle of the session
+ *     BSI made, which the logout ends by its id and nothing else (issue #1259).
  *
  * @returns {object} Options for {@link qseowLogout} and {@link qseowLogoutQuietly}.
  */
-export const buildQseowLogoutOptions = (options, { hubUrl, pageTimeout }) => ({
+export const buildQseowLogoutOptions = (options, { hubUrl, pageTimeout, qpsSession }) => ({
     host: options.host,
     qpsport: options.qpsport,
     prefix: options.prefix,
@@ -103,6 +105,7 @@ export const buildQseowLogoutOptions = (options, { hubUrl, pageTimeout }) => ({
     pageTimeout,
     pagewait: options.pagewait,
     senseVersion: options.senseVersion,
+    qpsSession,
 });
 
 /**
@@ -348,6 +351,10 @@ const logoutViaHub = async (page, logoutOptions, xpathHubUserPageButton, legacyL
  * 3. The hub's user menu, for virtual proxies or authentication modes where the browser-side
  *    DELETE is not accepted.
  *
+ * A session BSI made itself (`--login-method session`, issue #1259) is ended by its id and nothing
+ * else: BSI always knows that id, so neither fallback - each of which can end the user's other
+ * sessions too - is ever needed for it.
+ *
  * @param {object} page - Puppeteer page holding the authenticated session.
  * @param {object} options - Logout options, as built by {@link buildQseowLogoutOptions}.
  * @param {string} [options.host] - Qlik Sense server host name, for the QPS API.
@@ -367,6 +374,12 @@ const logoutViaHub = async (page, logoutOptions, xpathHubUserPageButton, legacyL
  *     still close the browser and release the engine session.
  */
 export const qseowLogout = async (page, options, xpathHubUserPageButton, legacyLogoutButton) => {
+    // Not `options.qpsSession`: the options scan in commands.test.js would read that as an option.
+    const { qpsSession } = options;
+    if (qpsSession) {
+        return qpsSession.end();
+    }
+
     if (await endOwnSession(page, options)) {
         return true;
     }
@@ -473,6 +486,14 @@ export const qseowLogoutQuietly = async (
     xpathHubUserPageButton,
     legacyLogoutButton
 ) => {
+    // A session BSI made is ended by id, from Node, with or without a page: the browser may
+    // already be closed by an interrupt. Its `end()` never throws.
+    const qpsSession = logoutOptions?.qpsSession;
+    if (qpsSession) {
+        await qpsSession.end();
+        return;
+    }
+
     // No page means the run never got as far as signing in, so there is no session to release.
     if (!page) {
         return;

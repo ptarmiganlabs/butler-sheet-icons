@@ -11,7 +11,11 @@ const logger = {
 };
 const sleep = jest.fn().mockResolvedValue(undefined);
 
-jest.unstable_mockModule('../../../globals.js', () => ({ logger, sleep }));
+jest.unstable_mockModule('../../../globals.js', () => ({
+    logger,
+    sleep,
+    bsiExecutablePath: '/opt/bsi',
+}));
 
 // The session helper only needs these for the after-capture, which is not under test here, and
 // the real ones would pull in puppeteer.
@@ -24,6 +28,17 @@ jest.unstable_mockModule('../qseow-logout.js', () => ({
     buildQseowLogoutOptions: (options, session) => ({ ...options, ...session }),
 }));
 jest.unstable_mockModule('../../util/image-dir.js', () => ({ removeStaleImage: jest.fn() }));
+
+// The session strategy (issue #1259) has its own suite, qseow_session_login.test.js. Here it is a
+// seam: what matters is when the sign-in helper starts it, checks it and ends it.
+const qpsSessionEnd = jest.fn().mockResolvedValue(true);
+const startQpsSessionSignIn = jest.fn();
+const assertQpsSessionSignedIn = jest.fn();
+jest.unstable_mockModule('../qseow-session-login.js', () => ({
+    QSEOW_SESSION_LOGIN_METHOD: 'session',
+    startQpsSessionSignIn,
+    assertQpsSessionSignedIn,
+}));
 
 // The account is the machine's; a fixed one keeps the messages assertable on any host. The helper
 // itself is covered in util/__tests__/os_account.test.js.
@@ -519,5 +534,127 @@ describe('readQseowBrowserUser (issue #1209)', () => {
 
         await expect(readQseowBrowserUser(SKIP)).rejects.toBeInstanceOf(QseowError);
         expect(closeBrowserQuietly).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('openQseowAppOverviewPage with --login-method session (issue #1259)', () => {
+    const SESSION = { loginMethod: 'session', logonpwd: undefined };
+
+    beforeEach(() => {
+        startQpsSessionSignIn.mockImplementation(async () => ({
+            cookieName: 'X-Qlik-Session',
+            user: 'ACME\\goran',
+            end: qpsSessionEnd,
+        }));
+        assertQpsSessionSignedIn.mockResolvedValue('ACME\\goran');
+    });
+
+    test('makes the session before opening anything, types nothing, and hands the session back', async () => {
+        const page = withLoginForm(buildPage(), USERNAME_SELECTOR);
+        const order = [];
+        startQpsSessionSignIn.mockImplementation(async () => {
+            order.push('session');
+            return { cookieName: 'X-Qlik-Session', user: 'ACME\\goran', end: qpsSessionEnd };
+        });
+        page.goto.mockImplementation(async () => {
+            order.push('goto');
+            return httpResponse(200, APP_URL);
+        });
+
+        const result = await open(page, SESSION);
+
+        expect(order).toEqual(['session', 'goto']);
+        expect(page.keyboard.type).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+            loginSkipped: false,
+            sessionUser: 'ACME\\goran',
+            qpsSession: { end: qpsSessionEnd },
+        });
+        // Ending it is the caller's job once it has the handle.
+        expect(qpsSessionEnd).not.toHaveBeenCalled();
+    });
+
+    test('checks the page with the cookie name, the HTTP outcome and the /qps/user reader', async () => {
+        const page = buildPage(httpResponse(401, APP_URL));
+        page.evaluate.mockResolvedValue({ userDirectory: 'ACME', userId: 'goran' });
+
+        await open(page, SESSION);
+
+        const [checkedPage, params] = assertQpsSessionSignedIn.mock.calls[0];
+        expect(checkedPage).toBe(page);
+        expect(params.cookieName).toBe('X-Qlik-Session');
+        expect(params.httpFailure).toContain('did not accept the session');
+        await expect(params.readSessionUser()).resolves.toEqual({
+            userDirectory: 'ACME',
+            userId: 'goran',
+        });
+        // Bounded by the navigation timeout, not the 5 s of the best-effort lookup: this answer
+        // decides whether the app is processed at all.
+        expect(page.evaluate.mock.calls.at(-1)[2]).toBe(PARAMS.pageTimeout);
+    });
+
+    test('ends the session when the page is not signed in, and fails with that reason', async () => {
+        assertQpsSessionSignedIn.mockRejectedValue(new QseowError('no access pass'));
+
+        await expect(open(buildPage(), SESSION)).rejects.toThrow('no access pass');
+        expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
+    });
+
+    test('ends the session when the navigation itself fails, as on an interrupted run', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(new Error('Target closed'));
+
+        await expect(open(page, SESSION)).rejects.toThrow('Target closed');
+        expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
+    });
+
+    test('a proxy that asks for Windows authentication did not take the session cookie', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(
+            new Error(
+                'net::ERR_INVALID_AUTH_CREDENTIALS at https://sense.example.com/sense/app/app-1'
+            )
+        );
+
+        const err = await open(page, SESSION).catch((e) => e);
+
+        expect(err).toBeInstanceOf(QseowError);
+        expect(err.message).toContain('did not take the session');
+        expect(err.message).toContain('X-Qlik-Session cookie');
+        // Not the form-login advice, which does not apply to a session.
+        expect(err.message).not.toContain('--skip-login');
+        expect(err.message).not.toContain("'Form'");
+        expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
+    });
+
+    test('has nothing to end when the session could not be made', async () => {
+        startQpsSessionSignIn.mockRejectedValue(new QseowError('header virtual proxy'));
+        const page = buildPage();
+
+        await expect(open(page, SESSION)).rejects.toThrow('header virtual proxy');
+        expect(page.goto).not.toHaveBeenCalled();
+        expect(qpsSessionEnd).not.toHaveBeenCalled();
+    });
+
+    test('the other methods never start a session', async () => {
+        await open(buildPage(), { skipLogin: true });
+        await open(withLoginForm(buildPage(), USERNAME_SELECTOR));
+
+        expect(startQpsSessionSignIn).not.toHaveBeenCalled();
+    });
+});
+
+describe('describeHttpFailure with --login-method session', () => {
+    test.each([401, 403])('a %i says the proxy did not accept the session', (status) => {
+        const text = describeHttpFailure(httpResponse(status, APP_URL), {
+            appUrl: APP_URL,
+            host: 'sense.example.com',
+            skipLogin: false,
+            session: true,
+        });
+
+        expect(text).toContain(`ended on HTTP ${status}`);
+        expect(text).toContain('did not accept the session Butler Sheet Icons made');
+        expect(text).not.toContain('--skip-login');
     });
 });

@@ -25,6 +25,7 @@ import { addDryRunOption } from '../dry-run-option.js';
 import { runCommand } from '../run-command.js';
 import { buildQseowConnectionOptions } from '../qseow-connection-options.js';
 import { QSEOW_DEFAULT_QPS_PORT } from '../../qseow/qseow-qps-port.js';
+import { QSEOW_LOGIN_METHODS } from '../../browser/login-credentials.js';
 import { buildQseowRemoveSheetIconsCommand } from './remove-sheet-icons.js';
 
 /**
@@ -127,11 +128,22 @@ const buildQseowCommand = () => {
             buildSkipLoginOption({
                 envVar: 'BSI_QSEOW_CST_SKIP_LOGIN',
                 description:
-                    'Do not type credentials into a login page: the virtual proxy signs the browser in by itself, for example with Windows authentication as the Windows account running Butler Sheet Icons.\nWith this set, --logonuserdir, --logonuserid and --logonpwd must not be given.',
+                    'Do not type credentials into a login page: the virtual proxy signs the browser in by itself, for example with Windows authentication as the Windows account running Butler Sheet Icons. The same as --login-method skip.\nWith this set, --logonuserdir, --logonuserid and --logonpwd must not be given.',
             })
         )
+        .addOption(
+            // No Commander default: an explicit value has to be told apart from none, so that
+            // --skip-login with --login-method form is refused rather than resolved by guessing.
+            // checkQseowLoginMethod() in the worker applies the default, for the wizard as well.
+            new Option(
+                '--login-method <method>',
+                "How the browser signs in to Qlik Sense. 'form' (the default) types --logonuserdir, --logonuserid and --logonpwd into the login page. 'skip' types nothing, the same as --skip-login. 'session' needs no password: it makes a Qlik Sense session for --logonuserdir and --logonuserid through the proxy service API (--qpsport) with the client certificate, and ends that session when the run is done"
+            )
+                .choices(QSEOW_LOGIN_METHODS)
+                .env('BSI_QSEOW_CST_LOGIN_METHOD')
+        )
         // Not mandatory to Commander: they are required only without --skip-login, which a
-        // declaration cannot express. checkLoginCredentials() in the worker enforces it, for the
+        // declaration cannot express. checkQseowLoginMethod() in the worker enforces it, for the
         // wizard as well as the command line.
         .addOption(
             new Option(
@@ -148,7 +160,7 @@ const buildQseowCommand = () => {
         .addOption(
             new Option(
                 '--logonpwd <password>',
-                'password for user to connect with. Required unless --skip-login is set.'
+                'Password of the user the browser signs in as, typed into the login page. Required with the default --login-method form; must not be given with --skip-login or --login-method session.'
             ).env('BSI_QSEOW_CST_LOGON_PWD')
         )
         .addOption(

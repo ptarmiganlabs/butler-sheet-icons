@@ -161,6 +161,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                     // sign-in itself is what failed.
                     let signedInPage;
                     let signedInHubUrl;
+                    let qpsSession;
 
                     try {
                         // The live `signed in` row (issue #1075) is bound to
@@ -173,17 +174,18 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                         // the two logins cannot drift apart. `loginpage` is this session's
                         // screenshot stem; the after-capture uses `loginpage-after` so it
                         // cannot overwrite the evidence from this one.
-                        const { page, appUrl, hubUrl, qpsUserPath, loginSkipped } =
-                            await openQseowAppOverviewPage(browser, options, appId, {
-                                imgDir,
-                                pageTimeout,
-                                loginPagePrefix: 'loginpage',
-                            });
+                        const opened = await openQseowAppOverviewPage(browser, options, appId, {
+                            imgDir,
+                            pageTimeout,
+                            loginPagePrefix: 'loginpage',
+                        });
+                        const { page, appUrl, hubUrl, qpsUserPath, loginSkipped } = opened;
 
                         // Held for the `finally` below, which has to log this session out
                         // however this block ends.
                         signedInPage = page;
                         signedInHubUrl = hubUrl;
+                        qpsSession = opened.qpsSession;
 
                         // With --skip-login the identity is Windows authentication's choice,
                         // not an option's, and section access means it decides what the
@@ -191,7 +193,12 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                         // here, not in the shared helper, so the after-capture session does
                         // not announce it a second time.
                         let signedInAs = `${options.logonuserdir}\\${options.logonuserid}`;
-                        if (loginSkipped) {
+                        if (qpsSession) {
+                            signedInAs = `${opened.sessionUser} (session)`;
+                            logger.info(
+                                `Signed the browser in as ${opened.sessionUser} through a Qlik Sense proxy session (--login-method session)`
+                            );
+                        } else if (loginSkipped) {
                             const sessionUser = await readQseowSessionUser(page, qpsUserPath);
 
                             signedInAs = sessionUser
@@ -436,6 +443,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                             buildQseowLogoutOptions(options, {
                                 hubUrl: signedInHubUrl,
                                 pageTimeout,
+                                qpsSession,
                             }),
                             xpathHubUserPageButton,
                             legacyLogoutButton

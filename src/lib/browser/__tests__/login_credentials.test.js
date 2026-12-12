@@ -2,6 +2,8 @@ import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
 import {
     checkLoginCredentials,
+    checkQseowLoginMethod,
+    QSEOW_LOGIN_METHODS,
     describeCredentials,
     suppliedCredentials,
     QSEOW_LOGON_CREDENTIALS,
@@ -164,6 +166,102 @@ describe('the helpers the QSEoW wizard shares with the worker', () => {
     test('describeCredentials names each flag with its variable', () => {
         expect(describeCredentials(CLOUD_LOGON_CREDENTIALS)).toBe(
             '--logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD)'
+        );
+    });
+});
+
+describe('checkQseowLoginMethod (issue #1259)', () => {
+    const resolve = (options) =>
+        checkQseowLoginMethod(options, { logPrefix: 'QSEOW', ErrorClass: TestError, logger });
+    const failure = (options) => {
+        try {
+            resolve(options);
+        } catch (err) {
+            return err;
+        }
+        throw new Error('expected checkQseowLoginMethod to throw');
+    };
+
+    test('offers the three methods', () => {
+        expect(QSEOW_LOGIN_METHODS).toEqual(['form', 'skip', 'session']);
+    });
+
+    test('defaults to form, with the form checks unchanged', () => {
+        const options = { ...ALL_QSEOW };
+        expect(resolve(options)).toBe('form');
+        expect(options.loginMethod).toBe('form');
+
+        expect(failure({ logonuserdir: 'ACME', logonuserid: 'goran' }).message).toContain(
+            '--logonpwd (BSI_QSEOW_CST_LOGON_PWD)'
+        );
+    });
+
+    test('--login-method skip is --skip-login, and sets it for everything downstream', () => {
+        const options = { loginMethod: 'skip' };
+        expect(resolve(options)).toBe('skip');
+        expect(options.skipLogin).toBe(true);
+
+        // And so refuses credentials exactly as --skip-login does.
+        expect(failure({ loginMethod: 'skip', ...ALL_QSEOW })).toBeInstanceOf(TestError);
+    });
+
+    test.each([
+        [{ skipLogin: true }, 'skip'],
+        [{ skipLogin: true, loginMethod: 'skip' }, 'skip'],
+        [
+            { skipLogin: false, loginMethod: 'session', logonuserdir: 'ACME', logonuserid: 'g' },
+            'session',
+        ],
+    ])('%p agree on %s', (options, method) => {
+        expect(resolve(options)).toBe(method);
+    });
+
+    test.each(['form', 'session'])(
+        '--skip-login with --login-method %s is an option error',
+        (method) => {
+            const error = failure({ skipLogin: true, loginMethod: method, ...ALL_QSEOW });
+
+            expect(error).toBeInstanceOf(TestError);
+            expect(error.message).toBe(
+                `QSEOW: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them - from the environment as well as the command line.`
+            );
+        }
+    );
+
+    test('session needs the user and no password', () => {
+        const options = { loginMethod: 'session', logonuserdir: 'ACME', logonuserid: 'goran' };
+        expect(resolve(options)).toBe('session');
+        expect(options.skipLogin).toBeUndefined();
+
+        expect(failure({ loginMethod: 'session', logonuserdir: 'ACME' }).message).toBe(
+            'QSEOW: missing --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID). With --login-method session they name the user the Qlik Sense session is made for.'
+        );
+    });
+
+    test('--logonpwd with session is an option error that names it and its variable', () => {
+        const error = failure({ loginMethod: 'session', ...ALL_QSEOW });
+
+        expect(error.message).toBe(
+            'QSEOW: --login-method session signs the browser in without a password, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or use --login-method form.'
+        );
+        // The value is never echoed.
+        expect(error.message).not.toContain('secret');
+    });
+
+    test('a blank password, as an empty .env line gives, is not a password', () => {
+        expect(
+            resolve({
+                loginMethod: 'session',
+                logonuserdir: 'ACME',
+                logonuserid: 'g',
+                logonpwd: '',
+            })
+        ).toBe('session');
+    });
+
+    test('an unknown method from a programmatic caller is refused', () => {
+        expect(failure({ loginMethod: 'ticket', ...ALL_QSEOW }).message).toContain(
+            'is "ticket", which is not one of form, skip, session'
         );
     });
 });

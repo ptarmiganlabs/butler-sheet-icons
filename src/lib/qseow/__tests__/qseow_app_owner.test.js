@@ -280,6 +280,16 @@ describe('resolveQseowOwnerTarget', () => {
         );
     });
 
+    test('with --login-method session, is the logon user, without opening a browser', async () => {
+        const target = await resolveQseowOwnerTarget(
+            { ...OPTIONS, loginMethod: 'session', logonpwd: undefined },
+            { dryRun: false }
+        );
+
+        expect(target.label).toBe('ACME\\joe');
+        expect(readQseowBrowserUser).not.toHaveBeenCalled();
+    });
+
     test('with --skip-login, asks the browser who it signs in as', async () => {
         readQseowBrowserUser.mockResolvedValue({ userDirectory: 'CORP', userId: 'svc-bsi' });
         const options = {

@@ -8,6 +8,11 @@ import { removeStaleImage } from '../util/image-dir.js';
 import { currentAccount } from '../util/os-account.js';
 import { getQseowHubSelectors } from './qseow-selectors.js';
 import { CAPTURE_VIEWPORT } from '../util/thumbnail-aspect.js';
+import {
+    QSEOW_SESSION_LOGIN_METHOD,
+    assertQpsSessionSignedIn,
+    startQpsSessionSignIn,
+} from './qseow-session-login.js';
 
 const selectorLoginPageUserName = '#username-input';
 const selectorLoginPageUserPwd = '#password-input';
@@ -90,18 +95,33 @@ export const QSEOW_SESSION_USER_TIMEOUT_MS = 5000;
  * at all: without `--skip-login` the proxy was expected to serve its login form, and the fix is
  * usually a different proxy; with it, the account running BSI was refused.
  *
+ * With `--login-method session` the browser carried a session cookie, so the proxy falling back
+ * to Windows authentication means it did not take that cookie.
+ *
  * @param {Error} err - The error from `page.goto`.
  * @param {string} appUrl - The URL that was being opened.
  * @param {boolean} skipLogin - Whether `--skip-login` is set.
+ * @param {string} [sessionCookieName] - With `--login-method session`, the cookie the session was
+ *     handed to the browser under.
  *
  * @returns {Error} A `QseowError` explaining it, or `err` itself for any other failure.
  */
-const explainNavigationError = (err, appUrl, skipLogin) => {
+const explainNavigationError = (err, appUrl, skipLogin, sessionCookieName) => {
     if (!String(err?.message).includes('ERR_INVALID_AUTH_CREDENTIALS')) {
         return err;
     }
 
     const prefix = `QSEOW APP: the browser could not sign in at ${appUrl} (ERR_INVALID_AUTH_CREDENTIALS).`;
+
+    if (sessionCookieName) {
+        return new QseowError(
+            `${prefix} The virtual proxy asked for Windows authentication, so it did not take the ` +
+                `session Butler Sheet Icons made, from the ${sessionCookieName} cookie. Check that ` +
+                'the virtual proxy given by --prefix is linked to the proxy on --host, and that its ' +
+                `session cookie name in the QMC is ${sessionCookieName}.`,
+            { cause: err }
+        );
+    }
 
     if (skipLogin) {
         return new QseowError(
@@ -138,10 +158,12 @@ const explainNavigationError = (err, appUrl, skipLogin) => {
  * @param {string} context.appUrl - The URL that was requested.
  * @param {string} context.host - `--host`, for the host-name cause of a 400.
  * @param {boolean} context.skipLogin - Whether `--skip-login` is set.
+ * @param {boolean} [context.session] - Whether `--login-method session` is set: the browser
+ *     carried a session cookie, so a 401 or 403 means the proxy did not accept that session.
  *
  * @returns {string|null} A description of the failure, or null when the page is not an HTTP error.
  */
-export const describeHttpFailure = (response, { appUrl, host, skipLogin }) => {
+export const describeHttpFailure = (response, { appUrl, host, skipLogin, session = false }) => {
     if (!response || response.ok()) {
         return null;
     }
@@ -153,6 +175,14 @@ export const describeHttpFailure = (response, { appUrl, host, skipLogin }) => {
     const facts =
         `opening ${appUrl} ended on HTTP ${status}${statusText ? ` ${statusText}` : ''}` +
         `${endedAt && endedAt !== appUrl ? ` at ${endedAt}` : ''} - not the app, and not a login page.`;
+
+    if ((status === 401 || status === 403) && session) {
+        return (
+            `${facts} The virtual proxy did not accept the session Butler Sheet Icons made for ` +
+            'the logon user. Check that the virtual proxy given by --prefix is linked to the proxy ' +
+            'on --host, and that the user may open Qlik Sense.'
+        );
+    }
 
     if (status === 401 || status === 403) {
         return skipLogin
@@ -257,6 +287,57 @@ export const readQseowSessionUserParts = async (
 };
 
 /**
+ * Opens a URL in a browser that already carries a Qlik Sense session cookie, and checks the page
+ * is signed in as the logon user (`--login-method session`, issue #1259).
+ *
+ * @param {object} page - Puppeteer page, with the session cookie set.
+ * @param {object} options - Command options.
+ * @param {object} params - What to open and how.
+ * @param {string} params.appUrl - URL to open: the app, or the hub.
+ * @param {string} params.qpsUserPath - Path of the proxy's `/qps/user`, from `buildQseowAppUrls`.
+ * @param {number} params.pageTimeout - Navigation timeout in milliseconds.
+ * @param {string} [params.screenshotPath] - Where to save what the page looked like, if anywhere.
+ * @param {string} params.cookieName - The session cookie's name, for the messages.
+ *
+ * @returns {Promise<string>} `DIRECTORY\userid` the page is signed in as.
+ *
+ * @throws {QseowError} When the page is not signed in as that user.
+ */
+const openWithQpsSession = async (
+    page,
+    options,
+    { appUrl, qpsUserPath, pageTimeout, screenshotPath, cookieName }
+) => {
+    let response;
+    try {
+        response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
+    } catch (err) {
+        throw explainNavigationError(err, appUrl, false, cookieName);
+    }
+
+    await sleep(options.pagewait * 1000);
+    if (screenshotPath) {
+        await page.screenshot({ path: screenshotPath });
+    }
+
+    return assertQpsSessionSignedIn(page, {
+        options,
+        cookieName,
+        httpFailure: describeHttpFailure(response, {
+            appUrl,
+            host: options.host,
+            skipLogin: false,
+            session: true,
+        }),
+        loginSelectors,
+        // The navigation timeout, not the lookup's usual 5 s: here the answer decides whether the
+        // app is processed at all, so a slow proxy must not fail a session that worked.
+        readSessionUser: () => readQseowSessionUserParts(page, qpsUserPath, pageTimeout),
+        logPrefix: 'QSEOW APP',
+    });
+};
+
+/**
  * Opens a page, signs in to the QSEoW web UI and leaves the browser sitting on the
  * app overview.
  *
@@ -281,8 +362,14 @@ export const readQseowSessionUserParts = async (
  * itself - Windows authentication, as the account running BSI - and the page is asserted to be past
  * the login form instead.
  *
- * @returns {Promise<{page: object, appUrl: string, hubUrl: string, qpsUserPath: string, loginSkipped: boolean}>}
- *     The signed-in page, and whether login was skipped so the caller can report it.
+ * With `--login-method session` nothing is typed either: a Qlik Sense session is made for the logon
+ * user through the proxy API and its cookie set before the page opens (issue #1259). The returned
+ * `qpsSession` is then the caller's to end, on every way out; if this function fails after making
+ * it, it has ended it already.
+ *
+ * @returns {Promise<{page: object, appUrl: string, hubUrl: string, qpsUserPath: string, loginSkipped: boolean, qpsSession?: object, sessionUser?: string}>}
+ *     The signed-in page, whether login was skipped so the caller can report it, and with
+ *     `--login-method session` the session's handle and who the page is signed in as.
  */
 export const openQseowAppOverviewPage = async (
     browser,
@@ -311,6 +398,35 @@ export const openQseowAppOverviewPage = async (
 
     // `skipLogin`, never `skiplogin` - see issue #890.
     const skipLogin = options.skipLogin === true;
+
+    if (options.loginMethod === QSEOW_SESSION_LOGIN_METHOD) {
+        const qpsSession = await startQpsSessionSignIn(page, options);
+
+        try {
+            const signedIn = await openWithQpsSession(page, options, {
+                appUrl,
+                qpsUserPath,
+                pageTimeout,
+                screenshotPath: `${imgDir}/qseow/${appId}/${loginPagePrefix}-1.png`,
+                cookieName: qpsSession.cookieName,
+            });
+
+            return {
+                page,
+                appUrl,
+                hubUrl,
+                qpsUserPath,
+                loginSkipped: false,
+                qpsSession,
+                sessionUser: signedIn,
+            };
+        } catch (err) {
+            // The caller only learns of the session from the return value, so a failure here
+            // would strand it.
+            await qpsSession.end();
+            throw err;
+        }
+    }
 
     let response;
     try {
@@ -421,16 +537,19 @@ export const captureQseowOverviewAfter = async (
 
     let signedInPage;
     let signedInHubUrl;
+    let qpsSession;
 
     try {
-        const { page, hubUrl } = await openQseowAppOverviewPage(browser, options, appId, {
+        const opened = await openQseowAppOverviewPage(browser, options, appId, {
             imgDir,
             pageTimeout,
             loginPagePrefix: 'loginpage-after',
         });
+        const { page } = opened;
 
         signedInPage = page;
-        signedInHubUrl = hubUrl;
+        signedInHubUrl = opened.hubUrl;
+        qpsSession = opened.qpsSession;
 
         await page.screenshot({ path: imagePath });
     } finally {
@@ -439,7 +558,7 @@ export const captureQseowOverviewAfter = async (
         // overview" when the screenshot is already on disk.
         await qseowLogoutQuietly(
             signedInPage,
-            buildQseowLogoutOptions(options, { hubUrl: signedInHubUrl, pageTimeout }),
+            buildQseowLogoutOptions(options, { hubUrl: signedInHubUrl, pageTimeout, qpsSession }),
             userMenuButton,
             legacyLogoutButton
         );

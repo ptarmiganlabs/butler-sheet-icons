@@ -400,13 +400,20 @@ export const renderBoardPlan = (report, ctx) => {
             // has no logon identity to report and must not render one.
             // With --skip-login the proxy signs the browser in, so there is no
             // logon user to name - the same wording as the Cloud branch below.
+            // `--login-method skip` sets the same `skipLogin`, so both flags are named.
             if (plan.auth.skipLogin) {
-                rows.push(planRow(ctx, { label: 'logon', value: 'skipped (--skip-login)' }));
+                rows.push(
+                    planRow(ctx, {
+                        label: 'logon',
+                        value: 'skipped (--skip-login or --login-method skip)',
+                    })
+                );
             } else if (plan.auth.logonUser) {
                 rows.push(
                     planRow(ctx, {
                         label: 'logon user',
-                        value: `${plan.auth.logonUser.directory}\\${plan.auth.logonUser.userId}`,
+                        // `session` signs in with no password (issue #1259); say so beside the user.
+                        value: `${plan.auth.logonUser.directory}\\${plan.auth.logonUser.userId}${plan.auth.loginMethod === 'session' ? ' (session)' : ''}`,
                     })
                 );
             }

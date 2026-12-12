@@ -139,7 +139,7 @@ export const findQseowOwner = async (options, { userDirectory, userId }, source)
 /**
  * Decides who owns each app while it is processed: the browser login user.
  *
- * With form login that is `--logonuserdir` and `--logonuserid`. With `--skip-login` it is whoever
+ * With form or session login that is `--logonuserdir` and `--logonuserid`. With `--skip-login` it is whoever
  * the virtual proxy signs the browser in as, which only a sign-in can tell - so a real run signs
  * in once to find out, and a dry run, which opens no browser, leaves it unknown.
  *
