@@ -11,6 +11,7 @@ import { qrsGetList } from '../qrs-response.js';
 import {
     readSheetIconState,
     sheetIdsWithIcon,
+    sheetTitlesMissingIcon,
     sheetTitlesWithIcon,
 } from '../../test-helpers/sheet-icon-state.js';
 import { assertEnv, getTestTimeout } from '../../util/env-check.js';
@@ -290,11 +291,13 @@ test(
         const iconsRestored = await readIconState();
 
         for (const appId of options.appid) {
-            // The same sheets carry an icon again. The URLs are not compared: they encode the
-            // content library, which the run's own options decide.
-            expect(sheetIdsWithIcon(iconsRestored[appId])).toEqual(
-                sheetIdsWithIcon(iconsBefore[appId])
-            );
+            // Every sheet that carried an icon carries one again, named by title when one does
+            // not. Not "the same sheets": the arrange step runs only when no sheet has an icon,
+            // so an app that starts with icons on some of its sheets is taken as it is, and the
+            // restore then gives an icon to every sheet it captures. The Cloud twin failed on
+            // exactly that. The URLs are not compared: they encode the content library, which the
+            // run's own options decide.
+            expect(sheetTitlesMissingIcon(iconsBefore[appId], iconsRestored[appId])).toEqual([]);
         }
     },
     defaultTestTimeout

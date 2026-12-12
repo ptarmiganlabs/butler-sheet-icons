@@ -115,3 +115,30 @@ export const sheetIdsWithIcon = (state) =>
  */
 export const sheetTitlesWithIcon = (state) =>
     state.filter((sheet) => Boolean(sheet.iconUrl)).map((sheet) => sheet.title);
+
+/**
+ * The titles of the sheets that carried an icon in `before` and carry none in `after`, in the
+ * rank order of `before`.
+ *
+ * The restore step of the round-trip suites asks this rather than comparing the two id lists
+ * for equality. A create run gives an icon to every sheet it captures, so a sheet that had none
+ * before the round trip legitimately has one after it: the app may have started with icons on
+ * only some sheets, left that way by an interrupted run, a run with other exclusion options, or
+ * a tenant the suite has not run against for a while. On 2026-12-12 the Cloud suite failed on
+ * exactly that, with 2 of 7 sheets carrying icons before and 6 after. What the round trip must
+ * prove is the other direction: no icon that was removed failed to come back.
+ *
+ * A sheet that is missing from `after` altogether counts as having lost its icon.
+ *
+ * @param {SheetIconState[]} before - Result of {@link readSheetIconState} before the removal.
+ * @param {SheetIconState[]} after - Result of {@link readSheetIconState} after the restore.
+ *
+ * @returns {string[]} Sheet titles, empty when every icon came back.
+ */
+export const sheetTitlesMissingIcon = (before, after) => {
+    const idsWithIconAfter = new Set(sheetIdsWithIcon(after));
+
+    return before
+        .filter((sheet) => Boolean(sheet.iconUrl) && !idsWithIconAfter.has(sheet.id))
+        .map((sheet) => sheet.title);
+};
