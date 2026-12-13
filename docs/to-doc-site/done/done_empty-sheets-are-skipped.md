@@ -1,5 +1,7 @@
 # Empty sheets are skipped instead of failing the app
 
+<!-- Published in butler-sheet-icons-docs PR #134 (BSI 5.5.2). Correction made there: "whatever thumbnail the sheet had before stays" holds on QSEoW only. On Qlik Sense Cloud BSI deletes its earlier images from the app's thumbnails media folder before capturing, so a skipped sheet can be left pointing at a deleted image (issue #1217). -->
+
 **Target pages:** the sheet-exclusion section of the guide (where sheets hidden by a show condition are described), and the troubleshooting entry `Failed to create a thumbnail for N of M sheet(s) in app <id>`.
 
 ## What changed
