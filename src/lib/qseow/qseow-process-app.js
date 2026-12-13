@@ -201,13 +201,16 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                         } else if (loginSkipped) {
                             const sessionUser = await readQseowSessionUser(page, qpsUserPath);
 
+                            // `--login-method skip` sets the same `skipLogin`, and nothing
+                            // downstream can tell which was given, so both are named - as the
+                            // run card does.
                             signedInAs = sessionUser
-                                ? `${sessionUser} (--skip-login)`
-                                : 'Windows authentication (--skip-login)';
+                                ? `${sessionUser} (login skipped)`
+                                : 'Windows authentication (login skipped)';
                             logger.info(
                                 sessionUser
-                                    ? `Login skipped (--skip-login): the virtual proxy signed the browser in as ${sessionUser}`
-                                    : 'Login skipped (--skip-login): the virtual proxy signed the browser in'
+                                    ? `Login skipped (--skip-login or --login-method skip): the virtual proxy signed the browser in as ${sessionUser}`
+                                    : 'Login skipped (--skip-login or --login-method skip): the virtual proxy signed the browser in'
                             );
                         }
 

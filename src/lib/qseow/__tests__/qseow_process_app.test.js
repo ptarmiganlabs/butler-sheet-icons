@@ -1021,7 +1021,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
 
             await qseowProcessApp('test-app-id', skipLoginOptions());
 
-            expect(infoLog()).toContain('Login skipped (--skip-login)');
+            expect(infoLog()).toContain('Login skipped (--skip-login or --login-method skip)');
             expect(infoLog()).not.toContain('signed the browser in as');
         });
 
@@ -1034,7 +1034,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             });
 
             const notices = logger.info.mock.calls.filter((call) =>
-                String(call[0]).startsWith('Login skipped (--skip-login)')
+                String(call[0]).startsWith('Login skipped (--skip-login or --login-method skip)')
             );
             expect(notices).toHaveLength(1);
         });
