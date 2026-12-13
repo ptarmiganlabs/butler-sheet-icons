@@ -189,7 +189,9 @@ export const buildBrowserArgs = async ({
     // checked by launchBrowserForApp before it gets here; see isPlainHost.
     if (ambientAuthHost) {
         browserArgs.push(`--auth-server-allowlist=${ambientAuthHost}`);
-        logger.verbose(`Allowing Windows authentication to ${ambientAuthHost} (--skip-login)`);
+        logger.verbose(
+            `Allowing Windows authentication to ${ambientAuthHost} (--skip-login or --login-method skip)`
+        );
     }
 
     const isDocker = await detectDocker();
