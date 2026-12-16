@@ -55,7 +55,7 @@ What counts as a stop:
 - **A second `stop`** exits at once, like a second Ctrl-C.
 - **Standard input closing before any `stop`.** This is how a run notices that the program that started it has gone: when that program ends or crashes, its end of the pipe closes with it. Without this, an orphaned run would carry on to the end with nobody left to read the result.
 
-Standard input closing _after_ a `stop` changes nothing. One `stop` asks for one clean stop.
+Standard input closing _after_ a `stop` changes nothing, and neither does it after Ctrl-C or SIGTERM. One request to stop gets one clean stop. This matters when a program and Butler Sheet Icons run in the same terminal: a Ctrl-C reaches both, and if the program dies of it first, its end of the pipe closes while the run is still stopping.
 
 When a run ends by itself, it stops reading standard input. A program that keeps the pipe open to the end does not hold the run up, and closing the pipe after the run has finished does not change its exit code.
 
