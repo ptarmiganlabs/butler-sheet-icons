@@ -207,6 +207,16 @@ const errorMessage = (err) => {
         return err.message;
     }
 
+    // A rejection with a plain object, which some libraries use, usually still carries a message:
+    // read it as the crash dump does, rather than reporting `[object Object]`.
+    if (typeof err?.message === 'string') {
+        return err.message;
+    }
+
+    if (err !== null && typeof err === 'object') {
+        return 'an object without a message was thrown';
+    }
+
     return String(err);
 };
 

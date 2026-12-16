@@ -374,6 +374,25 @@ describe('secrets never reach the document', () => {
         expect(text).not.toContain('plain-string-secret');
     });
 
+    test('a plain object thrown with a message is reported by that message, redacted', () => {
+        // Some libraries reject with an object rather than an Error.
+        const text = buildWith({
+            error: { code: 'ECONN', message: 'connect https://ops:hunter2@sense.example.com/qrs' },
+        });
+
+        expect(JSON.parse(text).error.message).toContain('connect https://');
+        expect(text).not.toContain('[object Object]');
+        expect(text).not.toContain('hunter2');
+    });
+
+    test('an object thrown without a message says so, rather than [object Object]', () => {
+        const text = buildWith({ error: { code: 'ECONN' } });
+
+        expect(JSON.parse(text).error).toEqual({
+            message: 'an object without a message was thrown',
+        });
+    });
+
     test('a stack trace is support material, not interface: it is left out', () => {
         const err = new Error('Missing certificate file(s)');
         err.stack = 'Error: Missing certificate file(s)\n    at /home/ops/bsi/certs/check.js:1:1';
