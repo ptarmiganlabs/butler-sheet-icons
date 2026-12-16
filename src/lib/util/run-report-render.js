@@ -907,8 +907,16 @@ export const renderRunVerdictLines = (report) => {
     // INTERRUPTED rather than FAILED, because they call for different
     // responses: a failed run is something to investigate, an interrupted one
     // is something to re-run (issue #1107). The counts below say how much of
-    // it is left to re-run.
-    const result = facts.interrupted ? 'INTERRUPTED' : report.succeeded ? 'ok' : 'FAILED';
+    // it is left to re-run. PARTIAL rather than FAILED for a run that exits 2
+    // (issue #1268): some apps were processed, and the counts say which failed.
+    let result = 'FAILED';
+    if (facts.interrupted) {
+        result = 'INTERRUPTED';
+    } else if (report.succeeded) {
+        result = 'ok';
+    } else if (report.partial) {
+        result = 'PARTIAL';
+    }
     const lines = ['', `RESULT  ${result}`];
 
     if (facts.emptySelection) {

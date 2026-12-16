@@ -196,6 +196,122 @@ describe('happy path', () => {
     });
 });
 
+describe('the JSON run report on a crash (issue #1090)', () => {
+    // A run under `--outputformat json` ends with its report on stdout whichever way it ends; a
+    // crash is one of those ways. The emitter is a no-op outside a JSON run, so it is always called.
+    test('is written once, with the error that crashed the run, after the FATAL line', async () => {
+        const emitJsonReport = jest.fn();
+        install({ writeCrashDump: jest.fn().mockResolvedValue(undefined), emitJsonReport });
+
+        const err = new Error('boom');
+        target.emit('unhandledRejection', err);
+        target.emit('uncaughtException', new Error('a second one'));
+        await flush();
+
+        expect(emitJsonReport).toHaveBeenCalledTimes(1);
+        expect(emitJsonReport).toHaveBeenCalledWith(err);
+        expect(logger.error.mock.invocationCallOrder[0]).toBeLessThan(
+            emitJsonReport.mock.invocationCallOrder[0]
+        );
+    });
+
+    test('a report that throws does not stop the crash dump or the exit', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        install({
+            writeCrashDump,
+            emitJsonReport: jest.fn(() => {
+                throw new Error('cannot report');
+            }),
+        });
+
+        target.emit('uncaughtException', new Error('boom'));
+        await flush();
+
+        expect(writeCrashDump).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(1);
+    });
+
+    test('is not attempted when stdout itself went away', async () => {
+        // Nowhere to write it: the reader of the report is the one that left.
+        const emitJsonReport = jest.fn();
+        install({ writeCrashDump: jest.fn().mockResolvedValue(undefined), emitJsonReport });
+
+        stdout.emit('error', brokenPipeError('EPIPE'));
+        await flush();
+
+        expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+        expect(emitJsonReport).not.toHaveBeenCalled();
+    });
+
+    test('a written report is drained before the exit, not cut off by it', async () => {
+        // On a pipe the report can still be queued when the dump settles; a hard exit would
+        // leave the reader half a line of JSON.
+        const flushAndExit = jest.fn();
+        install({
+            writeCrashDump: jest.fn().mockResolvedValue(undefined),
+            emitJsonReport: jest.fn(() => true),
+            flushAndExit,
+        });
+
+        target.emit('unhandledRejection', new Error('boom'));
+        await flush();
+
+        expect(flushAndExit).toHaveBeenCalledTimes(1);
+        expect(flushAndExit).toHaveBeenCalledWith(1, { exit });
+        expect(exit).not.toHaveBeenCalled();
+    });
+
+    test('with no report written, the exit stays immediate', async () => {
+        const flushAndExit = jest.fn();
+        install({
+            writeCrashDump: jest.fn().mockResolvedValue(undefined),
+            emitJsonReport: jest.fn(() => false),
+            flushAndExit,
+        });
+
+        target.emit('unhandledRejection', new Error('boom'));
+        await flush();
+
+        expect(flushAndExit).not.toHaveBeenCalled();
+        expect(exit).toHaveBeenCalledWith(1);
+    });
+
+    test('a crash during a shutdown is reported as failed, matching the exit 1 it takes', async () => {
+        // The real emitter, not a stand-in: what is checked is the document it writes. Without an
+        // explicit outcome the report would infer `interrupted` from the interrupt flag, a word the
+        // docs tie to the signal exit codes, beside a process that exits 1.
+        const { beginJsonRun, resetJsonRun } = await import('../run-report-json.js');
+        const { markInterrupted, resetInterruptState } = await import('../interrupt.js');
+        const written = [];
+        const write = jest
+            .spyOn(process.stdout, 'write')
+            .mockImplementation((text) => written.push(String(text)) > 0);
+        const flushAndExit = jest.fn();
+
+        try {
+            beginJsonRun({ command: 'qseow create-sheet-thumbnails' });
+            markInterrupted('SIGINT');
+            install({ writeCrashDump: jest.fn().mockResolvedValue(undefined), flushAndExit });
+
+            target.emit('unhandledRejection', new Error('teardown went wrong'));
+            await flush();
+        } finally {
+            write.mockRestore();
+            resetJsonRun();
+            resetInterruptState();
+        }
+
+        const report = JSON.parse(written.find((line) => line.includes('"run.done"')));
+        expect(report).toMatchObject({
+            outcome: 'failed',
+            exitCode: 1,
+            error: { message: 'teardown went wrong' },
+        });
+        // Exit 1, through the drain: the real emitter reports that it wrote the line.
+        expect(flushAndExit).toHaveBeenCalledWith(1, { exit });
+    });
+});
+
 describe('a failing crash dump cannot re-enter the handler (issue #946)', () => {
     test('a rejecting writeCrashDump still exits exactly once', async () => {
         const writeCrashDump = jest.fn().mockRejectedValue(new Error('dump write failed'));

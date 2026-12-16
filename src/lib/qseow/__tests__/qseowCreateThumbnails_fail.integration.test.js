@@ -4,6 +4,7 @@ import 'dotenv/config';
 import { qseowCreateThumbnails } from '../qseow-create-thumbnails.js';
 import { assertEnv, getTestTimeout } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
+import { resultExitCode } from '../../util/run-outcome.js';
 
 // Failure paths for QSEoW, matching the Qlik Sense Cloud set case for case. The two platforms are
 // mirrors of each other, and a scenario covered on one but not the other is where this codebase
@@ -92,7 +93,7 @@ describe('qseow create sheet thumbnails - failure paths', () => {
                 buildOptions({ appid: ['00000000-0000-0000-0000-000000000000'] })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -107,7 +108,7 @@ describe('qseow create sheet thumbnails - failure paths', () => {
                 buildOptions({ host: 'no-such-sense-host.invalid' })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -123,7 +124,7 @@ describe('qseow create sheet thumbnails - failure paths', () => {
                 buildOptions({ certfile: './cert/no-such-cert.pem' })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -139,7 +140,7 @@ describe('qseow create sheet thumbnails - failure paths', () => {
                 buildOptions({ appid: '', qliksensetag: 'no-such-tag-exists-here' })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -155,7 +156,7 @@ describe('qseow create sheet thumbnails - failure paths', () => {
                 buildOptions({ browserVersion: '99.0.1234.56' })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );

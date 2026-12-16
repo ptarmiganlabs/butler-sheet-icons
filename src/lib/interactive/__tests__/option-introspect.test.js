@@ -9,6 +9,7 @@ import {
 } from '../option-introspect.js';
 import { isInteractiveOption, INTERACTIVE_OPTION_ATTRIBUTE } from '../interactive-option.js';
 import { isDryRunOption } from '../../commands/dry-run-option.js';
+import { isRunOutputFormatOption } from '../../commands/run-output-format-option.js';
 
 const ENV_SNAPSHOT = { ...process.env };
 
@@ -88,10 +89,13 @@ describe('command-tree', () => {
 });
 
 describe('every option yields exactly one question', () => {
-    // Every option except the flag that opens the wizard and the dry-run flag,
-    // which the wizard neither asks about nor emits (#993 q3, deferred to #897).
+    // Every option except the flag that opens the wizard, the dry-run flag, which the wizard
+    // neither asks about nor emits (#993 q3, deferred to #897), and a run command's
+    // --outputformat, which cannot be combined with the wizard (#1090).
     const askableOptions = (command) =>
-        command.options.filter((o) => !isInteractiveOption(o) && !isDryRunOption(o));
+        command.options.filter(
+            (o) => !isInteractiveOption(o) && !isDryRunOption(o) && !isRunOutputFormatOption(o)
+        );
 
     test.each(EVERY_COMMAND)('%s', (_path, command) => {
         const specs = specsFromCommand(command);
@@ -129,6 +133,36 @@ describe('the interactive flag is never a question', () => {
         );
 
         expect(withFlag.length).toBeGreaterThan(0);
+    });
+});
+
+describe("a run command's --outputformat is never a question (issue #1090)", () => {
+    // `json` puts the run report on stdout, where the wizard asks its questions, so the command
+    // line refuses -i with json. Offering it as a question would build a command line that is
+    // refused when pasted back.
+    const RUN_COMMANDS = EVERY_COMMAND.filter(([, command]) =>
+        command.options.some(isRunOutputFormatOption)
+    );
+
+    test('the four run commands carry it, so this is not vacuous', () => {
+        expect(RUN_COMMANDS.map(([path]) => path).sort()).toEqual([
+            'qscloud create-sheet-thumbnails',
+            'qscloud remove-sheet-icons',
+            'qseow create-sheet-thumbnails',
+            'qseow remove-sheet-icons',
+        ]);
+    });
+
+    test.each(RUN_COMMANDS)('%s asks no outputformat question', (_path, command) => {
+        expect(specsFromCommand(command).map((spec) => spec.key)).not.toContain('outputformat');
+    });
+
+    test("list-collections' own --outputformat is still asked", () => {
+        // Same flag name, different option: it picks the format of the one document that
+        // command prints, and the filter must match the run commands' option only.
+        const command = leafCommandAt('qscloud list-collections');
+
+        expect(specsFromCommand(command).map((spec) => spec.key)).toContain('outputformat');
     });
 });
 

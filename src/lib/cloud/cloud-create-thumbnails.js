@@ -18,6 +18,7 @@ import {
 import { restoreLiveTerminal } from '../util/run-live.js';
 import { CLOUD_SHEET_PARTS, CLOUD_SHEET_PART_LABELS } from './sheet-parts.js';
 import { logError } from '../util/log-error.js';
+import { noteJsonRunError } from '../util/run-report-json.js';
 import { CloudError } from '../util/errors.js';
 import { checkLoginCredentials, CLOUD_LOGON_CREDENTIALS } from '../browser/login-credentials.js';
 
@@ -44,7 +45,10 @@ import { checkLoginCredentials, CLOUD_LOGON_CREDENTIALS } from '../browser/login
  * @param {string|string[]} options.blurSheetTag - Tags for sheets whose thumbnail should be blurred. Read only to warn, for the same reason.
  * @param {string} options.blurFactor - Blur factor.
  *
- * @returns {Promise<boolean>} Resolves to `true` if thumbnails were created successfully, `false` otherwise.
+ * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
+ *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
+ *     `false` when the run stopped before its first app - invalid options, a failed connection
+ *     test, an unreachable tenant.
  */
 export const qscloudCreateThumbnails = async (options) => {
     try {
@@ -144,6 +148,8 @@ export const qscloudCreateThumbnails = async (options) => {
             live?.stepFailed('tenant', options.tenanturl);
             restoreLiveTerminal();
             logError('TEST CONNECTIVITY 1', err);
+            // For the JSON run report: the reason the run never reached an app (issue #1090).
+            noteJsonRunError(err);
             if (err?.status && err?.statusText) {
                 logger.error(`TEST CONNECTIVITY 1 (error code): ${err.status}="${err.statusText}"`);
             }
@@ -206,6 +212,8 @@ export const qscloudCreateThumbnails = async (options) => {
         restoreLiveTerminal();
 
         logError('CLOUD CREATE THUMBNAILS 2', err);
+        // For the JSON run report: the reason the run never reached an app (issue #1090).
+        noteJsonRunError(err);
 
         return false;
     }

@@ -78,6 +78,8 @@ import { logger as defaultLogger } from '../../globals.js';
 import { restoreLiveTerminal } from './run-live.js';
 import { flushAndExit } from './flush-exit.js';
 import { emitRunVerdictOnce } from './run-report.js';
+import { emitJsonRunReportOnce, isJsonRun } from './run-report-json.js';
+import { RUN_OUTCOMES } from './run-outcome.js';
 import {
     isInterrupted,
     markInterrupted,
@@ -197,7 +199,9 @@ const restoreQuietly = (deps) => {
     }
 
     try {
-        if (deps.stdout?.isTTY) {
+        // Not in a JSON run: stdout carries the report and nothing else, and the live view that
+        // hides the cursor never ran (issue #1090).
+        if (deps.stdout?.isTTY && !isJsonRun()) {
             deps.stdout.write(SHOW_CURSOR);
         }
     } catch {
@@ -237,6 +241,16 @@ const exitOnce = (deps) => {
         clearTimeout(watchdogTimer);
         watchdogTimer = null;
     }
+
+    // Under `--outputformat json`, the report line - every way out of a run
+    // writes it, and these three exits never return to `runCommand`, which is
+    // where a normal end writes it (issue #1090). After the verdict, which has
+    // stamped the in-flight app as interrupted by now. Once only and never
+    // throwing, and a no-op for every other run.
+    emitJsonRunReportOnce({
+        exitCode: interruptExitCode(),
+        outcome: RUN_OUTCOMES.INTERRUPTED,
+    });
 
     // Through the flush, never `deps.exit` directly: the verdict was written
     // microseconds ago and on a pipe it is still in the stream's buffer. A

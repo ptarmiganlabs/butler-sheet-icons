@@ -1,6 +1,7 @@
 import { logger } from '../../globals.js';
 import { isInterrupted } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
+import { createRunOutcome } from './run-outcome.js';
 
 /**
  * Runs a per-app worker over a list of app IDs, isolating each app from the others and
@@ -11,11 +12,13 @@ import { isAbortArtifact } from './abort-artifact.js';
  * which every app failed was indistinguishable from a run in which every app succeeded.
  *
  * Nothing is thrown for a failed app: the point of the loop is that one bad app does not
- * stop the rest. The overall verdict comes back as the return value instead.
+ * stop the rest. What happened comes back as the return value instead.
  *
- * That verdict is decided here rather than by each caller. All four callers applied the
+ * That return value is counted here rather than by each caller. All four callers applied the
  * identical rule, and four copies of it - destructure, comment and all - was itself enough
- * duplicated code to fail the quality gate on the very PR that introduced this helper.
+ * duplicated code to fail the quality gate on the very PR that introduced this helper. Since
+ * issue #1090 it is the counts themselves, not a boolean: the verdict is `gradeRun`'s, in
+ * `run-outcome.js`, so the exit code can say "some apps failed" as well as "all" or "none".
  *
  * The per-app worker is expected to log its own failure in detail before rethrowing; the
  * line logged here names the app and the reason, without repeating the stack.
@@ -40,11 +43,12 @@ import { isAbortArtifact } from './abort-artifact.js';
  *     read one number from one owner (issue #1110), instead of each keeping
  *     a counter that agrees by convention.
  *
- * @returns {Promise<boolean>} `true` only when at least one app was selected and every one
- *     of them was processed without error. An empty selection is a failure, not a no-op.
- *     An interrupted run can still return `true` - nothing failed, the run simply stopped
- *     early - so `runOverAppsWithReport` overrides the verdict for that case rather than
- *     letting a stopped run exit 0.
+ * @returns {Promise<Readonly<object>>} The run outcome from `run-outcome.js`: how many apps
+ *     were selected, started, failed and abandoned, and whether the loop stopped itself or was
+ *     interrupted. Counts, not a verdict (issue #1090): this used to return `failed === 0`, and
+ *     everything between "every app" and "no app" was lost at this boundary. `gradeRun` turns
+ *     the counts into the exit code. An empty selection comes back with nothing attempted, which
+ *     grades as a run that did not start - a failure, not a no-op.
  */
 export const runOverApps = async (
     appIds,
@@ -63,12 +67,13 @@ export const runOverApps = async (
         // Not the same as "nothing to do": the operator asked for apps and got none. An
         // unresolvable collection used to end here reporting success.
         logger.error(`No apps to process.${emptySelectionHint ? ` ${emptySelectionHint}` : ''}`);
-        return false;
+        return createRunOutcome({ selected: 0, attempted: 0, failed: 0 });
     }
 
     let failed = 0;
     let appNumber = 0;
     let abandoned = 0;
+    let stopped = false;
 
     for (const appId of uniqueAppIds) {
         // The app boundary is where an interrupted run stops (issue #1107).
@@ -131,6 +136,7 @@ export const runOverApps = async (
             // --change-app-owner (issue #1209) - whatever broke it would most likely break the
             // next app's restore too, leaving another app with the wrong owner.
             if (err?.stopsRun) {
+                stopped = true;
                 const notStarted = uniqueAppIds.length - appNumber;
                 logger.error(
                     `Stopping the run: ${err.stopReason ?? 'an app failed in a way that makes going on unsafe'}. ${notStarted} of ${uniqueAppIds.length} app(s) were not started.`
@@ -148,5 +154,12 @@ export const runOverApps = async (
         logger.info(`Abandoned ${abandoned} app(s) that were being processed when the run stopped`);
     }
 
-    return failed === 0;
+    return createRunOutcome({
+        selected: uniqueAppIds.length,
+        attempted: appNumber,
+        failed,
+        abandoned,
+        stopped,
+        interrupted: isInterrupted(),
+    });
 };

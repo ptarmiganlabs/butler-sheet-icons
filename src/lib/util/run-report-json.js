@@ -1,0 +1,461 @@
+import { verdictCounts } from './run-report-render.js';
+import { redactSensitivePatterns, redactValue } from './redact-secrets.js';
+import { interruptSignal, isInterrupted } from './interrupt.js';
+import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
+
+/**
+ * The run report as JSON, for programs that run Butler Sheet Icons (issue #1090).
+ *
+ * Under `--outputformat json` a thumbnail or icon-removal run writes **one line** to stdout when
+ * it ends: a JSON object describing what it did. Everything else - the log - goes to stderr. So
+ * `docker run ... --outputformat json | jq` works with no bind mount, and a scheduler can read
+ * which apps were updated without parsing log text.
+ *
+ * ## Newline-delimited, with the report last
+ *
+ * Stdout in this mode is newline-delimited JSON: one compact object per line, and the report is
+ * always the **last** line, with `type: "run.done"`. Today it is also the only line. Issue #1257
+ * will add progress events before it in the same mode; because the contract says "read the last
+ * line" from the first release, that is an addition rather than a change for anyone already
+ * reading the report. This is also why the report is never pretty-printed, unlike `doctor check
+ * --outputformat json`: a pretty-printed object is not one line.
+ *
+ * ## The document is versioned, the run report is not
+ *
+ * The object this module emits is a public interface: `schemaVersion` says which version of it a
+ * consumer is reading. Fields may be added freely. Renaming or removing a field, or changing what
+ * a field or one of its values means, bumps the version. The same rule `doctor check`'s JSON
+ * document follows (`src/lib/doctor/render-json.js`), so an administrator learns it once.
+ *
+ * The internal run report in `run-report.js` is not that interface - its layout is internal under
+ * issue #1101, and it keeps changing as the renderers need. {@link buildRunReportDocument} is the
+ * one place it is mapped onto the document, so the two can move independently.
+ *
+ * Outcomes, not configuration: the document says what happened to which app. It leaves out the
+ * plan's target, authentication and browser sections - the caller passed those in, they are where
+ * certificate paths and URLs live, and every field included is one frozen under the version.
+ *
+ * ## Secrets
+ *
+ * The human log is redacted because winston's `sanitizeFormat` runs over every line on its way to
+ * the console. This document never passes through winston, so redaction here is explicit and
+ * unconditional, in the same two layers the doctor document uses: secret-named keys first, then
+ * credential patterns inside every string (a password in a URL, a bearer token in an error
+ * message).
+ *
+ * ## Exactly once, from whichever way out comes first
+ *
+ * A run can end five ways: it returns normally (`runCommand` emits), an extension refuses it before
+ * it starts (the entry point emits), a signal ends it on a path that exits from the signal
+ * handler - the second signal, the shutdown watchdog, or a signal outside the app loop - or it
+ * crashes (`fatal-handlers.js` emits, with `outcome: "failed"` and exit code 1, beside the crash
+ * dump). All of them call {@link emitJsonRunReportOnce}, and only the first one writes. The one
+ * way out with no report is a command line Commander refused before any of this ran: exit code 1
+ * with an empty stdout means that, and only that. A reader that has gone away (exit 141) gets
+ * nothing either, but then there is no one left to read it.
+ *
+ * ## State
+ *
+ * Module-level, like the pending verdict in `run-report.js` and the interrupt flag in
+ * `interrupt.js`, and for the same reason: the signal handler has to reach it from outside the
+ * run. It also deliberately imports nothing from `globals.js`: `run-live.js` and
+ * `engine-session.js` read {@link isJsonRun}, and test suites that mock `globals.js` with a few
+ * exports would otherwise fail to load. The version is handed in instead.
+ */
+
+/**
+ * The version of the document this module emits. See the module comment for what bumps it.
+ */
+export const RUN_REPORT_SCHEMA_VERSION = 1;
+
+/**
+ * The `type` of the report line. Issue #1257's progress events carry other types on the lines
+ * before it; this one is always last.
+ */
+export const RUN_REPORT_TYPE = 'run.done';
+
+/**
+ * The JSON run in progress, or null when this process is not producing one.
+ *
+ * @type {{command: string, dryRun: boolean, toolVersion: string|null, startedAt: number,
+ *     report: object|null, error: unknown, emitted: boolean}|null}
+ */
+let jsonRun = null;
+
+/**
+ * Start producing a JSON report for this run.
+ *
+ * Called once, before the command's action runs, by the `--outputformat` hook in
+ * `run-output-format-option.js` - early enough that an extension refusing the run before it starts
+ * is reported too.
+ *
+ * @param {object} run - The run.
+ * @param {string} run.command - The command path, e.g. `qseow create-sheet-thumbnails`.
+ * @param {boolean} [run.dryRun] - Whether this is a dry run.
+ * @param {string|null} [run.toolVersion] - The Butler Sheet Icons version.
+ * @param {number} [run.now] - Start time, injectable for tests.
+ *
+ * @returns {void}
+ */
+export const beginJsonRun = ({ command, dryRun = false, toolVersion = null, now = Date.now() }) => {
+    jsonRun = {
+        command,
+        dryRun,
+        toolVersion,
+        startedAt: now,
+        report: null,
+        error: null,
+        emitted: false,
+    };
+};
+
+/**
+ * Whether this process is producing a JSON report, so stdout must carry nothing else.
+ *
+ * Read by everything that would otherwise write to stdout directly: the rung decision, the live
+ * view, the engine traffic dump, the entry point's early-stop line.
+ *
+ * @returns {boolean} True under `--outputformat json`.
+ */
+export const isJsonRun = () => jsonRun !== null;
+
+/**
+ * Hand the run report to the JSON output. A no-op unless a JSON run is in progress.
+ *
+ * @param {object} report - From `createRunReport`.
+ *
+ * @returns {void}
+ */
+export const noteJsonRunReport = (report) => {
+    if (jsonRun) {
+        jsonRun.report = report;
+    }
+};
+
+/**
+ * Record the error that stopped the run, for the report's `error` field.
+ *
+ * The first one wins: it is the cause, and anything after it is usually its consequence. A no-op
+ * unless a JSON run is in progress.
+ *
+ * @param {unknown} err - The error.
+ *
+ * @returns {void}
+ */
+export const noteJsonRunError = (err) => {
+    if (jsonRun?.error === null && err !== null && err !== undefined) {
+        jsonRun.error = err;
+    }
+};
+
+/**
+ * Forget the JSON run. For tests, which run many commands in one process.
+ *
+ * @returns {void}
+ */
+export const resetJsonRun = () => {
+    jsonRun = null;
+};
+
+/**
+ * Applies pattern redaction to every string in a value, however deeply nested.
+ *
+ * The second layer, after {@link redactValue} has blanked secret-named keys: this one catches the
+ * credential inside an ordinary string. The same walk `doctor check`'s JSON uses.
+ *
+ * @param {unknown} value - The value to walk.
+ *
+ * @returns {unknown} The same shape, with every string redacted.
+ */
+const redactStrings = (value) => {
+    if (typeof value === 'string') {
+        return redactSensitivePatterns(value);
+    }
+
+    if (Array.isArray(value)) {
+        return value.map(redactStrings);
+    }
+
+    if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(
+            Object.entries(value).map(([key, entry]) => [key, redactStrings(entry)])
+        );
+    }
+
+    return value;
+};
+
+/**
+ * An epoch-millisecond time as ISO 8601, or null when there is none.
+ *
+ * @param {number|null|undefined} ms - The time.
+ *
+ * @returns {string|null} The ISO string.
+ */
+const isoTime = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
+
+/**
+ * The message of whatever was thrown, without its stack: a stack is support material for the
+ * log, not interface.
+ *
+ * @param {unknown} err - What was thrown.
+ *
+ * @returns {string} The message.
+ */
+const errorMessage = (err) => {
+    if (err instanceof Error) {
+        return err.message;
+    }
+
+    // A rejection with a plain object, which some libraries use, usually still carries a message:
+    // read it as the crash dump does, rather than reporting `[object Object]`.
+    if (typeof err?.message === 'string') {
+        return err.message;
+    }
+
+    if (err !== null && (typeof err === 'object' || typeof err === 'function')) {
+        return 'an object without a message was thrown';
+    }
+
+    // What is left is a primitive - a string, a number, undefined - which has a plain text form.
+    return String(/** @type {string|number|boolean|bigint|symbol|null|undefined} */ (err));
+};
+
+/**
+ * One app's outcome word, from the flags the app loop recorded on its entry.
+ *
+ * @param {object} entry - The app's report entry.
+ * @param {object} run - Run facts.
+ * @param {boolean} run.interrupted - Whether the run was interrupted.
+ * @param {string|null} run.inFlightAppId - The app the loop was inside, if any.
+ *
+ * @returns {string} A word from {@link APP_OUTCOMES}.
+ */
+const appOutcome = (entry, { interrupted, inFlightAppId }) => {
+    if (entry.failed) {
+        return APP_OUTCOMES.FAILED;
+    }
+
+    // The second clause is the forced exit (a second signal or the watchdog) on a dry run, where
+    // nothing stamped the app the loop was still inside: it did not finish, so it is not a success.
+    if (entry.interrupted || (interrupted && entry.id === inFlightAppId)) {
+        return APP_OUTCOMES.INTERRUPTED;
+    }
+
+    return APP_OUTCOMES.SUCCESS;
+};
+
+/**
+ * The report's app entries, plus the in-flight app when a forced exit caught it before it had an
+ * entry of its own.
+ *
+ * @param {object|null} report - The run report.
+ * @param {boolean} interrupted - Whether the run was interrupted.
+ *
+ * @returns {object[]} The entries.
+ */
+const appEntries = (report, interrupted) => {
+    if (!report) {
+        return [];
+    }
+
+    const entries = [...report.apps];
+    const inFlight = report.inFlightAppId;
+
+    if (interrupted && inFlight && !entries.some((entry) => entry.id === inFlight)) {
+        entries.push({ id: inFlight, name: null, sheetCount: null, sheets: [] });
+    }
+
+    return entries;
+};
+
+/**
+ * Build the JSON report document. Pure: the caller supplies everything, including the time.
+ *
+ * @param {object} input - The run.
+ * @param {string} input.command - The command path, used when the run has no report.
+ * @param {boolean} input.dryRun - Whether this is a dry run, likewise.
+ * @param {string|null} input.toolVersion - The Butler Sheet Icons version.
+ * @param {number} input.startedAt - When the command started, epoch ms.
+ * @param {object|null} input.report - The run report, or null when the run stopped before it
+ *     had one.
+ * @param {unknown} input.error - The error that stopped the run, if any.
+ * @param {string} input.outcome - A word from {@link RUN_OUTCOMES}.
+ * @param {number} input.exitCode - The process exit code.
+ * @param {number} input.now - The current time, epoch ms.
+ *
+ * @returns {object} The document, redacted.
+ */
+export const buildRunReportDocument = ({
+    command,
+    dryRun,
+    toolVersion,
+    startedAt,
+    report,
+    error,
+    outcome,
+    exitCode,
+    now,
+}) => {
+    const interrupted = outcome === RUN_OUTCOMES.INTERRUPTED;
+    const inFlightAppId = report?.inFlightAppId ?? null;
+    const apps = appEntries(report, interrupted).map((entry) => ({
+        id: entry.id,
+        name: entry.name ?? null,
+        outcome: appOutcome(entry, { interrupted, inFlightAppId }),
+        sheetCount: entry.sheetCount ?? null,
+        sheetsUpdated: entry.sheetsUpdated ?? null,
+        durationMs: entry.durationMs ?? null,
+        sheets: (entry.sheets ?? []).map((sheet) => ({
+            n: sheet.n,
+            title: sheet.title,
+            action: sheet.action,
+            reason: sheet.reason ?? null,
+        })),
+    }));
+
+    const countApps = (word) => apps.filter((app) => app.outcome === word).length;
+    const selected = report?.selection?.total ?? 0;
+    const selector = report?.selection?.selector ?? null;
+
+    const document = {
+        type: RUN_REPORT_TYPE,
+        schemaVersion: RUN_REPORT_SCHEMA_VERSION,
+        tool: 'butler-sheet-icons',
+        toolVersion,
+        command: report?.command ?? command,
+        dryRun: report?.dryRun ?? dryRun,
+        startedAt: isoTime(report?.startedAt ?? startedAt),
+        finishedAt: isoTime(report?.finishedAt ?? now),
+        outcome,
+        exitCode,
+        appsAttempted: apps.length,
+        interrupted: interrupted
+            ? { signal: report?.interrupted?.signal ?? interruptSignal() ?? null }
+            : null,
+        stopped: report?.stopped
+            ? { appId: report.stopped.appId, reason: report.stopped.reason ?? null }
+            : null,
+        error: error === null || error === undefined ? null : { message: errorMessage(error) },
+        selection: report?.selection
+            ? {
+                  named: report.selection.named,
+                  fromSelector: report.selection.fromSelector,
+                  total: report.selection.total,
+                  selector: selector ? { option: selector.option, value: selector.value } : null,
+              }
+            : null,
+        counts: {
+            apps: {
+                selected,
+                attempted: apps.length,
+                succeeded: countApps(APP_OUTCOMES.SUCCESS),
+                partial: countApps(APP_OUTCOMES.PARTIAL),
+                failed: countApps(APP_OUTCOMES.FAILED),
+                interrupted: countApps(APP_OUTCOMES.INTERRUPTED),
+                notStarted: Math.max(0, selected - apps.length),
+            },
+            sheets: verdictCounts({ apps: report?.apps ?? [] }),
+        },
+        apps,
+    };
+
+    return redactStrings(redactValue(document));
+};
+
+/**
+ * The outcome word when the caller had no graded outcome to give: a command that returned
+ * `false` or threw. Decided from what the run got as far as.
+ *
+ * @param {number} exitCode - The exit code already decided.
+ * @param {object|null} report - The run report, if the run got far enough to have one.
+ *
+ * @returns {string} A word from {@link RUN_OUTCOMES}.
+ */
+const inferOutcome = (exitCode, report) => {
+    if (isInterrupted()) {
+        return RUN_OUTCOMES.INTERRUPTED;
+    }
+
+    if (exitCode === 0) {
+        return RUN_OUTCOMES.SUCCESS;
+    }
+
+    return report?.apps?.length > 0 ? RUN_OUTCOMES.FAILED : RUN_OUTCOMES.NOT_STARTED;
+};
+
+/**
+ * Say something on stderr without the logger, which this module cannot import (see the module
+ * comment). Never throws.
+ *
+ * @param {string} message - What to say.
+ *
+ * @returns {void}
+ */
+const warnOnStderr = (message) => {
+    try {
+        process.stderr.write(`butler-sheet-icons: ${redactSensitivePatterns(message)}\n`);
+    } catch {
+        // Nowhere left to say it.
+    }
+};
+
+/**
+ * Write the JSON report line to stdout, at most once per run, and only for a JSON run.
+ *
+ * Never throws. It is called from `finally` blocks and the signal handler's exit path, where a
+ * throw would turn an ordinary end into a crash report; and a stdout that can no longer be
+ * written to has nobody reading it. The closed-pipe case is `fatal-handlers.js`'s to report
+ * (exit 141), through the stream's own `error` event.
+ *
+ * @param {object} [end] - How the run ended.
+ * @param {number} end.exitCode - The exit code the process will end with.
+ * @param {string} [end.outcome] - A word from {@link RUN_OUTCOMES}, when the caller graded the
+ *     run; inferred from the exit code and the report otherwise.
+ * @param {(text: string) => void} [end.write] - Where the line goes. Stdout; injectable for tests.
+ * @param {number} [end.now] - The current time, injectable for tests.
+ *
+ * @returns {boolean} True if this call wrote the report.
+ */
+export const emitJsonRunReportOnce = ({
+    exitCode,
+    outcome = null,
+    write = (text) => process.stdout.write(text),
+    now = Date.now(),
+} = {}) => {
+    if (!jsonRun || jsonRun.emitted) {
+        return false;
+    }
+
+    jsonRun.emitted = true;
+
+    let line;
+    try {
+        const document = buildRunReportDocument({
+            command: jsonRun.command,
+            dryRun: jsonRun.dryRun,
+            toolVersion: jsonRun.toolVersion,
+            startedAt: jsonRun.startedAt,
+            report: jsonRun.report,
+            error: jsonRun.error,
+            outcome: outcome ?? inferOutcome(exitCode, jsonRun.report),
+            exitCode,
+            now,
+        });
+        line = `${JSON.stringify(document)}\n`;
+    } catch (err) {
+        // A report that cannot be built is a defect, and the caller is about to see an empty
+        // stdout with no explanation - so it is said, on the stream the log is on.
+        warnOnStderr(`could not build the JSON run report: ${errorMessage(err)}`);
+        return false;
+    }
+
+    try {
+        write(line);
+    } catch {
+        // See the function comment: a stdout that cannot be written has nobody reading it.
+        return false;
+    }
+
+    return true;
+};

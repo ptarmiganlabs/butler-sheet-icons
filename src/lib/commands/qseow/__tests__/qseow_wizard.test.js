@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 // QSEoW twin of qscloud_wizard.test.js. Same shape of conversation, different
 // things that can be wrong first: QSEoW authenticates with certificate files on
@@ -27,6 +27,8 @@ jest.unstable_mockModule('../../../qseow/qseow-create-thumbnails.js', () => ({
 const { runInteractive } = await import('../../../interactive/index.js');
 const { scriptedRuntime } = await import('../../../interactive/test-helpers/scripted-runtime.js');
 const { labelForApp } = await import('../create-sheet-thumbnails.interactive.js');
+const { runCommand } = await import('../../run-command.js');
+const { createRunOutcome } = await import('../../../util/run-outcome.js');
 
 const PATH = 'qseow create-sheet-thumbnails';
 
@@ -1356,5 +1358,54 @@ describe('--login-method (issue #1259)', () => {
         expect(asked).toContain('logonuserid');
         expect(asked).not.toContain('logonpwd');
         expect(qseowCreateThumbnails.mock.calls[0][0].loginMethod).toBe('session');
+    });
+});
+
+describe('the exit code of a wizard run (issue #1090)', () => {
+    // Driven through runCommand, as `-i` and the `interactive` menu both are, so what is asserted
+    // is the code the process exits with - not the wizard's return value.
+    let originalExitCode;
+
+    beforeEach(() => {
+        originalExitCode = process.exitCode;
+        process.exitCode = undefined;
+    });
+
+    afterEach(() => {
+        process.exitCode = originalExitCode;
+    });
+
+    const runThroughCommand = async (outcome) => {
+        qseowCreateThumbnails.mockResolvedValueOnce(outcome);
+        const runtime = scriptedRuntime(baseAnswers({ _review: 'run' }));
+
+        await runCommand('QSEOW MAIN 1', () => runInteractive({ path: PATH, runtime }));
+
+        return runtime;
+    };
+
+    test('some apps failed: exit 2, and the closing line does not say Done', async () => {
+        const runtime = await runThroughCommand(
+            createRunOutcome({ selected: 2, attempted: 2, failed: 1 })
+        );
+
+        expect(qseowCreateThumbnails).toHaveBeenCalledTimes(1);
+        expect(process.exitCode).toBe(2);
+        expect(runtime.output()).toContain('The run reported a failure');
+    });
+
+    test('every app failed: exit 1', async () => {
+        await runThroughCommand(createRunOutcome({ selected: 1, attempted: 1, failed: 1 }));
+
+        expect(process.exitCode).toBe(1);
+    });
+
+    test('every app processed: exit 0, and Done', async () => {
+        const runtime = await runThroughCommand(
+            createRunOutcome({ selected: 2, attempted: 2, failed: 0 })
+        );
+
+        expect(process.exitCode).toBeUndefined();
+        expect(runtime.output()).toContain('Done');
     });
 });

@@ -35,6 +35,8 @@ import {
     endInterruptibleRun,
 } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
+import { createRunOutcome, gradeRun, RUN_OUTCOMES } from './run-outcome.js';
+import { isJsonRun, noteJsonRunReport } from './run-report-json.js';
 
 /**
  * The run report: one object holding what a run resolved and decided, read by
@@ -103,13 +105,20 @@ let warnedAboutOutputOverride = false;
  * cannot become a terminal later - and deterministic for the life of the
  * run, so the header emitter and the report loop cannot disagree.
  *
+ * Under `--outputformat json` (issue #1090) the answer is never a rung that draws on stdout.
+ * Stdout carries the JSON report and nothing else, and the board and the live view both write
+ * there directly rather than through the logger - so a JSON run at a terminal, or one with
+ * `BSI_OUTPUT=board` in its environment, would otherwise print a run card into the document.
+ * The plain rung logs through winston, which JSON mode has already sent to stderr. `off` is kept:
+ * it only quietens the log, which is still the operator's call.
+ *
  * @param {boolean|string} [headless] - The run's raw `--headless` value, when
  *     the command drives a browser.
  *
  * @returns {string} A value from {@link RUNG}.
  */
-const decideRung = (headless) =>
-    selectRung({
+const decideRung = (headless) => {
+    const rung = selectRung({
         stdout: process.stdout,
         env: process.env,
         options: { logLevel: getLoggingLevel(), headless },
@@ -120,6 +129,9 @@ const decideRung = (headless) =>
             }
         },
     });
+
+    return isJsonRun() && rung !== RUNG.OFF ? RUNG.PLAIN : rung;
+};
 
 /**
  * Emit a block through the logger with the console transport silenced.
@@ -385,6 +397,9 @@ export const createRunReport = ({ command, dryRun }) => ({
     startedAt: Date.now(),
     finishedAt: null,
     succeeded: null,
+    // Whether the run graded as partial - some apps processed, some not - so the verdict can say
+    // PARTIAL for a run that exits 2 rather than FAILED (issue #1268).
+    partial: false,
 });
 
 /**
@@ -1117,6 +1132,71 @@ export const emitRunVerdictOnce = () => {
 };
 
 /**
+ * Records on the report how the run ended, once the app loop has returned: the interrupt facts,
+ * or the verdict's pass/fail and whether the run graded as partial.
+ *
+ * @param {object} report - The run report.
+ * @param {Readonly<object>} result - The run outcome from the app loop (`run-outcome.js`).
+ * @param {number} totalApps - How many distinct apps were selected.
+ *
+ * @returns {void}
+ */
+const recordRunEnd = (report, result, totalApps) => {
+    if (isInterrupted()) {
+        // Through the same helper the signal paths use, so the three routes to
+        // a verdict cannot describe the same run differently.
+        stampInterruptOutcome(report, totalApps);
+        return;
+    }
+
+    // The verdict block's own pass/fail, unchanged by issue #1090: every selected app
+    // processed without a failure. The finer grading - some apps failed, or none did - is
+    // `gradeRun`'s, from the counts the app loop returned.
+    report.succeeded = result.selected > 0 && result.failed === 0;
+    // From the same grading as the exit code, so a run that exits 2 is not headed FAILED
+    // (issue #1268): the verdict says PARTIAL when some apps were processed and some were not.
+    report.partial = gradeRun(result).outcome === RUN_OUTCOMES.PARTIAL;
+
+    // A run the loop stopped on purpose (issue #1209) left apps unstarted
+    // just as an interrupt does, and the verdict says how many the same way.
+    if (report.stopped) {
+        report.appsNotStarted = Math.max(0, totalApps - report.apps.length);
+    }
+};
+
+/**
+ * The per-app callback of a dry run: plans one app, and marks it on the report when its planning
+ * broke or was abandoned by a signal, whatever rows it recorded before it stopped.
+ *
+ * @param {object} report - The run report.
+ * @param {Function} planApp - The platform planner, `(appId, report) => Promise`.
+ *
+ * @returns {Function} `(appId) => Promise`, for `runOverApps`.
+ */
+const planAppOnReport = (report, planApp) => async (appId) => {
+    markAppInFlight(report, appId);
+    try {
+        return await planApp(appId, report);
+    } catch (err) {
+        // A planner that failed after recording its rows would otherwise render as a clean,
+        // fully-planned app - on the mode whose report is the entire product.
+        //
+        // Same three-way split as the real-run callback in runOverAppsWithReport: an app abandoned
+        // by a signal is not one whose planning broke, and telling a dry run's reader to "fix the
+        // errors above" when the only event was their own Ctrl-C is the confusion this change
+        // exists to remove.
+        if (isInterrupted() && isAbortArtifact(err)) {
+            markAppInterrupted(report, appId);
+        } else {
+            markAppFailed(report, appId);
+        }
+        throw err;
+    } finally {
+        clearAppInFlight(report, appId);
+    }
+};
+
+/**
  * The report-carrying app loop every dry-run-capable worker shares: build the
  * report, record the selection and the plan, render the plan block, run the
  * loop against the planner or the processor, and render the verdict.
@@ -1162,7 +1242,9 @@ export const emitRunVerdictOnce = () => {
  * @param {(appId: string, report: object) => Promise<void>} run.planApp - The per-app planner.
  * @param {(appId: string, report: object) => Promise<unknown>} run.processApp - The per-app processor.
  *
- * @returns {Promise<boolean>} The verdict from the app loop.
+ * @returns {Promise<Readonly<object>>} The run outcome from the app loop (`run-outcome.js`):
+ *     the counts `runCommand` grades into an exit code, with `interrupted` read once more after
+ *     the verdict has rendered, since a signal can land while it does.
  */
 export const runOverAppsWithReport = async ({
     command,
@@ -1188,6 +1270,12 @@ export const runOverAppsWithReport = async ({
 
     const report = createRunReport({ command, dryRun });
     recordSelection(report, { namedAppIds, selectorAppIds, selector });
+
+    // Handed to the JSON run report (issue #1090) the moment it exists, so every way out of the
+    // run - the normal return, a second signal, the shutdown watchdog - reports from the same
+    // object the verdict renders from. A no-op unless the run was started with
+    // `--outputformat json`.
+    noteJsonRunReport(report);
 
     // The build's own rows join the plan before either renderer reads it, so
     // the plain block and the run card show the same rows from one call. A
@@ -1258,30 +1346,7 @@ export const runOverAppsWithReport = async ({
                 emptySelectionHint,
             },
             dryRun
-                ? async (appId) => {
-                      markAppInFlight(report, appId);
-                      try {
-                          return await planApp(appId, report);
-                      } catch (err) {
-                          // A planner that failed after recording its rows would
-                          // otherwise render as a clean, fully-planned app - on
-                          // the mode whose report is the entire product.
-                          //
-                          // Same three-way split as the real-run twin below: an
-                          // app abandoned by a signal is not one whose planning
-                          // broke, and telling a dry run's reader to "fix the
-                          // errors above" when the only event was their own
-                          // Ctrl-C is the confusion this change exists to remove.
-                          if (isInterrupted() && isAbortArtifact(err)) {
-                              markAppInterrupted(report, appId);
-                          } else {
-                              markAppFailed(report, appId);
-                          }
-                          throw err;
-                      } finally {
-                          clearAppInFlight(report, appId);
-                      }
-                  }
+                ? planAppOnReport(report, planApp)
                 : async (appId, position) => {
                       const appStartedAt = Date.now();
                       // The loop's own position, not a re-count: one owner for
@@ -1358,20 +1423,7 @@ export const runOverAppsWithReport = async ({
     }
 
     report.finishedAt = Date.now();
-
-    if (isInterrupted()) {
-        // Through the same helper the signal paths use, so the three routes to
-        // a verdict cannot describe the same run differently.
-        stampInterruptOutcome(report, totalApps);
-    } else {
-        report.succeeded = result;
-
-        // A run the loop stopped on purpose (issue #1209) left apps unstarted
-        // just as an interrupt does, and the verdict says how many the same way.
-        if (report.stopped) {
-            report.appsNotStarted = Math.max(0, totalApps - report.apps.length);
-        }
-    }
+    recordRunEnd(report, result, totalApps);
 
     // The collapse (issue #1075): the animated region is erased and the
     // cursor restored *before* the verdict renders, so the verdict below
@@ -1396,5 +1448,9 @@ export const runOverAppsWithReport = async ({
         emitRunVerdictOnce();
     }
 
-    return isInterrupted() ? false : result;
+    // Read again rather than trusted from the loop: a signal can arrive while the verdict above
+    // renders, and a run stopped then must still grade as interrupted, not exit 0.
+    return isInterrupted() && !result.interrupted
+        ? createRunOutcome({ ...result, interrupted: true })
+        : result;
 };

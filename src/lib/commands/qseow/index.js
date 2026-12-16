@@ -22,6 +22,7 @@ import {
 import { toAppIdList } from '../../util/app-ids.js';
 import { addInteractiveOption } from '../../interactive/interactive-option.js';
 import { addDryRunOption } from '../dry-run-option.js';
+import { addRunOutputFormatOption } from '../run-output-format-option.js';
 import { runCommand } from '../run-command.js';
 import { buildQseowConnectionOptions } from '../qseow-connection-options.js';
 import { QSEOW_DEFAULT_QPS_PORT } from '../../qseow/qseow-qps-port.js';
@@ -367,6 +368,8 @@ const buildQseowCommand = () => {
         .addOption(buildBrowserCacheDirOption())
         .addOption(buildBrowserExecutablePathOption())
         .addOption(buildBrowserGpuOption());
+
+    addRunOutputFormatOption(createSheetThumbnails, 'BSI_QSEOW_CST_OUTPUTFORMAT');
 
     // Bound to the command itself rather than to qseow.commands[0]: the positional index
     // silently tracks registration order, which now has a second sub-command in it.

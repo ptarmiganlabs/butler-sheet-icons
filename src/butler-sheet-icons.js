@@ -3,7 +3,7 @@
 // globals.js so that importing library code does not read a dotfile off disk - see issue #1014.
 import 'dotenv/config';
 import { Command } from 'commander';
-import { appVersion, logger } from './globals.js';
+import { appVersion, logger, sendConsoleLogToStderr } from './globals.js';
 import { reportExpectedFailure } from './lib/util/errors.js';
 import { installFatalHandlers } from './lib/util/fatal-handlers.js';
 import { installSignalHandlers } from './lib/util/signal-handlers.js';
@@ -19,6 +19,8 @@ import { extensions } from '#extensions';
 import { BUILD_DATE, EXTENSIONS_VERSION, describeVersion } from './lib/util/version-report.js';
 import { applyExtensions } from './lib/extensions/apply.js';
 import { announceEarlyStop, stampCommandErrors, versionStampLine } from './lib/util/early-stop.js';
+import { installRunOutputFormatHook } from './lib/commands/run-output-format-option.js';
+import { emitJsonRunReportOnce, isJsonRun, noteJsonRunError } from './lib/util/run-report-json.js';
 
 // Process-level safety net: catch any error that escapes all try/catch blocks,
 // write a crash dump, and exit with code 1. Installed before anything else so
@@ -63,6 +65,15 @@ const versionStamp = versionStampLine(versionReport);
     program.addCommand(buildBrowserCommand());
     program.addCommand(buildDoctorCommand());
     program.addCommand(buildInteractiveCommand());
+
+    // `--outputformat json` on a run command sends the log to stderr and keeps stdout for the JSON
+    // run report (issue #1090). A root `preAction` hook, and registered before the build's own
+    // below: Commander runs root hooks in registration order, and an extension refusing the run in
+    // its `beforeAction` hook must already find JSON mode in place, or its refusal lands on stdout.
+    installRunOutputFormatHook(program, {
+        sendLogToStderr: sendConsoleLogToStderr,
+        toolVersion: appVersion,
+    });
 
     // Whatever this build adds on top of the commands above - nothing at all, unless the bundle
     // was built against an extensions module. The position is forced rather than chosen: a
@@ -109,15 +120,24 @@ const versionStamp = versionStampLine(versionReport);
     try {
         await program.parseAsync(process.argv);
     } catch (err) {
+        // Under `--outputformat json` the version stamp's raw write goes where the log does: stdout
+        // carries the JSON report and nothing else (issue #1090).
+        const early = isJsonRun() ? process.stderr : process.stdout;
         process.exitCode = reportExpectedFailure(err, (message) => {
             announceEarlyStop({
                 stamp: versionStamp,
-                isTerminal: Boolean(process.stdout.isTTY),
-                writeRaw: (text) => process.stdout.write(text),
+                isTerminal: Boolean(early.isTTY),
+                writeRaw: (text) => early.write(text),
                 writeLine: (line) => logger.info(line),
             });
             logger.error(message);
         });
+
+        // A refusal before the run started is still a run a JSON caller asked about: it gets its
+        // report, saying it did not start and why. Reached only for a refusal - a fault was
+        // re-thrown above and goes to the crash report instead. A no-op unless JSON mode is on.
+        noteJsonRunError(err);
+        emitJsonRunReportOnce({ exitCode: process.exitCode });
     }
 
     // The one place the interrupted run is allowed to end the process, and the

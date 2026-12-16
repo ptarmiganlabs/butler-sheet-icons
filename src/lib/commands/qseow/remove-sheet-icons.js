@@ -1,5 +1,6 @@
 import { Command, Option } from 'commander';
 import { addDryRunOption } from '../dry-run-option.js';
+import { addRunOutputFormatOption } from '../run-output-format-option.js';
 import { logger, setLoggingLevel } from '../../../globals.js';
 import { qseowRemoveSheetIcons } from '../../qseow/qseow-remove-sheet-icons.js';
 import { runCommand } from '../run-command.js';
@@ -87,6 +88,8 @@ const buildQseowRemoveSheetIconsCommand = () => {
                 .env('BSI_QSEOW_RSI_QLIKSENSE_TAG')
         )
         .addOption(connection.prefix);
+
+    addRunOutputFormatOption(command, 'BSI_QSEOW_RSI_OUTPUTFORMAT');
 
     // After the option set is complete: the description this adds depends on
     // whether the command declares exclude/blur rules.

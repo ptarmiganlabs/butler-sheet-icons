@@ -2,6 +2,7 @@ import { BSI_SECRET_KEYS } from '../util/redact-secrets.js';
 import { fromOption, validateEntries } from './validators.js';
 import { isInteractiveOption } from './interactive-option.js';
 import { isDryRunOption } from '../commands/dry-run-option.js';
+import { isRunOutputFormatOption } from '../commands/run-output-format-option.js';
 
 const SECRET_KEYS = new Set(BSI_SECRET_KEYS.map((key) => key.toLowerCase()));
 
@@ -234,6 +235,11 @@ export const specsFromCommand = (command, { env = process.env } = {}) => {
         // is an open design question (#993 q3, deferred to #897). Until then the
         // wizard neither asks about it nor emits it.
         .filter((option) => !isDryRunOption(option))
+        // Nor is a run command's --outputformat (issue #1090). The wizard asks its questions on
+        // stdout, where `json` puts the run report, so the two cannot be combined and the
+        // command line refuses `-i` with `json` outright. Only the run commands' option:
+        // `list-collections` keeps its own --outputformat question.
+        .filter((option) => !isRunOutputFormatOption(option))
         .map((option) => specFromOption(option, { env }));
     const seen = new Set();
 

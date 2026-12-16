@@ -1,5 +1,6 @@
 import { Command, Option } from 'commander';
 import { addDryRunOption } from '../dry-run-option.js';
+import { addRunOutputFormatOption } from '../run-output-format-option.js';
 import { setLoggingLevel } from '../../../globals.js';
 import { qscloudRemoveSheetIcons } from '../../cloud/cloud-remove-sheet-icons.js';
 import { runCommand } from '../run-command.js';
@@ -83,6 +84,7 @@ const buildCloudRemoveSheetIconsCommand = () => {
                 .env('BSI_QSCLOUD_RSI_COLLECTIONID')
         );
 
+    addRunOutputFormatOption(command, 'BSI_QSCLOUD_RSI_OUTPUTFORMAT');
     addDryRunOption(command);
 
     return command;

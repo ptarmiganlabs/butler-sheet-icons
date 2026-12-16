@@ -49,7 +49,9 @@ const runSelfTestUnlessCancelled = async () => {
  *
  * @param {import('commander').Command} [root] - The live root command, when the caller has it.
  *
- * @returns {Promise<boolean>} `true` unless the command itself reported failure.
+ * @returns {Promise<boolean|object>} `true` when nothing was chosen or the wizard was cancelled.
+ *     Otherwise what {@link runInteractive} returns: a boolean, or for the four run commands the
+ *     run outcome (`run-outcome.js`) that `runCommand` grades into the exit code (issue #1090).
  */
 const runWizardUnlessCancelled = async (root) => {
     try {

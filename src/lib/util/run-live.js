@@ -9,6 +9,7 @@ import {
     NAME_WIDTH,
 } from './run-board.js';
 import { isTimestampEnabled } from './log-timestamps.js';
+import { isJsonRun } from './run-report-json.js';
 
 /**
  * Rung C of the run-output ladder (issue #1075): the live run view.
@@ -192,6 +193,11 @@ const makeFrameTimer = () => {
  * thousands of stale frames, and a second, independent gate here means no
  * future caller can reintroduce it by mis-threading a rung.
  *
+ * Returns `null` under `--outputformat json` too, TTY or not (issue #1090), on
+ * the same reasoning: the rung decision already never picks the live rung for
+ * a JSON run, and this second gate keeps a mis-threaded rung from painting
+ * frames into the stream that carries the JSON report.
+ *
  * @param {object} run - The view's environment, all injectable.
  * @param {object} run.stream - The TTY stream to paint on.
  * @param {object} run.ctx - From `boardContext()`: `{palette, symbols, border}`.
@@ -204,7 +210,7 @@ const makeFrameTimer = () => {
  * @returns {object|null} The view, or `null` when the stream cannot host one.
  */
 export const createRunLiveView = ({ stream, ctx, log = null, timer = makeFrameTimer() }) => {
-    if (!stream?.isTTY) {
+    if (!stream?.isTTY || isJsonRun()) {
         return null;
     }
 

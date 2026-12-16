@@ -27,6 +27,9 @@ jest.unstable_mockModule('../qseow-qrs.js', () => ({
 
 jest.unstable_mockModule('../../util/redact-secrets.js', () => ({
     redactOptions: jest.fn((options) => options),
+    // The JSON run report redacts with these (issue #1090).
+    redactValue: jest.fn((value) => value),
+    redactSensitivePatterns: jest.fn((text) => text),
 }));
 
 jest.unstable_mockModule('../../../globals.js', () => ({
@@ -45,6 +48,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 
 const { logger } = await import('../../../globals.js');
+const { resultExitCode } = await import('../../util/run-outcome.js');
 const { qseowRemoveSheetIcons } = await import('../qseow-remove-sheet-icons.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
 
@@ -143,7 +147,7 @@ describe('qseowRemoveSheetIcons', () => {
         test('returns false when the certificates are missing', async () => {
             qseowVerifyCertificatesExist.mockResolvedValue(false);
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(false);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(1);
         });
 
         test('never opens an engine session when the certificates are missing', async () => {
@@ -167,13 +171,15 @@ describe('qseowRemoveSheetIcons', () => {
 
     describe('no app selection', () => {
         test('returns false when neither --appid nor --qliksensetag is provided', async () => {
-            await expect(
-                qseowRemoveSheetIcons({
-                    ...BASE_OPTIONS,
-                    appid: '',
-                    qliksensetag: '',
-                })
-            ).resolves.toBe(false);
+            expect(
+                resultExitCode(
+                    await qseowRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: '',
+                        qliksensetag: '',
+                    })
+                )
+            ).toBe(1);
 
             const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
             expect(errors).toContain('No apps to process');
@@ -195,7 +201,7 @@ describe('qseowRemoveSheetIcons', () => {
         test('returns true after processing the app', async () => {
             wireEnigma([makeSheet('sheet-1', 1)]);
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(true);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(0);
         });
 
         test('says it removed icons, not that it updated or generated them', async () => {
@@ -233,7 +239,7 @@ describe('qseowRemoveSheetIcons', () => {
             const { app } = wireEnigma([makeSheet('sheet-1', 1)]);
             app.doSave.mockRejectedValue(new Error('app is published and cannot be saved'));
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(false);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(1);
 
             const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
             expect(errors).toContain('QSEOW REMOVE SHEET ICONS: Failed to process app');
@@ -279,7 +285,7 @@ describe('qseowRemoveSheetIcons', () => {
 
             // The command reports failure rather than rejecting - runOverApps catches the
             // per-app error. What matters here is that the session was still released.
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(false);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(1);
 
             expect(session.close).toHaveBeenCalledTimes(1);
         });
@@ -340,7 +346,7 @@ describe('qseowRemoveSheetIcons', () => {
         test('handles an app with no sheets', async () => {
             wireEnigma([]);
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(true);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(0);
         });
 
         test('closes the session even when the app has no sheets', async () => {
@@ -448,9 +454,11 @@ describe('qseowRemoveSheetIcons', () => {
         test('returns false when the QRS tag lookup fails', async () => {
             Get.mockRejectedValue(new Error('ECONNREFUSED'));
 
-            await expect(
-                qseowRemoveSheetIcons({ ...BASE_OPTIONS, appid: '', qliksensetag: 'BSI' })
-            ).resolves.toBe(false);
+            expect(
+                resultExitCode(
+                    await qseowRemoveSheetIcons({ ...BASE_OPTIONS, appid: '', qliksensetag: 'BSI' })
+                )
+            ).toBe(1);
         });
 
         test('treats an empty tag as no tag at all', async () => {
@@ -472,11 +480,14 @@ describe('qseowRemoveSheetIcons', () => {
             enigmaCreate.mockRejectedValueOnce(new Error('engine unreachable'));
             Get.mockResolvedValue({ body: [{ id: 'app-a' }, { id: 'app-b' }] });
 
-            // The other app is still attempted - but the run as a whole is a failure now,
-            // not a success with error text buried in the log.
-            await expect(
-                qseowRemoveSheetIcons({ ...BASE_OPTIONS, appid: '', qliksensetag: 'BSI' })
-            ).resolves.toBe(false);
+            // The other app is still attempted, and the run is graded on both: one done, one
+            // failed is a partial success, exit 2 (issue #1090) - not a success with error text
+            // buried in the log.
+            expect(
+                resultExitCode(
+                    await qseowRemoveSheetIcons({ ...BASE_OPTIONS, appid: '', qliksensetag: 'BSI' })
+                )
+            ).toBe(2);
 
             expect(enigmaCreate).toHaveBeenCalledTimes(2);
 
@@ -488,7 +499,7 @@ describe('qseowRemoveSheetIcons', () => {
             enigmaCreate.mockRejectedValue(new Error('engine unreachable'));
 
             // Reports false rather than throwing: the caller sets the exit code from it.
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(false);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(1);
 
             expect(logger.error).toHaveBeenCalled();
         });
@@ -501,7 +512,7 @@ describe('qseowRemoveSheetIcons', () => {
             sheet.obj.setProperties.mockRejectedValue(new Error('sheet is read-only'));
             wireEnigma([sheet]);
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(false);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(1);
 
             expect(logger.error).toHaveBeenCalled();
         });
@@ -523,7 +534,7 @@ describe('qseowRemoveSheetIcons', () => {
 
         test('a failing sheet does not stop the sheets after it', async () => {
             // A one-sheet fixture cannot tell isolation from abort: the outer catch
-            // satisfies resolves.toBe(true) either way.
+            // grades the run the same either way.
             const sheets = [
                 makeSheet('sheet-1', 1),
                 makeSheet('sheet-2', 2),
@@ -561,7 +572,7 @@ describe('qseowRemoveSheetIcons', () => {
             const fine = makeSheet('s2', 2);
             const { app } = wireEnigma([bare, fine]);
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(true);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(0);
 
             expect(bare.obj.setProperties).toHaveBeenCalledTimes(1);
             expect(fine.obj.setProperties).toHaveBeenCalledTimes(1);
@@ -573,9 +584,9 @@ describe('qseowRemoveSheetIcons', () => {
             delete bare.item.qMeta;
             wireEnigma([bare]);
 
-            await expect(qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true })).resolves.toBe(
-                true
-            );
+            expect(
+                resultExitCode(await qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true }))
+            ).toBe(0);
         });
     });
 
@@ -589,7 +600,7 @@ describe('qseowRemoveSheetIcons', () => {
             const sheets = [makeSheet('s1', 1, ''), makeSheet('s2', 2, '')];
             const { app } = wireEnigma(sheets);
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(true);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(0);
 
             for (const sheet of sheets) {
                 expect(sheet.obj.setProperties).not.toHaveBeenCalled();
@@ -633,7 +644,7 @@ describe('qseowRemoveSheetIcons', () => {
             const fine = makeSheet('s2', 2);
             const { app } = wireEnigma([broken, fine]);
 
-            await expect(qseowRemoveSheetIcons(BASE_OPTIONS)).resolves.toBe(true);
+            expect(resultExitCode(await qseowRemoveSheetIcons(BASE_OPTIONS))).toBe(0);
 
             expect(broken.obj.setProperties).not.toHaveBeenCalled();
             expect(fine.obj.setProperties).toHaveBeenCalled();
@@ -646,9 +657,9 @@ describe('qseowRemoveSheetIcons', () => {
             const sheets = [makeSheet('s1', 1), makeSheet('s2', 2)];
             const { app } = wireEnigma(sheets);
 
-            await expect(qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true })).resolves.toBe(
-                true
-            );
+            expect(
+                resultExitCode(await qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true }))
+            ).toBe(0);
 
             for (const sheet of sheets) {
                 expect(sheet.obj.setProperties).not.toHaveBeenCalled();
@@ -686,9 +697,9 @@ describe('qseowRemoveSheetIcons', () => {
                 return good.obj;
             });
 
-            await expect(qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true })).resolves.toBe(
-                false
-            );
+            expect(
+                resultExitCode(await qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true }))
+            ).toBe(1);
 
             const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
             expect(errors).toContain('QSEOW PLAN REMOVE ICONS');
@@ -752,9 +763,9 @@ describe('qseowRemoveSheetIcons', () => {
             wireEnigma([makeSheet('s1', 1)]);
             Get.mockRejectedValue(new Error('QRS unavailable'));
 
-            await expect(qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true })).resolves.toBe(
-                true
-            );
+            expect(
+                resultExitCode(await qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true }))
+            ).toBe(0);
 
             const info = logger.info.mock.calls.map((call) => String(call[0])).join('\n');
             expect(info).toContain('WOULD REMOVE sheet icons from 1 app(s)');
@@ -780,9 +791,9 @@ describe('qseowRemoveSheetIcons', () => {
             const { app } = wireEnigma([makeSheet('s1', 1)]);
             app.getAppLayout.mockRejectedValue(new Error('layout unavailable'));
 
-            await expect(qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true })).resolves.toBe(
-                true
-            );
+            expect(
+                resultExitCode(await qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true }))
+            ).toBe(0);
         });
 
         test('the real run still writes when dryRun is absent - the control case', async () => {
@@ -825,7 +836,8 @@ describe('an app interrupted mid-removal (issue #1210)', () => {
         });
         wireEnigma(sheets);
 
-        await expect(qseowRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+        // Interrupted wins over the counts: the SIGINT code, not a failure (issue #1090).
+        expect(resultExitCode(await qseowRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(130);
 
         // The verdict's `apps` line - the plan block has one of its own.
         const verdict = logger.info.mock.calls

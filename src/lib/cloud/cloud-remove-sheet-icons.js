@@ -22,6 +22,7 @@ import {
 } from '../util/run-report.js';
 import { appProgressLine } from '../util/run-report-render.js';
 import { logError, logAppFailure } from '../util/log-error.js';
+import { noteJsonRunError } from '../util/run-report-json.js';
 
 /**
  * Removes all sheet icons from a Qlik Sense Cloud app.
@@ -304,7 +305,10 @@ const planRemoveSheetIconsCloudApp = async (appId, saasInstance, options, report
  * @param {string} options.collectionid - The ID of the collection containing apps to process.
  * @param {string} options.loglevel - The level of logging to output. Valid values are 'error', 'warn', 'info', 'verbose', 'debug', 'silly'.
  *
- * @returns {Promise<boolean>} Resolves to `true` if thumbnails were removed successfully, `false` otherwise.
+ * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
+ *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
+ *     `false` when the run stopped before its first app - invalid options, a failed connection
+ *     test, an unreachable tenant.
  */
 export const qscloudRemoveSheetIcons = async (options) => {
     try {
@@ -347,6 +351,8 @@ export const qscloudRemoveSheetIcons = async (options) => {
             );
         } catch (err) {
             logError('CLOUD REMOVE SHEET ICONS: connection test', err);
+            // For the JSON run report: the reason the run never reached an app (issue #1090).
+            noteJsonRunError(err);
             // Both halves required: this line used to sit in a branch that a real Error never
             // reached, so it never printed. Now that it does, a status without a statusText
             // would render as 401="undefined".
@@ -388,6 +394,8 @@ export const qscloudRemoveSheetIcons = async (options) => {
         });
     } catch (err) {
         logError('CLOUD REMOVE THUMBNAILS 3', err);
+        // For the JSON run report: the reason the run never reached an app (issue #1090).
+        noteJsonRunError(err);
 
         return false;
     }

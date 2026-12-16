@@ -22,6 +22,7 @@ import {
 } from '../util/run-report.js';
 import { appProgressLine } from '../util/run-report-render.js';
 import { logError, logAppFailure } from '../util/log-error.js';
+import { noteJsonRunError } from '../util/run-report-json.js';
 
 /**
  * Best-effort app-name lookup for the run report, from the already-open app.
@@ -247,7 +248,10 @@ const planRemoveSheetIconsQSEoWApp = async (appId, options, report) => {
  * @param {string} options.qliksensetag - The tag for which apps will be processed. If specified, all apps with this tag will be processed.
  * @param {string} options.loglevel - The level of logging to output. Valid values are 'error', 'warn', 'info', 'verbose', 'debug', 'silly'.
  *
- * @returns {Promise<boolean>} Resolves to `true` if the icons were removed successfully, `false` otherwise.
+ * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
+ *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
+ *     `false` when the run stopped before its first app - missing certificates, an unreachable
+ *     server.
  */
 export const qseowRemoveSheetIcons = async (options) => {
     try {
@@ -355,6 +359,8 @@ export const qseowRemoveSheetIcons = async (options) => {
         });
     } catch (err) {
         logError('QSEOW REMOVE SHEET ICONS 2', err);
+        // For the JSON run report: the reason the run never reached an app (issue #1090).
+        noteJsonRunError(err);
 
         return false;
     }

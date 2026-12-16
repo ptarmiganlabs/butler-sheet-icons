@@ -14,6 +14,7 @@ import {
 } from '../../test-helpers/sheet-icon-state.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
+import { resultExitCode } from '../../util/run-outcome.js';
 
 /**
  * `qscloud remove-sheet-icons` against a live Qlik Sense Cloud tenant.
@@ -221,7 +222,7 @@ test(
                     ? `Sheet icons in app(s) ${iconsWithoutMedia.join(', ')} have no thumbnail media behind them. Creating thumbnails for those app(s) first, so both halves of the removal have something to remove.`
                     : 'No sheet in the selected app(s) carries an icon. Creating thumbnails first, so the removal has something to remove.'
             );
-            expect(await qscloudCreateThumbnails(arrangeOptions)).toBe(true);
+            expect(resultExitCode(await qscloudCreateThumbnails(arrangeOptions))).toBe(0);
             iconsBefore = await readIconState(appIds);
             mediaBefore = await readThumbnailMediaCounts(saasInstance, appIds);
         }
@@ -244,7 +245,7 @@ test(
         // this platform it also reads the media library it would delete from, so it has two
         // chances to write by accident. Costs seconds: no browser, no upload.
         // ---------------------------------------------------------------------------------
-        expect(await qscloudRemoveSheetIcons({ ...options, dryRun: true })).toBe(true);
+        expect(resultExitCode(await qscloudRemoveSheetIcons({ ...options, dryRun: true }))).toBe(0);
 
         expect(await readAppModifiedDates(saasInstance, appIds)).toEqual(datesBefore);
         expect(await readThumbnailMediaCounts(saasInstance, appIds)).toEqual(mediaBefore);
@@ -259,7 +260,7 @@ test(
         // ---------------------------------------------------------------------------------
         // Act 1: remove the icons.
         // ---------------------------------------------------------------------------------
-        expect(await qscloudRemoveSheetIcons(options)).toBe(true);
+        expect(resultExitCode(await qscloudRemoveSheetIcons(options))).toBe(0);
 
         const iconsAfterRemoval = await readIconState(appIds);
         const mediaAfterRemoval = await readThumbnailMediaCounts(saasInstance, appIds);
@@ -296,7 +297,7 @@ test(
         // ---------------------------------------------------------------------------------
         // Act 2: remove again. Issue #1113 - a second removal must write nothing and not save.
         // ---------------------------------------------------------------------------------
-        expect(await qscloudRemoveSheetIcons(options)).toBe(true);
+        expect(resultExitCode(await qscloudRemoveSheetIcons(options))).toBe(0);
 
         // Not "no icons", which was already true before this run and would pass either way: the
         // question is whether anything was written. The control case above is what makes an
@@ -307,7 +308,7 @@ test(
         // ---------------------------------------------------------------------------------
         // Restore, and close the round trip: the icons an administrator removed can be put back.
         // ---------------------------------------------------------------------------------
-        expect(await qscloudCreateThumbnails(options)).toBe(true);
+        expect(resultExitCode(await qscloudCreateThumbnails(options))).toBe(0);
 
         const iconsRestored = await readIconState(appIds);
         const mediaRestored = await readThumbnailMediaCounts(saasInstance, appIds);
