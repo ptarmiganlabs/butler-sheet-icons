@@ -78,7 +78,7 @@ import { logger as defaultLogger } from '../../globals.js';
 import { restoreLiveTerminal } from './run-live.js';
 import { flushAndExit } from './flush-exit.js';
 import { emitRunVerdictOnce } from './run-report.js';
-import { emitJsonRunReportOnce } from './run-report-json.js';
+import { emitJsonRunReportOnce, isJsonRun } from './run-report-json.js';
 import { RUN_OUTCOMES } from './run-outcome.js';
 import {
     isInterrupted,
@@ -199,7 +199,9 @@ const restoreQuietly = (deps) => {
     }
 
     try {
-        if (deps.stdout?.isTTY) {
+        // Not in a JSON run: stdout carries the report and nothing else, and the live view that
+        // hides the cursor never ran (issue #1090).
+        if (deps.stdout?.isTTY && !isJsonRun()) {
             deps.stdout.write(SHOW_CURSOR);
         }
     } catch {

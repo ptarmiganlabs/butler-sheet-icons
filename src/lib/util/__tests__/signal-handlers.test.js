@@ -377,6 +377,23 @@ describe('the terminal is not left worse than it was found', () => {
         expect(stdout.write).not.toHaveBeenCalled();
     });
 
+    test('nothing is written to stdout in a JSON run, terminal or not (issue #1090)', async () => {
+        // Stdout carries the report and nothing else; the cursor was never hidden.
+        const { beginJsonRun, resetJsonRun } = await import('../run-report-json.js');
+        const realWrite = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', toolVersion: 't' });
+        try {
+            install();
+
+            target.emit('SIGINT');
+
+            expect(stdout.write).not.toHaveBeenCalledWith(SHOW_CURSOR);
+        } finally {
+            resetJsonRun();
+            realWrite.mockRestore();
+        }
+    });
+
     test('a stream that has gone away does not stop the exit', () => {
         stdout.write.mockImplementation(() => {
             throw new Error('EPIPE');
