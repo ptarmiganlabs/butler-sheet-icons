@@ -49,6 +49,7 @@ const { logger } = await import('../../../globals.js');
 const { resultExitCode } = await import('../../util/run-outcome.js');
 const { qscloudRemoveSheetIcons } = await import('../cloud-remove-sheet-icons.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
+const { beginJsonRun, resetJsonRun } = await import('../../util/run-report-json.js');
 
 const BASE_OPTIONS = {
     tenanturl: 'tenant.eu.qlikcloud.com',
@@ -62,12 +63,13 @@ const BASE_OPTIONS = {
  *
  * @param {string} qId - Engine object id.
  * @param {number} rank - Sort rank.
+ * @param {string} [existingUrl] - Thumbnail URL the sheet starts with; empty for no icon.
  *
  * @returns {{item: object, obj: object, props: object}} The list item, its engine object,
  *   and the properties object the engine object hands out.
  */
-const makeSheet = (qId, rank) => {
-    const props = { thumbnail: { qStaticContentUrlDef: { qUrl: '/old/thumbnail.png' } } };
+const makeSheet = (qId, rank, existingUrl = '/old/thumbnail.png') => {
+    const props = { thumbnail: { qStaticContentUrlDef: { qUrl: existingUrl } } };
     const obj = {
         getProperties: jest.fn().mockResolvedValue(props),
         setProperties: jest.fn().mockResolvedValue({ ok: true }),
@@ -82,7 +84,7 @@ const makeSheet = (qId, rank) => {
             // omitted it made every planner test take a fallback branch that
             // production never reaches, so the tests passed for a reason that
             // did not hold against a real tenant.
-            qData: { rank, thumbnail: { qStaticContentUrlDef: { qUrl: '/old/thumbnail.png' } } },
+            qData: { rank, thumbnail: { qStaticContentUrlDef: { qUrl: existingUrl } } },
         },
         obj,
         props,
@@ -196,6 +198,43 @@ describe('qscloudRemoveSheetIcons', () => {
     });
 
     describe('single app via --appid', () => {
+        test.each([
+            ['a real run', false],
+            ['a dry run', true],
+        ])(
+            '%s records each sheet with its engine id, with an icon or without (issue #1257)',
+            async (_label, dryRun) => {
+                wireEnigma([makeSheet('sheet-1', 1), makeSheet('sheet-2', 2, '')]);
+                const lines = [];
+                beginJsonRun({
+                    command: 'qscloud remove-sheet-icons',
+                    dryRun,
+                    write: (text) =>
+                        lines.push(
+                            ...text
+                                .split('\n')
+                                .filter(Boolean)
+                                .map((l) => JSON.parse(l))
+                        ),
+                });
+
+                try {
+                    await qscloudRemoveSheetIcons({ ...BASE_OPTIONS, dryRun });
+                } finally {
+                    resetJsonRun();
+                }
+
+                expect(
+                    lines
+                        .filter((line) => line.type === 'sheet.done')
+                        .map(({ sheetId, action, reason }) => [sheetId, action, reason])
+                ).toEqual([
+                    ['sheet-1', 'clear', null],
+                    ['sheet-2', 'clear', 'no icon currently set'],
+                ]);
+            }
+        );
+
         test('returns true after processing the app', async () => {
             wireEnigma([makeSheet('sheet-1', 1)]);
 

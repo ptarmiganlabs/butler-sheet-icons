@@ -38,6 +38,7 @@ const { runOverAppsWithReport } = await import('../run-report.js');
 const { getLoggingLevel, setLoggingLevel } = await import('../../../globals.js');
 const { emitRunVerdictOnce, addAppToReport } = await import('../run-report.js');
 const { gradeRun } = await import('../run-outcome.js');
+const { beginJsonRun, resetJsonRun } = await import('../run-report-json.js');
 
 /**
  * The exit code a run outcome grades to (issue #1090).
@@ -764,5 +765,107 @@ describe('runOverAppsWithReport - a forced exit mid-app (issue #1211)', () => {
         await runOverAppsWithReport(runArgs({ appIds: ['app-1', 'app-2', 'app-3'], processApp }));
 
         expect(appsLines()).toEqual(['LOG   apps          1 ok, 1 interrupted, 1 not started']);
+    });
+});
+
+describe('runOverAppsWithReport - JSON progress lines (issue #1257)', () => {
+    /**
+     * Start a JSON run whose lines land on the timeline, beside the log.
+     *
+     * @returns {() => object[]} Reads the lines written so far, parsed.
+     */
+    const jsonLines = () => {
+        const lines = [];
+        beginJsonRun({
+            command: 'qseow create-sheet-thumbnails',
+            write: (text) => {
+                for (const line of text.split('\n').filter(Boolean)) {
+                    const parsed = JSON.parse(line);
+                    lines.push(parsed);
+                    timeline.push(`JSON ${parsed.type}${parsed.appId ? ` ${parsed.appId}` : ''}`);
+                }
+            },
+        });
+        return () => lines;
+    };
+
+    afterEach(() => {
+        resetJsonRun();
+    });
+
+    test('run.start comes after the plan is settled and before the first app is touched', async () => {
+        jsonLines();
+
+        await runOverAppsWithReport(runArgs());
+
+        const start = timeline.indexOf('JSON run.start');
+        expect(start).toBeGreaterThan(timeline.findIndex((line) => line.startsWith('LOG PLAN')));
+        expect(start).toBeLessThan(timeline.indexOf('PROCESS app-1'));
+        expect(timeline.indexOf('JSON app.start app-1')).toBeLessThan(
+            timeline.indexOf('PROCESS app-1')
+        );
+    });
+
+    test('run.start names each app once, in the order the loop works in', async () => {
+        const lines = jsonLines();
+
+        await runOverAppsWithReport(
+            runArgs({ appIds: ['app-2', 'app-1', 'app-2'], namedAppIds: ['app-2', 'app-1'] })
+        );
+
+        expect(lines()[0]).toMatchObject({ type: 'run.start', appIds: ['app-2', 'app-1'] });
+        expect(lines().filter((line) => line.type === 'app.start')).toMatchObject([
+            { appId: 'app-2', n: 1, total: 2 },
+            { appId: 'app-1', n: 2, total: 2 },
+        ]);
+    });
+
+    test('an app that fails before it opens has app.start and app.done, but no app.open', async () => {
+        const lines = jsonLines();
+        const processApp = jest.fn(async (appId, report) => {
+            if (appId === 'app-2') {
+                throw new Error('could not open the app');
+            }
+            addAppToReport(report, { id: appId, name: `App ${appId}`, sheetCount: 1 });
+        });
+
+        await runOverAppsWithReport(runArgs({ processApp }));
+
+        expect(lines().map((line) => [line.type, line.appId ?? null])).toEqual([
+            ['run.start', null],
+            ['app.start', 'app-1'],
+            ['app.open', 'app-1'],
+            ['app.done', 'app-1'],
+            ['app.start', 'app-2'],
+            ['app.done', 'app-2'],
+        ]);
+        expect(lines().at(-1)).toMatchObject({ outcome: 'failed', name: null });
+        expect(lines()[3]).toMatchObject({ outcome: 'success', durationMs: expect.any(Number) });
+    });
+
+    test('a dry run writes the same app lines, from the planner', async () => {
+        const lines = jsonLines();
+        const planApp = jest.fn(async (appId, report) => {
+            addAppToReport(report, { id: appId, name: `App ${appId}`, sheetCount: 0 });
+        });
+
+        await runOverAppsWithReport(runArgs({ dryRun: true, planApp }));
+
+        expect(lines().map((line) => [line.type, line.appId ?? null])).toEqual([
+            ['run.start', null],
+            ['app.start', 'app-1'],
+            ['app.open', 'app-1'],
+            ['app.done', 'app-1'],
+            ['app.start', 'app-2'],
+            ['app.open', 'app-2'],
+            ['app.done', 'app-2'],
+        ]);
+        expect(lines()[0]).toMatchObject({ dryRun: true });
+    });
+
+    test('outside a JSON run the loop writes no JSON at all', async () => {
+        await runOverAppsWithReport(runArgs());
+
+        expect(timeline.some((line) => line.startsWith('JSON'))).toBe(false);
     });
 });

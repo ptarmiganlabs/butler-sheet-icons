@@ -125,23 +125,58 @@ const waitForStderr = async (stderrSoFar, marker) => {
     }
 };
 
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 /**
- * Stdout of a JSON run, checked to be exactly one newline-terminated JSON line, and parsed.
+ * Stdout of a JSON run, checked line by line and parsed: newline-terminated, every line one JSON
+ * object with a `type`, `schemaVersion` 1 and a `time`, and the report last and only last
+ * (issues #1090 and #1257).
+ *
+ * @param {{stdout: string}} result - From {@link runCli}.
+ *
+ * @returns {object[]} The lines, parsed, the report last.
+ */
+const theLines = ({ stdout }) => {
+    expect(stdout.endsWith('\n')).toBe(true);
+    const lines = stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+
+    for (const line of lines) {
+        expect(typeof line.type).toBe('string');
+        expect(line.schemaVersion).toBe(1);
+        expect(line.time).toMatch(ISO_TIME);
+    }
+
+    expect(lines.at(-1).type).toBe('run.done');
+    expect(lines.filter((line) => line.type === 'run.done')).toHaveLength(1);
+
+    return lines;
+};
+
+/**
+ * The run report: the last line of a JSON run's stdout, after {@link theLines} has checked them all.
  *
  * @param {{stdout: string}} result - From {@link runCli}.
  *
  * @returns {object} The run report.
  */
-const theReport = ({ stdout }) => {
-    expect(stdout.endsWith('\n')).toBe(true);
-    const lines = stdout.split('\n').filter(Boolean);
-    expect(lines).toHaveLength(1);
+const theReport = (result) => theLines(result).at(-1);
 
-    const report = JSON.parse(lines[0]);
-    expect(report).toMatchObject({ type: 'run.done', schemaVersion: 1 });
-
-    return report;
-};
+/**
+ * The progress lines of one type.
+ *
+ * @param {object[]} lines - From {@link theLines}.
+ * @param {string} type - The type.
+ *
+ * @returns {object[]} Those lines, without `type`, `schemaVersion` and `time`.
+ */
+const linesOf = (lines, type) =>
+    lines
+        .filter((line) => line.type === type)
+        // eslint-disable-next-line no-unused-vars
+        .map(({ type: _type, schemaVersion, time, ...rest }) => rest);
 
 /**
  * Whether the run left a crash dump behind in its working directory.
@@ -251,7 +286,7 @@ describe('exit codes and the report, QSEoW (issue #1090)', () => {
     );
 
     test(
-        'a dry run: one line on stdout, marked as a dry run',
+        'a dry run: progress and the report on stdout, marked as a dry run',
         async () => {
             const result = await runCli(json('--appid', 'app-a', '--dry-run'));
 
@@ -385,19 +420,28 @@ describePosix('an interrupted JSON run (issue #1090)', () => {
                 ['app-a', 'success'],
                 ['app-b', 'interrupted'],
             ]);
+
+            // The app in flight gets its app.done before the report (issue #1257), and app-c,
+            // never started, gets no line at all.
+            const lines = theLines(result);
+            expect(lines.at(-2)).toMatchObject({
+                type: 'app.done',
+                appId: 'app-b',
+                outcome: 'interrupted',
+            });
+            expect(lines.some((line) => line.appId === 'app-c')).toBe(false);
             expect(crashDumped(result)).toBe(false);
         },
         TEST_TIMEOUT_MS
     );
 });
 
-describePosix('a reader that goes away early (issue #1019)', () => {
+describePosix('a reader that goes away early (issues #1019 and #1257)', () => {
     test(
-        'closing stdout before the report is written: exit 141, quietly, and no crash dump',
+        'text output: closing stdout ends the run with exit 141, quietly, and no crash dump',
         async () => {
-            // `... --outputformat json | head -c 0`: the reader is gone before the run writes its
-            // one line. Measured through a real shell pipe as well: exit 141 every time.
-            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+            // `... | head -c 0`: the reader of the log is gone before the run writes to it.
+            const result = await runCli([...QSEOW_CREATE, '--appid', 'app-a', 'app-b'], {
                 env: { BSI_FAKE_FAIL_APPS: 'app-b' },
                 drive: (child) => child.stdout.destroy(),
             });
@@ -405,6 +449,182 @@ describePosix('a reader that goes away early (issue #1019)', () => {
             expect(result.code).toBe(141);
             expect(result.stderr).not.toContain('FATAL');
             expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'JSON output: closing stdout first, the run still does every app and exits with its own code',
+        async () => {
+            // `... --outputformat json | head -c 0`. Stdout carries only the JSON lines, so the run
+            // has no reason to stop: it finishes, says so once on stderr, and exits 2 because
+            // one app of two failed.
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_FAKE_FAIL_APPS: 'app-b' },
+                drive: (child) => child.stdout.destroy(),
+            });
+
+            expect(result.code).toBe(2);
+            expect(result.stderr).toContain('FAKE-APP-END app-a');
+            expect(result.stderr).toContain('FAKE-APP-END app-b');
+            expect(result.stderr.match(/standard output was closed by its reader/g)).toHaveLength(
+                1
+            );
+            expect(result.stderr).not.toContain('FATAL');
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'JSON output: closing stderr, where the log goes, still exits with 141',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a'), {
+                drive: (child) => child.stderr.destroy(),
+            });
+
+            expect(result.code).toBe(141);
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+// No signal and no shell convention involved, so unlike the cases above this one runs on Windows
+// too: the JSON run's handling of a closed stdout has nothing platform-specific in it.
+describe('a JSON run whose reader leaves part-way (issue #1257)', () => {
+    test(
+        'JSON output: a reader that leaves after run.start does not stop the run halfway',
+        async () => {
+            // `... --outputformat json | head -n 1`: the reader takes the first line and goes,
+            // while the first app is still being worked on.
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c'), {
+                env: { BSI_FAKE_APP_DELAY_MS: '300' },
+                drive: (child) => {
+                    child.stdout.once('data', () => child.stdout.destroy());
+                },
+            });
+
+            expect(result.code).toBe(0);
+            expect(result.stdout.startsWith('{"type":"run.start"')).toBe(true);
+            for (const appId of ['app-a', 'app-b', 'app-c']) {
+                expect(result.stderr).toContain(`FAKE-APP-END ${appId}`);
+            }
+            expect(result.stderr).toContain('standard output was closed by its reader');
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+describe('progress while the run goes (issue #1257)', () => {
+    test(
+        'the lines come in run order: run.start, each app from start to done, then run.done',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_FAKE_FAIL_APPS: 'app-b' },
+            });
+
+            expect(result.code).toBe(2);
+            const lines = theLines(result);
+            expect(lines.map((line) => [line.type, line.appId ?? null])).toEqual([
+                ['run.start', null],
+                ['app.start', 'app-a'],
+                ['app.open', 'app-a'],
+                ['sheet.done', 'app-a'],
+                ['app.done', 'app-a'],
+                ['app.start', 'app-b'],
+                ['app.open', 'app-b'],
+                ['app.done', 'app-b'],
+                ['run.done', null],
+            ]);
+
+            expect(linesOf(lines, 'run.start')).toEqual([
+                {
+                    tool: 'butler-sheet-icons',
+                    toolVersion: expect.any(String),
+                    command: 'qseow create-sheet-thumbnails',
+                    dryRun: false,
+                    selection: { named: 2, fromSelector: 0, total: 2, selector: null },
+                    appIds: ['app-a', 'app-b'],
+                },
+            ]);
+            expect(linesOf(lines, 'app.start')).toEqual([
+                { appId: 'app-a', n: 1, total: 2 },
+                { appId: 'app-b', n: 2, total: 2 },
+            ]);
+            expect(linesOf(lines, 'app.open')).toEqual([
+                { appId: 'app-a', name: 'Fake app app-a', sheetCount: 1 },
+                { appId: 'app-b', name: 'Fake app app-b', sheetCount: 1 },
+            ]);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'sheet.done and app.done say what the report says, sheet for sheet and app for app',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c'), {
+                env: { BSI_FAKE_FAIL_APPS: 'app-b' },
+            });
+
+            const lines = theLines(result);
+            const report = lines.at(-1);
+
+            expect(linesOf(lines, 'sheet.done')).toEqual(
+                report.apps.flatMap((app) =>
+                    app.sheets.map(({ id, ...sheet }) => ({ appId: app.id, sheetId: id, ...sheet }))
+                )
+            );
+            expect(linesOf(lines, 'sheet.done')).toHaveLength(2);
+            expect(linesOf(lines, 'app.done')).toEqual(
+                // eslint-disable-next-line no-unused-vars
+                report.apps.map(({ id, sheets, ...app }) => ({ appId: id, ...app }))
+            );
+            expect(report.apps[0].sheets[0]).toEqual({
+                n: 1,
+                id: 'app-a-sheet-1',
+                title: 'Fake sheet',
+                action: 'update',
+                reason: null,
+            });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        "a dry run streams too, and its sheet decisions are the real run's",
+        async () => {
+            const args = json('--appid', 'app-a', 'app-b');
+            const real = theLines(await runCli(args));
+            const dry = theLines(await runCli([...args, '--dry-run']));
+
+            expect(linesOf(dry, 'run.start')[0]).toMatchObject({ dryRun: true });
+            expect(dry.map((line) => line.type)).toEqual(real.map((line) => line.type));
+            expect(linesOf(dry, 'sheet.done')).toEqual(linesOf(real, 'sheet.done'));
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'a selection that matched no apps: run.start with no apps, then the report',
+        async () => {
+            const result = await runCli(json('--qliksensetag', 'no-apps-carry-this'));
+
+            expect(theLines(result).map((line) => line.type)).toEqual(['run.start', 'run.done']);
+            expect(linesOf(theLines(result), 'run.start')[0].appIds).toEqual([]);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'a run an extension refuses before it starts writes the report alone',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a'), {
+                env: { BSI_FAKE_EXTENSION_REFUSES: '1' },
+            });
+
+            expect(theLines(result).map((line) => line.type)).toEqual(['run.done']);
         },
         TEST_TIMEOUT_MS
     );

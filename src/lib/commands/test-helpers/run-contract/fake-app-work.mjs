@@ -7,8 +7,13 @@
  * - `BSI_FAKE_SLOW_APPS`: app ids that keep working until the run is interrupted (or 20 s pass),
  *   for the signal tests. Interrupted, they reject the way a real app does when shutdown closes
  *   its browser.
+ * - `BSI_FAKE_APP_DELAY_MS`: how long every app takes, so a test can act while the run is going.
  *
- * Every app writes `FAKE-APP-START <id>` to stderr as it starts, so a test knows when to signal.
+ * Every app writes `FAKE-APP-START <id>` to stderr as it starts, so a test knows when to signal,
+ * and `FAKE-APP-END <id>` when it is done, failed or not.
+ *
+ * An app that does not fail records one sheet, the same one in a real run and a dry run, as a
+ * real run records a sheet only once its images exist (issue #1257's tests compare the two).
  */
 import { addAppToReport, recordAppOutcome, recordPlannedSheet } from '../../../util/run-report.js';
 import { isInterrupted } from '../../../util/interrupt.js';
@@ -22,6 +27,23 @@ const listFrom = (name) =>
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
+ * The one sheet every fake app has, as a planner or processor hands it to the report.
+ *
+ * @param {string} appId - The app.
+ *
+ * @returns {object} The planned sheet.
+ */
+const fakeSheet = (appId) => ({
+    n: 1,
+    id: `${appId}-sheet-1`,
+    title: 'Fake sheet',
+    excludeSheet: false,
+    excludeReason: null,
+    blurSheet: false,
+    blurReason: null,
+});
+
+/**
  * Stands in for processing one app.
  *
  * @param {string} appId - The app.
@@ -31,9 +53,30 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export const fakeProcessApp = async (appId, report) => {
     process.stderr.write(`FAKE-APP-START ${appId}\n`);
+    try {
+        await fakeAppWork(appId, report);
+    } finally {
+        process.stderr.write(`FAKE-APP-END ${appId}\n`);
+    }
+};
+
+/**
+ * The work {@link fakeProcessApp} stands in for.
+ *
+ * @param {string} appId - The app.
+ * @param {object|null} report - The run report.
+ *
+ * @returns {Promise<void>} Resolves when the app is done; rejects for a failing app.
+ */
+const fakeAppWork = async (appId, report) => {
     const entry = report
         ? addAppToReport(report, { id: appId, name: `Fake app ${appId}`, sheetCount: 1 })
         : null;
+
+    const delayMs = Number(process.env.BSI_FAKE_APP_DELAY_MS ?? 0);
+    if (delayMs > 0) {
+        await sleep(delayMs);
+    }
 
     if (listFrom('BSI_FAKE_SLOW_APPS').includes(appId)) {
         const until = Date.now() + 20000;
@@ -49,6 +92,10 @@ export const fakeProcessApp = async (appId, report) => {
 
     if (listFrom('BSI_FAKE_FAIL_APPS').includes(appId)) {
         throw new Error(process.env.BSI_FAKE_FAIL_MESSAGE || `fake failure in app ${appId}`);
+    }
+
+    if (entry) {
+        recordPlannedSheet(entry, fakeSheet(appId));
     }
 
     recordAppOutcome(entry, {
@@ -73,12 +120,5 @@ export const fakePlanApp = async (appId, report) => {
         throw new Error(process.env.BSI_FAKE_FAIL_MESSAGE || `fake failure in app ${appId}`);
     }
 
-    recordPlannedSheet(entry, {
-        n: 1,
-        title: 'Fake sheet',
-        excludeSheet: false,
-        excludeReason: null,
-        blurSheet: false,
-        blurReason: null,
-    });
+    recordPlannedSheet(entry, fakeSheet(appId));
 };

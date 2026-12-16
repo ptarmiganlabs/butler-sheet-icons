@@ -198,6 +198,7 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                                     if (appEntry) {
                                         recordPlannedSheet(appEntry, {
                                             n: iSheetNum,
+                                            id: sheet?.qInfo?.qId,
                                             title: sheet?.qMeta?.title,
                                             excludeSheet,
                                             excludeReason,
@@ -272,6 +273,7 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                                 if (appEntry) {
                                     recordPlannedSheet(appEntry, {
                                         n: iSheetNum,
+                                        id: sheet?.qInfo?.qId,
                                         title: sheet?.qMeta?.title,
                                         excludeSheet,
                                         excludeReason,

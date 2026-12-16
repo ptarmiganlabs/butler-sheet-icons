@@ -143,6 +143,7 @@ let IMAGE_TRANSFORM_CONTEXT_KEYS;
 let markInterrupted;
 let resetInterruptState;
 let runOverAppsWithReport;
+let createRunReport;
 let resultExitCode;
 let puppeteer;
 let enigma;
@@ -183,7 +184,7 @@ beforeAll(async () => {
     ({ processCloudApp } = await import('../process-cloud-app.js'));
     ({ IMAGE_TRANSFORM_CONTEXT_KEYS } = await import('../../extensions/apply.js'));
     ({ markInterrupted, resetInterruptState } = await import('../../util/interrupt.js'));
-    ({ runOverAppsWithReport } = await import('../../util/run-report.js'));
+    ({ runOverAppsWithReport, createRunReport } = await import('../../util/run-report.js'));
     ({ resultExitCode } = await import('../../util/run-outcome.js'));
 });
 
@@ -1431,6 +1432,26 @@ describe('process-cloud-app.js — the image transform hook (#1158)', () => {
 
     afterAll(() => {
         delete extensionHooks.imageTransform;
+    });
+
+    test('records each sheet with its engine id, captured or excluded (issue #1257)', async () => {
+        const { saasInstance } = setupTwoSheetsWithHook();
+        const report = createRunReport({
+            command: 'qscloud create-sheet-thumbnails',
+            dryRun: false,
+        });
+
+        await processCloudApp(
+            'test-app-id',
+            saasInstance,
+            { ...OPTIONS, excludeSheetNumber: ['2'] },
+            report
+        );
+
+        expect(report.apps[0].sheets.map(({ n, id, action }) => [n, id, action])).toEqual([
+            [1, 'sheet-a', 'update'],
+            [2, 'sheet-b', 'skip'],
+        ]);
     });
 
     test("is called once per captured sheet, with both files as absolute paths and the loop's own context", async () => {

@@ -110,6 +110,7 @@ export const cloudPlanApp = async (appId, saasInstance, options, report) => {
 
                     recordPlannedSheet(appEntry, {
                         n: iSheetNum,
+                        id: sheet?.qInfo?.qId,
                         title: sheet?.qMeta?.title,
                         excludeSheet,
                         excludeReason,

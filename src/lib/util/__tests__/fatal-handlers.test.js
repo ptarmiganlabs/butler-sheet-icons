@@ -7,6 +7,7 @@ import {
     FATAL_EXIT_WATCHDOG_MS,
     BROKEN_PIPE_EXIT_CODE,
 } from '../fatal-handlers.js';
+import { beginJsonRun, resetJsonRun } from '../run-report-json.js';
 
 /**
  * Every test installs the handlers onto a throwaway emitter with an injected
@@ -860,5 +861,84 @@ describe('a broken logger', () => {
         expect(exit).toHaveBeenCalledTimes(1);
 
         consoleError.mockRestore();
+    });
+});
+
+describe('under --outputformat json, a closed stdout does not end the run (issue #1257)', () => {
+    afterEach(() => {
+        resetJsonRun();
+    });
+
+    test('a broken pipe on stdout is handed to the JSON run, which keeps going', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        const onJsonStdoutClosed = jest.fn(() => true);
+        install({ writeCrashDump, jsonStdout: stdout, onJsonStdoutClosed });
+
+        stdout.emit('error', brokenPipeError());
+        // Each later write reports the same broken pipe again: told again, still no exit.
+        stdout.emit('error', brokenPipeError('ERR_STREAM_DESTROYED'));
+        await flush();
+
+        expect(onJsonStdoutClosed).toHaveBeenCalledTimes(2);
+        expect(exit).not.toHaveBeenCalled();
+        expect(writeCrashDump).not.toHaveBeenCalled();
+    });
+
+    test('a run that is not a JSON run still exits with 141 (issue #1019)', async () => {
+        const onJsonStdoutClosed = jest.fn(() => false);
+        install({ jsonStdout: stdout, onJsonStdoutClosed });
+
+        stdout.emit('error', brokenPipeError());
+        await flush();
+
+        expect(onJsonStdoutClosed).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+    });
+
+    test('a broken stderr, where the log goes, still exits with 141', async () => {
+        const onJsonStdoutClosed = jest.fn(() => true);
+        install({ jsonStdout: stdout, onJsonStdoutClosed });
+
+        stderr.emit('error', brokenPipeError());
+        await flush();
+
+        expect(onJsonStdoutClosed).not.toHaveBeenCalled();
+        expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+    });
+
+    test('an error on stdout that is not a broken pipe is still a crash', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        const onJsonStdoutClosed = jest.fn(() => true);
+        install({ writeCrashDump, jsonStdout: stdout, onJsonStdoutClosed });
+
+        const err = Object.assign(new Error('write EIO'), { code: 'EIO', syscall: 'write' });
+        stdout.emit('error', err);
+        await flush();
+
+        expect(onJsonStdoutClosed).not.toHaveBeenCalled();
+        expect(writeCrashDump).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(1);
+    });
+
+    test('by default the real JSON run is told: no exit inside one, 141 outside', async () => {
+        const stderrWrite = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        try {
+            install({ jsonStdout: stdout });
+
+            beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: () => {} });
+            stdout.emit('error', brokenPipeError());
+            await flush();
+            expect(exit).not.toHaveBeenCalled();
+            expect(String(stderrWrite.mock.calls[0]?.[0])).toContain(
+                'standard output was closed by its reader'
+            );
+
+            resetJsonRun();
+            stdout.emit('error', brokenPipeError());
+            await flush();
+            expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+        } finally {
+            stderrWrite.mockRestore();
+        }
     });
 });

@@ -83,7 +83,11 @@ import { logger as defaultLogger } from '../../globals.js';
 import { writeCrashDump as defaultWriteCrashDump } from './crash-dump.js';
 import { restoreLiveTerminal } from './run-live.js';
 import { flushAndExit as defaultFlushAndExit } from './flush-exit.js';
-import { emitJsonRunReportOnce, noteJsonRunError } from './run-report-json.js';
+import {
+    emitJsonRunReportOnce,
+    noteJsonRunError,
+    noteJsonStdoutClosed,
+} from './run-report-json.js';
 import { RUN_OUTCOMES } from './run-outcome.js';
 
 /**
@@ -124,6 +128,10 @@ export const FATAL_EXIT_WATCHDOG_MS = 10000;
  * away would be the same lie the exit code work removed. It also bounds the
  * cost of the `uncaughtException` backstop misreading a socket failure as this:
  * the dump is lost, but the run is still reported as failed.
+ *
+ * Not used for stdout under `--outputformat json`: there the run finishes and
+ * exits with its own code (issue #1257; see `onOutputStreamError` in
+ * {@link installFatalHandlers}).
  */
 export const BROKEN_PIPE_EXIT_CODE = 141;
 
@@ -479,6 +487,11 @@ function registerListener(emitter, event, listener) {
  *   `--outputformat json` only, and returns whether it did. Defaults to the real one.
  * @param {Function} [options.flushAndExit] - Drain-then-exit helper, used instead of a hard exit
  *   once a JSON report was written. Defaults to the real {@link defaultFlushAndExit}.
+ * @param {import('node:stream').Writable} [options.jsonStdout] - The stream a JSON run writes its
+ *   lines to. Defaults to `process.stdout`.
+ * @param {() => boolean} [options.onJsonStdoutClosed] - Told when `jsonStdout` reports a broken
+ *   pipe; returns true when a JSON run takes it over and keeps going. Defaults to the real
+ *   {@link noteJsonStdoutClosed}.
  *
  * @returns {void}
  */
@@ -488,6 +501,8 @@ export function installFatalHandlers({
     restoreTerminal = restoreLiveTerminal,
     emitJsonReport = emitCrashJsonReport,
     flushAndExit = defaultFlushAndExit,
+    jsonStdout = process.stdout,
+    onJsonStdoutClosed = noteJsonStdoutClosed,
     /**
      * Default exit function: terminate the process with the given code.
      *
@@ -548,16 +563,30 @@ export function installFatalHandlers({
      * genuine failure to write output still produces a dump and exit 1, exactly
      * as it did when it arrived as an uncaught exception.
      *
+     * One broken pipe does not end the process: stdout's, under
+     * `--outputformat json`. There stdout carries only the run's JSON lines
+     * (issue #1257), so a reader that stops reading - `| head -n 1`, a monitor
+     * that disconnects - is no reason to stop halfway through an app or to
+     * skip signing out of Qlik Sense. The JSON run is told, stops writing to
+     * stdout, and the run finishes with its own exit code. Each later write
+     * reports the same broken pipe again, and is told again, harmlessly. A
+     * broken stderr still exits with 141.
+     *
      * Matches the wider {@link STREAM_BROKEN_PIPE_CODES}, because the event
      * names the stream: whatever this error says, it is about output that can no
      * longer be written, not about some socket elsewhere in the process.
      *
      * @param {Error} err - The stream error.
+     * @param {import('node:stream').Writable} stream - The stream that reported it.
      *
      * @returns {void}
      */
-    const onOutputStreamError = (err) => {
+    const onOutputStreamError = (err, stream) => {
         if (isBrokenPipeError(err, STREAM_BROKEN_PIPE_CODES)) {
+            if (stream === jsonStdout && onJsonStdoutClosed() === true) {
+                return;
+            }
+
             handleBrokenOutputPipe(deps);
             return;
         }
@@ -570,7 +599,7 @@ export function installFatalHandlers({
 
     for (const stream of outputStreams) {
         try {
-            registerListener(stream, 'error', onOutputStreamError);
+            registerListener(stream, 'error', (err) => onOutputStreamError(err, stream));
         } catch {
             // A stream that cannot take a listener — a stub in a test, a
             // stripped-down SEA environment — leaves the `uncaughtException`

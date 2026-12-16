@@ -6,19 +6,22 @@ import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
 /**
  * The run report as JSON, for programs that run Butler Sheet Icons (issue #1090).
  *
- * Under `--outputformat json` a thumbnail or icon-removal run writes **one line** to stdout when
- * it ends: a JSON object describing what it did. Everything else - the log - goes to stderr. So
+ * Under `--outputformat json` a thumbnail or icon-removal run writes JSON lines to stdout: progress
+ * while it runs (issue #1257), and when it ends a report of what it did. Everything else - the
+ * log - goes to stderr. So
  * `docker run ... --outputformat json | jq` works with no bind mount, and a scheduler can read
  * which apps were updated without parsing log text.
  *
  * ## Newline-delimited, with the report last
  *
  * Stdout in this mode is newline-delimited JSON: one compact object per line, and the report is
- * always the **last** line, with `type: "run.done"`. Today it is also the only line. Issue #1257
- * will add progress events before it in the same mode; because the contract says "read the last
- * line" from the first release, that is an addition rather than a change for anyone already
- * reading the report. This is also why the report is never pretty-printed, unlike `doctor check
- * --outputformat json`: a pretty-printed object is not one line.
+ * always the **last** line, with `type: "run.done"`. The lines before it are progress, each with
+ * its own `type` from {@link PROGRESS_TYPES}. They are built from the same report the live view
+ * and the verdict render from, at the moments that report changes, by the same mappers the report
+ * line uses - so a `sheet.done` line and the report's row for that sheet cannot disagree. Every
+ * line carries `type`, `schemaVersion` and `time`. This is also why the report is never
+ * pretty-printed, unlike `doctor check --outputformat json`: a pretty-printed object is not one
+ * line.
  *
  * ## The document is versioned, the run report is not
  *
@@ -51,8 +54,9 @@ import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
  * crashes (`fatal-handlers.js` emits, with `outcome: "failed"` and exit code 1, beside the crash
  * dump). All of them call {@link emitJsonRunReportOnce}, and only the first one writes. The one
  * way out with no report is a command line Commander refused before any of this ran: exit code 1
- * with an empty stdout means that, and only that. A reader that has gone away (exit 141) gets
- * nothing either, but then there is no one left to read it.
+ * with an empty stdout means that, and only that. A reader that has gone away gets nothing either,
+ * but then there is no one left to read it: the run goes on without stdout and exits with its own
+ * code (see {@link noteJsonStdoutClosed}), where a text run exits with 141.
  *
  * ## State
  *
@@ -69,16 +73,46 @@ import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
 export const RUN_REPORT_SCHEMA_VERSION = 1;
 
 /**
- * The `type` of the report line. Issue #1257's progress events carry other types on the lines
- * before it; this one is always last.
+ * The `type` of the report line. The progress lines before it carry the types in
+ * {@link PROGRESS_TYPES}; this one is always last.
  */
 export const RUN_REPORT_TYPE = 'run.done';
 
 /**
+ * The `type` of each progress line (issue #1257), in the order a run writes them.
+ *
+ * - `run.start`: once, when the apps are selected and the plan is made, before the first app.
+ * - `app.start`: when work on an app begins, with its position in the run.
+ * - `app.open`: when the app is open and its sheets are listed: name and sheet count. Opening can
+ *   take tens of seconds, which is why it is a line of its own. An app that fails to open has
+ *   `app.start` and `app.done` but no `app.open`.
+ * - `sheet.done`: one per row the report records for a sheet, when it records it.
+ * - `app.done`: when work on the app ends, whatever the outcome.
+ */
+export const PROGRESS_TYPES = Object.freeze({
+    RUN_START: 'run.start',
+    APP_START: 'app.start',
+    APP_OPEN: 'app.open',
+    SHEET_DONE: 'sheet.done',
+    APP_DONE: 'app.done',
+});
+
+/**
+ * The `tool` field of `run.start` and `run.done`.
+ */
+const TOOL_NAME = 'butler-sheet-icons';
+
+/**
  * The JSON run in progress, or null when this process is not producing one.
  *
+ * `emitted` is set once the report line has been written (or given up on): nothing goes to stdout
+ * after it. `stdoutClosed` is set when the reader of stdout has gone away (see
+ * {@link noteJsonStdoutClosed}): the run goes on, writing nothing more to stdout.
+ * `buildWarned` is set once a progress line could not be built and that was said on stderr.
+ *
  * @type {{command: string, dryRun: boolean, toolVersion: string|null, startedAt: number,
- *     report: object|null, error: unknown, emitted: boolean}|null}
+ *     report: object|null, error: unknown, emitted: boolean, stdoutClosed: boolean,
+ *     buildWarned: boolean, write: (text: string) => unknown}|null}
  */
 let jsonRun = null;
 
@@ -94,10 +128,18 @@ let jsonRun = null;
  * @param {boolean} [run.dryRun] - Whether this is a dry run.
  * @param {string|null} [run.toolVersion] - The Butler Sheet Icons version.
  * @param {number} [run.now] - Start time, injectable for tests.
+ * @param {(text: string) => unknown} [run.write] - Where the run's lines go. Stdout; injectable
+ *     for tests.
  *
  * @returns {void}
  */
-export const beginJsonRun = ({ command, dryRun = false, toolVersion = null, now = Date.now() }) => {
+export const beginJsonRun = ({
+    command,
+    dryRun = false,
+    toolVersion = null,
+    now = Date.now(),
+    write = (text) => process.stdout.write(text),
+}) => {
     jsonRun = {
         command,
         dryRun,
@@ -106,6 +148,9 @@ export const beginJsonRun = ({ command, dryRun = false, toolVersion = null, now 
         report: null,
         error: null,
         emitted: false,
+        stdoutClosed: false,
+        buildWarned: false,
+        write,
     };
 };
 
@@ -270,6 +315,65 @@ const appEntries = (report, interrupted) => {
 };
 
 /**
+ * One sheet row of the report, as the document shows it: in `run.done`'s `apps[].sheets[]`, and,
+ * with the app's id beside it, in a `sheet.done` line. One mapper for both, so they cannot differ.
+ *
+ * @param {object} sheet - A row from the app entry's `sheets`.
+ *
+ * @returns {{n: number, id: string|null, title: string, action: string, reason: string|null}}
+ *     The row.
+ */
+const sheetDocument = (sheet) => ({
+    n: sheet.n,
+    id: sheet.id ?? null,
+    title: sheet.title,
+    action: sheet.action,
+    reason: sheet.reason ?? null,
+});
+
+/**
+ * One app of the report without its sheet rows, as the document shows it: in `run.done`'s
+ * `apps[]`, and in an `app.done` line. One mapper for both.
+ *
+ * @param {object} entry - The app's report entry.
+ * @param {object} run - Run facts, for {@link appOutcome}.
+ * @param {boolean} run.interrupted - Whether the run was interrupted.
+ * @param {string|null} run.inFlightAppId - The app the loop was inside, if any.
+ *
+ * @returns {object} The app.
+ */
+const appSummaryDocument = (entry, run) => ({
+    id: entry.id,
+    name: entry.name ?? null,
+    outcome: appOutcome(entry, run),
+    sheetCount: entry.sheetCount ?? null,
+    sheetsUpdated: entry.sheetsUpdated ?? null,
+    durationMs: entry.durationMs ?? null,
+});
+
+/**
+ * The run's app selection, as the document shows it: in `run.start` and in `run.done`.
+ *
+ * @param {object|null|undefined} selection - The report's `selection`.
+ *
+ * @returns {object|null} The selection, or null when the run has none.
+ */
+const selectionDocument = (selection) => {
+    if (!selection) {
+        return null;
+    }
+
+    const selector = selection.selector ?? null;
+
+    return {
+        named: selection.named,
+        fromSelector: selection.fromSelector,
+        total: selection.total,
+        selector: selector ? { option: selector.option, value: selector.value } : null,
+    };
+};
+
+/**
  * Build the JSON report document. Pure: the caller supplies everything, including the time.
  *
  * @param {object} input - The run.
@@ -300,28 +404,18 @@ export const buildRunReportDocument = ({
     const interrupted = outcome === RUN_OUTCOMES.INTERRUPTED;
     const inFlightAppId = report?.inFlightAppId ?? null;
     const apps = appEntries(report, interrupted).map((entry) => ({
-        id: entry.id,
-        name: entry.name ?? null,
-        outcome: appOutcome(entry, { interrupted, inFlightAppId }),
-        sheetCount: entry.sheetCount ?? null,
-        sheetsUpdated: entry.sheetsUpdated ?? null,
-        durationMs: entry.durationMs ?? null,
-        sheets: (entry.sheets ?? []).map((sheet) => ({
-            n: sheet.n,
-            title: sheet.title,
-            action: sheet.action,
-            reason: sheet.reason ?? null,
-        })),
+        ...appSummaryDocument(entry, { interrupted, inFlightAppId }),
+        sheets: (entry.sheets ?? []).map(sheetDocument),
     }));
 
     const countApps = (word) => apps.filter((app) => app.outcome === word).length;
     const selected = report?.selection?.total ?? 0;
-    const selector = report?.selection?.selector ?? null;
 
     const document = {
         type: RUN_REPORT_TYPE,
         schemaVersion: RUN_REPORT_SCHEMA_VERSION,
-        tool: 'butler-sheet-icons',
+        time: isoTime(now),
+        tool: TOOL_NAME,
         toolVersion,
         command: report?.command ?? command,
         dryRun: report?.dryRun ?? dryRun,
@@ -337,14 +431,7 @@ export const buildRunReportDocument = ({
             ? { appId: report.stopped.appId, reason: report.stopped.reason ?? null }
             : null,
         error: error === null || error === undefined ? null : { message: errorMessage(error) },
-        selection: report?.selection
-            ? {
-                  named: report.selection.named,
-                  fromSelector: report.selection.fromSelector,
-                  total: report.selection.total,
-                  selector: selector ? { option: selector.option, value: selector.value } : null,
-              }
-            : null,
+        selection: selectionDocument(report?.selection),
         counts: {
             apps: {
                 selected,
@@ -401,18 +488,202 @@ const warnOnStderr = (message) => {
 };
 
 /**
+ * Note that the reader of stdout has gone away, and keep the run going.
+ *
+ * Called by `fatal-handlers.js` when stdout reports a broken pipe. Outside a JSON run that ends the
+ * process with exit code 141 (issue #1019). In a JSON run stdout carries only these lines, so a
+ * reader that stops reading - `| head -n 1`, or a monitor that disconnects - is no reason to stop
+ * the work halfway through an app, or to skip signing out of Qlik Sense. The run finishes, writes
+ * nothing more to stdout, and exits with its own code. It is said once, on stderr, where the log
+ * is.
+ *
+ * @returns {boolean} True when a JSON run took the closed stdout over; false otherwise, so the
+ *     caller ends the process as before.
+ */
+export const noteJsonStdoutClosed = () => {
+    if (!jsonRun) {
+        return false;
+    }
+
+    if (!jsonRun.stdoutClosed) {
+        jsonRun.stdoutClosed = true;
+        warnOnStderr(
+            'standard output was closed by its reader. The run goes on, and its remaining JSON lines, the run report included, are not written.'
+        );
+    }
+
+    return true;
+};
+
+/**
+ * Write one line to stdout for the JSON run: redacted, compact, never throwing.
+ *
+ * Built by the same mappers as the report and redacted the same two ways, so a progress line can
+ * carry nothing the report would not. Nothing is written once the report is out (`emitted`) or
+ * the reader has gone (`stdoutClosed`).
+ *
+ * The line is built here, inside the guard, not by the caller: the emitters run in the run loop's
+ * `finally` blocks, where a throw would replace the app's own error, and in every text run, which
+ * has no use for the line at all.
+ *
+ * @param {() => object} buildLine - Builds the line, `type` first. Called only when the line is
+ *     to be written.
+ *
+ * @returns {boolean} True if the line was written.
+ */
+const writeJsonLine = (buildLine) => {
+    if (!jsonRun || jsonRun.emitted || jsonRun.stdoutClosed) {
+        return false;
+    }
+
+    let text;
+    try {
+        text = `${JSON.stringify(redactStrings(redactValue(buildLine())))}\n`;
+    } catch (err) {
+        // Said once: a defect that breaks one line usually breaks them all, and one warning per
+        // sheet would bury the log.
+        if (!jsonRun.buildWarned) {
+            jsonRun.buildWarned = true;
+            warnOnStderr(`could not build a JSON progress line: ${errorMessage(err)}`);
+        }
+        return false;
+    }
+
+    try {
+        jsonRun.write(text);
+    } catch {
+        // A stdout that cannot be written has nobody reading it; the closed-pipe case reaches
+        // noteJsonStdoutClosed through the stream's own `error` event.
+        return false;
+    }
+
+    return true;
+};
+
+/**
+ * Write a progress line (issue #1257). A no-op unless a JSON run is in progress, and never
+ * throwing: the fields are built only then, inside {@link writeJsonLine}'s guard.
+ *
+ * @param {string} type - A word from {@link PROGRESS_TYPES}.
+ * @param {() => object} buildFields - Builds what the line says besides its type, version and
+ *     time.
+ *
+ * @returns {void}
+ */
+const emitProgress = (type, buildFields) => {
+    writeJsonLine(() => ({
+        type,
+        schemaVersion: RUN_REPORT_SCHEMA_VERSION,
+        time: isoTime(Date.now()),
+        ...buildFields(),
+    }));
+};
+
+/**
+ * `run.start`: the apps are selected and the plan is made, and the first app is next.
+ *
+ * Sheet counts are not known yet: each app's arrives with its `app.open`.
+ *
+ * @param {object} report - The run report, with its selection recorded.
+ * @param {string[]} appIds - The apps in the order the run will work on them, each once.
+ *
+ * @returns {void}
+ */
+export const emitRunStart = (report, appIds) => {
+    emitProgress(PROGRESS_TYPES.RUN_START, () => ({
+        tool: TOOL_NAME,
+        toolVersion: jsonRun?.toolVersion ?? null,
+        command: report.command,
+        dryRun: report.dryRun,
+        selection: selectionDocument(report.selection),
+        appIds: [...appIds],
+    }));
+};
+
+/**
+ * `app.start`: work on an app begins.
+ *
+ * @param {string} appId - The app.
+ * @param {{n: number, total: number}} [position] - Its 1-based place in the run, and the run's
+ *     size. `runOverApps` always passes it.
+ *
+ * @returns {void}
+ */
+export const emitAppStart = (appId, position) => {
+    emitProgress(PROGRESS_TYPES.APP_START, () => ({
+        appId,
+        n: position?.n ?? null,
+        total: position?.total ?? null,
+    }));
+};
+
+/**
+ * `app.open`: the app is open and its sheets are listed.
+ *
+ * @param {object} entry - The app's new report entry.
+ *
+ * @returns {void}
+ */
+export const emitAppOpen = (entry) => {
+    emitProgress(PROGRESS_TYPES.APP_OPEN, () => ({
+        appId: entry.id,
+        name: entry.name ?? null,
+        sheetCount: entry.sheetCount ?? null,
+    }));
+};
+
+/**
+ * `sheet.done`: the report has recorded a row for a sheet. The row as `run.done` shows it, with
+ * the app's id beside it; the sheet's own id is `sheetId` on this line, so that `id` never means
+ * two things on one line.
+ *
+ * @param {object} appEntry - The app's report entry.
+ * @param {object} row - The row just recorded.
+ *
+ * @returns {void}
+ */
+export const emitSheetDone = (appEntry, row) => {
+    emitProgress(PROGRESS_TYPES.SHEET_DONE, () => {
+        const { id, ...sheet } = sheetDocument(row);
+        return { appId: appEntry.id, sheetId: id, ...sheet };
+    });
+};
+
+/**
+ * `app.done`: work on the app has ended. The app as `run.done` shows it, without its sheet rows,
+ * which went out as `sheet.done` lines; the app's id is `appId` here, as on every other app line.
+ *
+ * Written once the app is no longer in flight, so its outcome is decided the way `run.done` will
+ * decide it: `failed`, `interrupted`, or `success`.
+ *
+ * @param {object} entry - The app's report entry.
+ *
+ * @returns {void}
+ */
+export const emitAppDone = (entry) => {
+    emitProgress(PROGRESS_TYPES.APP_DONE, () => {
+        const { id, ...app } = appSummaryDocument(entry, {
+            interrupted: false,
+            inFlightAppId: null,
+        });
+        return { appId: id, ...app };
+    });
+};
+
+/**
  * Write the JSON report line to stdout, at most once per run, and only for a JSON run.
  *
  * Never throws. It is called from `finally` blocks and the signal handler's exit path, where a
  * throw would turn an ordinary end into a crash report; and a stdout that can no longer be
- * written to has nobody reading it. The closed-pipe case is `fatal-handlers.js`'s to report
- * (exit 141), through the stream's own `error` event.
+ * written to has nobody reading it. When the reader has already gone ({@link
+ * noteJsonStdoutClosed}) nothing is written, and the call says so by returning false.
  *
  * @param {object} [end] - How the run ended.
  * @param {number} end.exitCode - The exit code the process will end with.
  * @param {string} [end.outcome] - A word from {@link RUN_OUTCOMES}, when the caller graded the
  *     run; inferred from the exit code and the report otherwise.
- * @param {(text: string) => void} [end.write] - Where the line goes. Stdout; injectable for tests.
+ * @param {(text: string) => void} [end.write] - Where the line goes. The run's own writer
+ *     (stdout) by default; injectable for tests.
  * @param {number} [end.now] - The current time, injectable for tests.
  *
  * @returns {boolean} True if this call wrote the report.
@@ -420,14 +691,20 @@ const warnOnStderr = (message) => {
 export const emitJsonRunReportOnce = ({
     exitCode,
     outcome = null,
-    write = (text) => process.stdout.write(text),
+    write = null,
     now = Date.now(),
 } = {}) => {
     if (!jsonRun || jsonRun.emitted) {
         return false;
     }
 
+    // Set first, so no progress line can follow the report - not even one from code still
+    // unwinding after a signal handler wrote it.
     jsonRun.emitted = true;
+
+    if (jsonRun.stdoutClosed) {
+        return false;
+    }
 
     let line;
     try {
@@ -451,7 +728,7 @@ export const emitJsonRunReportOnce = ({
     }
 
     try {
-        write(line);
+        (write ?? jsonRun.write)(line);
     } catch {
         // See the function comment: a stdout that cannot be written has nobody reading it.
         return false;

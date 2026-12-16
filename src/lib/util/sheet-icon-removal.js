@@ -72,6 +72,7 @@ export const clearSheetIcons = async (app, sheets, ctx) => {
                 if (appEntry) {
                     recordSheetDecision(appEntry, {
                         n: iSheetNum,
+                        id: sheet?.qInfo?.qId,
                         title: sheet?.qMeta?.title,
                         action: 'clear',
                         reason: CLEAR_REASON.NO_ICON,
@@ -100,6 +101,7 @@ export const clearSheetIcons = async (app, sheets, ctx) => {
             if (appEntry) {
                 recordSheetDecision(appEntry, {
                     n: iSheetNum,
+                    id: sheet?.qInfo?.qId,
                     title: sheet?.qMeta?.title,
                     action: 'clear',
                 });
@@ -155,6 +157,7 @@ export const planSheetIconRemoval = async (app, sheets, ctx) => {
             // the sheets the real run now skips.
             recordSheetDecision(appEntry, {
                 n: iSheetNum,
+                id: sheet?.qInfo?.qId,
                 title: sheet?.qMeta?.title,
                 action: 'clear',
                 reason: hasSheetIcon(sheetProperties) ? null : CLEAR_REASON.NO_ICON,

@@ -94,8 +94,8 @@ describe('cloudPlanApp', () => {
         );
 
         expect(report.apps[0].sheets).toEqual([
-            { n: 1, title: 'Keep', action: 'skip', reason: '--exclude-sheet-title' },
-            { n: 2, title: 'Blur me', action: 'blur', reason: '--blur-sheet-title' },
+            { n: 1, id: 'a', title: 'Keep', action: 'skip', reason: '--exclude-sheet-title' },
+            { n: 2, id: 'b', title: 'Blur me', action: 'blur', reason: '--blur-sheet-title' },
         ]);
     });
 
@@ -109,7 +109,7 @@ describe('cloudPlanApp', () => {
         await cloudPlanApp('app-1', saasWithName('Finance'), OPTIONS, report);
 
         expect(report.apps[0].sheets).toEqual([
-            { n: 1, title: undefined, action: 'update', reason: null },
+            { n: 1, id: 'bare', title: undefined, action: 'update', reason: null },
         ]);
     });
 

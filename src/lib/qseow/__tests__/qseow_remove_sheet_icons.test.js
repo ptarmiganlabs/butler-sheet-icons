@@ -51,6 +51,7 @@ const { logger } = await import('../../../globals.js');
 const { resultExitCode } = await import('../../util/run-outcome.js');
 const { qseowRemoveSheetIcons } = await import('../qseow-remove-sheet-icons.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
+const { beginJsonRun, resetJsonRun } = await import('../../util/run-report-json.js');
 
 const BASE_OPTIONS = {
     host: 'sense.example.com',
@@ -198,6 +199,43 @@ describe('qseowRemoveSheetIcons', () => {
     });
 
     describe('single app via --appid', () => {
+        test.each([
+            ['a real run', false],
+            ['a dry run', true],
+        ])(
+            '%s records each sheet with its engine id, with an icon or without (issue #1257)',
+            async (_label, dryRun) => {
+                wireEnigma([makeSheet('sheet-1', 1), makeSheet('sheet-2', 2, '')]);
+                const lines = [];
+                beginJsonRun({
+                    command: 'qseow remove-sheet-icons',
+                    dryRun,
+                    write: (text) =>
+                        lines.push(
+                            ...text
+                                .split('\n')
+                                .filter(Boolean)
+                                .map((l) => JSON.parse(l))
+                        ),
+                });
+
+                try {
+                    await qseowRemoveSheetIcons({ ...BASE_OPTIONS, dryRun });
+                } finally {
+                    resetJsonRun();
+                }
+
+                expect(
+                    lines
+                        .filter((line) => line.type === 'sheet.done')
+                        .map(({ sheetId, action, reason }) => [sheetId, action, reason])
+                ).toEqual([
+                    ['sheet-1', 'clear', null],
+                    ['sheet-2', 'clear', 'no icon currently set'],
+                ]);
+            }
+        );
+
         test('returns true after processing the app', async () => {
             wireEnigma([makeSheet('sheet-1', 1)]);
 
