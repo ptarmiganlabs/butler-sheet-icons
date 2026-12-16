@@ -111,7 +111,9 @@ With `--outputformat json`:
 
 The report is written however the run ends: when every app succeeded, when some or all failed, when the run stopped before its first app, when it was stopped with Ctrl-C or `docker stop`, when the program reading its log closed it, and when it crashed. The exit code is the same as without the option.
 
-The one exception is a **command line that is refused**: a missing option, a misspelt one, or a value that is not accepted. Butler Sheet Icons never starts the run, so there is no report. It exits with `1`, the reason is on standard error, and standard output is empty. A program can therefore read an empty standard output with exit code `1` as "the command line is wrong".
+There are two exceptions. One is a **command line that is refused**: a missing option, a misspelt one, or a value that is not accepted. Butler Sheet Icons never starts the run, so there is no report. It exits with `1`, the reason is on standard error, and standard output is empty. A program can therefore read an empty standard output with exit code `1` as "the command line is wrong".
+
+The other is a program that **closes standard output itself** before the run ends, for example `| head -n 1`. The run carries on, but the report has nowhere to go. See [When the reader goes away](/guide/advanced/json-run-report#when-the-reader-goes-away).
 
 ### One JSON object per line
 
