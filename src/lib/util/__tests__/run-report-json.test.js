@@ -1,0 +1,430 @@
+import { describe, test, expect, beforeEach, afterEach, jest } from '@jest/globals';
+
+import {
+    RUN_REPORT_SCHEMA_VERSION,
+    beginJsonRun,
+    isJsonRun,
+    noteJsonRunReport,
+    noteJsonRunError,
+    resetJsonRun,
+    emitJsonRunReportOnce,
+    buildRunReportDocument,
+} from '../run-report-json.js';
+import {
+    createRunReport,
+    recordSelection,
+    addAppToReport,
+    recordSheetDecision,
+} from '../run-report.js';
+import { markInterrupted, resetInterruptState } from '../interrupt.js';
+
+const T0 = Date.parse('2026-12-15T10:00:00.000Z');
+const T1 = Date.parse('2026-12-15T10:05:00.000Z');
+
+/**
+ * Captures what the emitter writes, instead of stdout.
+ *
+ * @returns {{write: Function, lines: () => string[], text: () => string}} The capture.
+ */
+const capture = () => {
+    const chunks = [];
+
+    return {
+        write: (text) => chunks.push(text),
+        text: () => chunks.join(''),
+        lines: () => chunks.join('').split('\n').filter(Boolean),
+    };
+};
+
+/**
+ * A real run report with two apps: one fully processed, one failed.
+ *
+ * @returns {object} The report.
+ */
+const twoAppReport = () => {
+    const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: false });
+    report.startedAt = T0;
+    report.finishedAt = T1;
+    recordSelection(report, {
+        namedAppIds: ['app-1'],
+        selectorAppIds: ['app-1', 'app-2'],
+        selector: { option: 'qliksensetag', value: 'nightly' },
+    });
+
+    const ok = addAppToReport(report, { id: 'app-1', name: 'Sales', sheetCount: 2 });
+    recordSheetDecision(ok, { n: 1, title: 'Overview', action: 'update' });
+    recordSheetDecision(ok, { n: 2, title: 'Drafts', action: 'skip', reason: 'exclude-sheet-tag' });
+    ok.sheetsUpdated = 1;
+    ok.durationMs = 4200;
+
+    addAppToReport(report, { id: 'app-2', name: 'Finance', sheetCount: 3 }).failed = true;
+
+    // The plan carries configuration the document deliberately leaves out.
+    report.plan = {
+        target: { platform: 'qseow', host: 'sense.example.com' },
+        auth: { certFile: '/secret/certs/client.pem' },
+    };
+
+    return report;
+};
+
+beforeEach(() => {
+    resetJsonRun();
+    resetInterruptState();
+});
+
+afterEach(() => {
+    resetJsonRun();
+    resetInterruptState();
+});
+
+describe('outside a JSON run', () => {
+    test('nothing is written, so every other command keeps its stdout', () => {
+        const out = capture();
+
+        expect(isJsonRun()).toBe(false);
+        expect(emitJsonRunReportOnce({ exitCode: 0, write: out.write })).toBe(false);
+        expect(out.text()).toBe('');
+    });
+
+    test('noting a report or an error is harmless', () => {
+        expect(() => noteJsonRunReport(twoAppReport())).not.toThrow();
+        expect(() => noteJsonRunError(new Error('x'))).not.toThrow();
+        expect(isJsonRun()).toBe(false);
+    });
+});
+
+describe('the report line', () => {
+    beforeEach(() => {
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', toolVersion: '6.0.0', now: T0 });
+    });
+
+    test('is exactly one line of JSON, newline-terminated, never pretty-printed', () => {
+        const out = capture();
+        noteJsonRunReport(twoAppReport());
+
+        emitJsonRunReportOnce({ exitCode: 2, outcome: 'partial', write: out.write, now: T1 });
+
+        expect(out.text().endsWith('\n')).toBe(true);
+        expect(out.lines()).toHaveLength(1);
+        expect(() => JSON.parse(out.lines()[0])).not.toThrow();
+    });
+
+    test('is written once, whichever way out of the run gets there first', () => {
+        const out = capture();
+
+        expect(emitJsonRunReportOnce({ exitCode: 1, write: out.write })).toBe(true);
+        expect(emitJsonRunReportOnce({ exitCode: 130, write: out.write })).toBe(false);
+        expect(out.lines()).toHaveLength(1);
+    });
+
+    test('carries the header and schema version a consumer checks first', () => {
+        const out = capture();
+        noteJsonRunReport(twoAppReport());
+
+        emitJsonRunReportOnce({ exitCode: 2, outcome: 'partial', write: out.write, now: T1 });
+        const doc = JSON.parse(out.lines()[0]);
+
+        expect(doc).toMatchObject({
+            type: 'run.done',
+            schemaVersion: RUN_REPORT_SCHEMA_VERSION,
+            tool: 'butler-sheet-icons',
+            toolVersion: '6.0.0',
+            command: 'qseow create-sheet-thumbnails',
+            dryRun: false,
+            startedAt: '2026-12-15T10:00:00.000Z',
+            finishedAt: '2026-12-15T10:05:00.000Z',
+            outcome: 'partial',
+            exitCode: 2,
+        });
+        expect(RUN_REPORT_SCHEMA_VERSION).toBe(1);
+    });
+
+    test('a write that throws is swallowed: the end of a run must never become a crash', () => {
+        const write = () => {
+            throw Object.assign(new Error('write after end'), { code: 'ERR_STREAM_DESTROYED' });
+        };
+
+        expect(emitJsonRunReportOnce({ exitCode: 0, write })).toBe(false);
+    });
+
+    test('a report that cannot be built says so on stderr instead of throwing', () => {
+        const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        try {
+            noteJsonRunReport({ apps: null });
+            const out = capture();
+
+            expect(emitJsonRunReportOnce({ exitCode: 1, write: out.write })).toBe(false);
+            expect(out.text()).toBe('');
+            expect(stderr.mock.calls.map((call) => String(call[0])).join('')).toContain(
+                'could not build the JSON run report'
+            );
+        } finally {
+            stderr.mockRestore();
+        }
+    });
+});
+
+describe('the document', () => {
+    const build = (overrides = {}) =>
+        buildRunReportDocument({
+            command: 'qseow create-sheet-thumbnails',
+            dryRun: false,
+            toolVersion: '6.0.0',
+            startedAt: T0,
+            report: twoAppReport(),
+            error: null,
+            outcome: 'partial',
+            exitCode: 2,
+            now: T1,
+            ...overrides,
+        });
+
+    test('states each app with its outcome, counts and sheet decisions', () => {
+        const doc = build();
+
+        expect(doc.appsAttempted).toBe(2);
+        expect(doc.apps).toEqual([
+            {
+                id: 'app-1',
+                name: 'Sales',
+                outcome: 'success',
+                sheetCount: 2,
+                sheetsUpdated: 1,
+                durationMs: 4200,
+                sheets: [
+                    { n: 1, title: 'Overview', action: 'update', reason: null },
+                    { n: 2, title: 'Drafts', action: 'skip', reason: 'exclude-sheet-tag' },
+                ],
+            },
+            {
+                id: 'app-2',
+                name: 'Finance',
+                outcome: 'failed',
+                sheetCount: 3,
+                sheetsUpdated: null,
+                durationMs: null,
+                sheets: [],
+            },
+        ]);
+    });
+
+    test('counts apps and sheets, so a caller need not', () => {
+        const doc = build();
+
+        expect(doc.counts.apps).toEqual({
+            selected: 2,
+            attempted: 2,
+            succeeded: 1,
+            partial: 0,
+            failed: 1,
+            interrupted: 0,
+            notStarted: 0,
+        });
+        expect(doc.counts.sheets).toMatchObject({ seen: 2, captured: 1, excluded: 1 });
+    });
+
+    test('says how the selection resolved', () => {
+        expect(build().selection).toEqual({
+            named: 1,
+            fromSelector: 2,
+            total: 2,
+            selector: { option: 'qliksensetag', value: 'nightly' },
+        });
+    });
+
+    test('leaves the plan out: certificate paths and hosts are configuration, not outcome', () => {
+        const text = JSON.stringify(build());
+
+        expect(text).not.toContain('client.pem');
+        expect(text).not.toContain('/secret/certs');
+        expect(text).not.toContain('sense.example.com');
+        expect(build()).not.toHaveProperty('plan');
+    });
+
+    test('a run that never had a report is not started, with nothing attempted', () => {
+        const doc = build({
+            report: null,
+            outcome: 'not-started',
+            exitCode: 1,
+            error: new Error('Content library does not exist'),
+        });
+
+        expect(doc).toMatchObject({
+            command: 'qseow create-sheet-thumbnails',
+            outcome: 'not-started',
+            exitCode: 1,
+            appsAttempted: 0,
+            selection: null,
+            apps: [],
+            error: { message: 'Content library does not exist' },
+            startedAt: '2026-12-15T10:00:00.000Z',
+            finishedAt: '2026-12-15T10:05:00.000Z',
+        });
+        expect(doc.counts.apps).toMatchObject({ selected: 0, attempted: 0, notStarted: 0 });
+    });
+
+    test('a run that stopped itself says which app and why', () => {
+        const report = twoAppReport();
+        report.stopped = { appId: 'app-2', reason: 'the owner could not be restored' };
+
+        expect(build({ report, outcome: 'failed', exitCode: 1 }).stopped).toEqual({
+            appId: 'app-2',
+            reason: 'the owner could not be restored',
+        });
+    });
+
+    test('an interrupted run names the signal, and counts the apps it never started', () => {
+        markInterrupted('SIGTERM');
+        const report = twoAppReport();
+        report.selection.total = 5;
+        report.interrupted = { signal: 'SIGTERM' };
+
+        const doc = build({ report, outcome: 'interrupted', exitCode: 143 });
+
+        expect(doc.interrupted).toEqual({ signal: 'SIGTERM' });
+        expect(doc.counts.apps.notStarted).toBe(3);
+    });
+
+    test('a forced exit counts the in-flight app as interrupted, even before it had an entry', () => {
+        // The second signal or the watchdog on a dry run: nothing stamped the app the loop was
+        // inside, and it never finished.
+        markInterrupted('SIGINT');
+        const report = twoAppReport();
+        report.inFlightAppId = 'app-3';
+
+        const doc = build({ report, outcome: 'interrupted', exitCode: 130 });
+
+        expect(doc.apps.find((app) => app.id === 'app-3')).toMatchObject({
+            outcome: 'interrupted',
+        });
+        expect(doc.interrupted).toEqual({ signal: 'SIGINT' });
+        expect(doc.appsAttempted).toBe(3);
+    });
+
+    test('a finished app that was in flight is interrupted, not a success, on a forced exit', () => {
+        markInterrupted('SIGINT');
+        const report = twoAppReport();
+        report.inFlightAppId = 'app-1';
+
+        const doc = build({ report, outcome: 'interrupted', exitCode: 130 });
+
+        expect(doc.apps.find((app) => app.id === 'app-1').outcome).toBe('interrupted');
+    });
+
+    test('an app the loop marked interrupted reads as interrupted', () => {
+        const report = twoAppReport();
+        report.apps[0].interrupted = true;
+
+        expect(build({ report }).apps[0].outcome).toBe('interrupted');
+    });
+});
+
+describe('secrets never reach the document', () => {
+    const buildWith = ({ error = null, title = 'Overview', name = 'Sales' }) => {
+        const report = twoAppReport();
+        report.apps[0].sheets[0].title = title;
+        report.apps[0].name = name;
+
+        return JSON.stringify(
+            buildRunReportDocument({
+                command: 'qseow create-sheet-thumbnails',
+                dryRun: false,
+                toolVersion: '6.0.0',
+                startedAt: T0,
+                report,
+                error,
+                outcome: 'failed',
+                exitCode: 1,
+                now: T1,
+            })
+        );
+    };
+
+    test('a password in a URL inside an error message', () => {
+        const text = buildWith({
+            error: new Error('connect failed for https://admin:Hunter2pass@sense.example.com/qrs'),
+        });
+
+        expect(text).not.toContain('Hunter2pass');
+        expect(text).toContain('[REDACTED]@');
+    });
+
+    test('a key=value secret and a bearer token inside an error message', () => {
+        const text = buildWith({
+            error: new Error(
+                'login refused: password=Hunter2pass, Authorization: Bearer fake-token-for-tests'
+            ),
+        });
+
+        expect(text).not.toContain('Hunter2pass');
+        expect(text).not.toContain('fake-token-for-tests');
+    });
+
+    test('a credential pattern in a sheet title or app name', () => {
+        const text = buildWith({ title: 'apikey: SECRETKEY123', name: 'token=TOKEN456' });
+
+        expect(text).not.toContain('SECRETKEY123');
+        expect(text).not.toContain('TOKEN456');
+    });
+
+    test('an error that is not an Error is reported by its text, redacted', () => {
+        const text = buildWith({ error: 'secret=plain-string-secret' });
+
+        expect(text).not.toContain('plain-string-secret');
+    });
+
+    test('a stack trace is support material, not interface: it is left out', () => {
+        const err = new Error('Missing certificate file(s)');
+        err.stack = 'Error: Missing certificate file(s)\n    at /home/ops/bsi/certs/check.js:1:1';
+
+        const text = buildWith({ error: err });
+
+        expect(text).toContain('Missing certificate file(s)');
+        expect(text).not.toContain('/home/ops/bsi');
+    });
+});
+
+describe('noteJsonRunError', () => {
+    test('keeps the first error: the cause, not its consequences', () => {
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', now: T0 });
+        noteJsonRunError(new Error('first'));
+        noteJsonRunError(new Error('second'));
+        const out = capture();
+
+        emitJsonRunReportOnce({ exitCode: 1, write: out.write, now: T1 });
+
+        expect(JSON.parse(out.lines()[0]).error).toEqual({ message: 'first' });
+    });
+});
+
+describe('the outcome a caller did not grade', () => {
+    const emitted = (exitCode, report = null) => {
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', now: T0 });
+        if (report) {
+            noteJsonRunReport(report);
+        }
+        const out = capture();
+        emitJsonRunReportOnce({ exitCode, write: out.write, now: T1 });
+
+        return JSON.parse(out.lines()[0]).outcome;
+    };
+
+    test('a failure before any app started is not-started', () => {
+        expect(emitted(1)).toBe('not-started');
+    });
+
+    test('a failure after apps were attempted is failed', () => {
+        expect(emitted(1, twoAppReport())).toBe('failed');
+    });
+
+    test('exit 0 is success', () => {
+        expect(emitted(0, twoAppReport())).toBe('success');
+    });
+
+    test('an interrupted process is interrupted, whatever the code', () => {
+        markInterrupted('SIGINT');
+
+        expect(emitted(130)).toBe('interrupted');
+    });
+});

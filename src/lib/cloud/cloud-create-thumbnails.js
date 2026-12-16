@@ -18,6 +18,7 @@ import {
 import { restoreLiveTerminal } from '../util/run-live.js';
 import { CLOUD_SHEET_PARTS, CLOUD_SHEET_PART_LABELS } from './sheet-parts.js';
 import { logError } from '../util/log-error.js';
+import { noteJsonRunError } from '../util/run-report-json.js';
 import { CloudError } from '../util/errors.js';
 import { checkLoginCredentials, CLOUD_LOGON_CREDENTIALS } from '../browser/login-credentials.js';
 
@@ -147,6 +148,8 @@ export const qscloudCreateThumbnails = async (options) => {
             live?.stepFailed('tenant', options.tenanturl);
             restoreLiveTerminal();
             logError('TEST CONNECTIVITY 1', err);
+            // For the JSON run report: the reason the run never reached an app (issue #1090).
+            noteJsonRunError(err);
             if (err?.status && err?.statusText) {
                 logger.error(`TEST CONNECTIVITY 1 (error code): ${err.status}="${err.statusText}"`);
             }
@@ -209,6 +212,8 @@ export const qscloudCreateThumbnails = async (options) => {
         restoreLiveTerminal();
 
         logError('CLOUD CREATE THUMBNAILS 2', err);
+        // For the JSON run report: the reason the run never reached an app (issue #1090).
+        noteJsonRunError(err);
 
         return false;
     }

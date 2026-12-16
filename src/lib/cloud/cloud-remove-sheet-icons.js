@@ -22,6 +22,7 @@ import {
 } from '../util/run-report.js';
 import { appProgressLine } from '../util/run-report-render.js';
 import { logError, logAppFailure } from '../util/log-error.js';
+import { noteJsonRunError } from '../util/run-report-json.js';
 
 /**
  * Removes all sheet icons from a Qlik Sense Cloud app.
@@ -350,6 +351,8 @@ export const qscloudRemoveSheetIcons = async (options) => {
             );
         } catch (err) {
             logError('CLOUD REMOVE SHEET ICONS: connection test', err);
+            // For the JSON run report: the reason the run never reached an app (issue #1090).
+            noteJsonRunError(err);
             // Both halves required: this line used to sit in a branch that a real Error never
             // reached, so it never printed. Now that it does, a status without a statusText
             // would render as 401="undefined".
@@ -391,6 +394,8 @@ export const qscloudRemoveSheetIcons = async (options) => {
         });
     } catch (err) {
         logError('CLOUD REMOVE THUMBNAILS 3', err);
+        // For the JSON run report: the reason the run never reached an app (issue #1090).
+        noteJsonRunError(err);
 
         return false;
     }

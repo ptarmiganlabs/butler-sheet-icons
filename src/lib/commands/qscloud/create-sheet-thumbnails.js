@@ -20,6 +20,7 @@ import {
 import { toAppIdList } from '../../util/app-ids.js';
 import { addInteractiveOption } from '../../interactive/interactive-option.js';
 import { addDryRunOption } from '../dry-run-option.js';
+import { addRunOutputFormatOption } from '../run-output-format-option.js';
 import { runCommand } from '../run-command.js';
 
 /**
@@ -299,6 +300,7 @@ const buildCloudCreateSheetThumbnailsCommand = () => {
         .addOption(buildBrowserExecutablePathOption())
         .addOption(buildBrowserGpuOption());
 
+    addRunOutputFormatOption(command, 'BSI_QSCLOUD_CST_OUTPUTFORMAT');
     addInteractiveOption(command);
     addDryRunOption(command);
 

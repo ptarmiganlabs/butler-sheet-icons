@@ -25,6 +25,9 @@ jest.unstable_mockModule('../cloud-test-connection.js', () => ({ qscloudTestConn
 
 jest.unstable_mockModule('../../util/redact-secrets.js', () => ({
     redactOptions: jest.fn((options) => options),
+    // The JSON run report redacts with these (issue #1090).
+    redactValue: jest.fn((value) => value),
+    redactSensitivePatterns: jest.fn((text) => text),
 }));
 
 jest.unstable_mockModule('../../../globals.js', () => ({

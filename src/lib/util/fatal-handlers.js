@@ -82,6 +82,24 @@
 import { logger as defaultLogger } from '../../globals.js';
 import { writeCrashDump as defaultWriteCrashDump } from './crash-dump.js';
 import { restoreLiveTerminal } from './run-live.js';
+import { emitJsonRunReportOnce, noteJsonRunError } from './run-report-json.js';
+import { RUN_OUTCOMES } from './run-outcome.js';
+
+/**
+ * The JSON run report's crash half (issue #1090): a run under `--outputformat json` still ends
+ * with its report on stdout, saying how far it got and what stopped it. A no-op in every other
+ * run; never throws.
+ *
+ * @param {Error} err - The error that caused the crash.
+ *
+ * @returns {void}
+ */
+const emitCrashJsonReport = (err) => {
+    noteJsonRunError(err);
+    // Named rather than inferred: a crash during a shutdown would otherwise read as
+    // `interrupted`, which the docs tie to 130/143/129, beside the exit 1 this path really takes.
+    emitJsonRunReportOnce({ exitCode: 1, outcome: RUN_OUTCOMES.FAILED });
+};
 
 // ---------------------------------------------------------------------------
 // Module-level constants and state
@@ -322,7 +340,8 @@ function handleBrokenOutputPipe(deps) {
 }
 
 /**
- * Handles one fatal event: log it, write a crash dump, exit.
+ * Handles one fatal event: log it, write the JSON run report if one was asked for, write a crash
+ * dump, exit.
  *
  * The first fatal event to arrive wins; every later one returns immediately
  * without logging, writing, or exiting.
@@ -368,6 +387,14 @@ function handleFatal(err, source, deps) {
     }
 
     logFatalLine(err, source, deps.logger);
+
+    // After the FATAL line, which goes to stderr like every log line in a JSON run, and before the
+    // crash dump, whose wait the watchdog can cut short: the report is what a JSON caller reads.
+    try {
+        deps.emitJsonReport(err);
+    } catch {
+        // The crash dump and the exit come first.
+    }
 
     try {
         // `Promise.resolve` so that a `writeCrashDump` which returns a
@@ -439,6 +466,8 @@ function registerListener(emitter, event, listener) {
  *   broken pipe. Defaults to `process.stdout` and `process.stderr`.
  * @param {Function} [options.restoreTerminal] - Terminal restore hook, run before the fatal
  *   line is logged. Defaults to the live run view's {@link restoreLiveTerminal}.
+ * @param {Function} [options.emitJsonReport] - Writes the JSON run report for the crash, under
+ *   `--outputformat json` only. Defaults to the real one.
  *
  * @returns {void}
  */
@@ -446,6 +475,7 @@ export function installFatalHandlers({
     logger = defaultLogger,
     writeCrashDump = defaultWriteCrashDump,
     restoreTerminal = restoreLiveTerminal,
+    emitJsonReport = emitCrashJsonReport,
     /**
      * Default exit function: terminate the process with the given code.
      *
@@ -460,7 +490,7 @@ export function installFatalHandlers({
 } = {}) {
     removeInstalledListeners();
 
-    const deps = { logger, writeCrashDump, exit, watchdogMs, restoreTerminal };
+    const deps = { logger, writeCrashDump, exit, watchdogMs, restoreTerminal, emitJsonReport };
 
     /**
      * Listener for synchronous uncaught exceptions.

@@ -45,6 +45,9 @@ jest.unstable_mockModule('../qseow-plan-app.js', () => ({
 
 jest.unstable_mockModule('../../util/redact-secrets.js', () => ({
     redactOptions: jest.fn((o) => o),
+    // The JSON run report redacts with these (issue #1090).
+    redactValue: jest.fn((value) => value),
+    redactSensitivePatterns: jest.fn((text) => text),
 }));
 
 const runOverApps = jest.fn();

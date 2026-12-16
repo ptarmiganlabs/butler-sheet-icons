@@ -1,6 +1,7 @@
 import enigma from 'enigma.js';
 
 import { logger } from '../../globals.js';
+import { isJsonRun } from './run-report-json.js';
 
 /**
  * Opens an engine session, hands the callback the global object, and always releases the session.
@@ -74,9 +75,13 @@ export const withEngineSession = async (configEnigma, ctx, fn) => {
         // attaching a handler is not expected to throw, but the point of this helper is that
         // the answer does not depend on that.
         if (loglevel === 'silly') {
-            session.on('traffic:sent', (data) => console.log('sent:', data));
+            // Straight to the console, not through the logger. Under `--outputformat json`
+            // stdout carries the JSON run report and nothing else (issue #1090), so the dump
+            // goes to stderr with the rest of the log; otherwise where it always went.
+            const dump = isJsonRun() ? console.error : console.log;
+            session.on('traffic:sent', (data) => dump('sent:', data));
             session.on('traffic:received', (data) =>
-                console.log('received:', JSON.stringify(data, null, 2))
+                dump('received:', JSON.stringify(data, null, 2))
             );
         }
 

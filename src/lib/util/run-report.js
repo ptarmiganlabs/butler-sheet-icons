@@ -36,6 +36,7 @@ import {
 } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
 import { createRunOutcome } from './run-outcome.js';
+import { isJsonRun, noteJsonRunReport } from './run-report-json.js';
 
 /**
  * The run report: one object holding what a run resolved and decided, read by
@@ -104,13 +105,20 @@ let warnedAboutOutputOverride = false;
  * cannot become a terminal later - and deterministic for the life of the
  * run, so the header emitter and the report loop cannot disagree.
  *
+ * Under `--outputformat json` (issue #1090) the answer is never a rung that draws on stdout.
+ * Stdout carries the JSON report and nothing else, and the board and the live view both write
+ * there directly rather than through the logger - so a JSON run at a terminal, or one with
+ * `BSI_OUTPUT=board` in its environment, would otherwise print a run card into the document.
+ * The plain rung logs through winston, which JSON mode has already sent to stderr. `off` is kept:
+ * it only quietens the log, which is still the operator's call.
+ *
  * @param {boolean|string} [headless] - The run's raw `--headless` value, when
  *     the command drives a browser.
  *
  * @returns {string} A value from {@link RUNG}.
  */
-const decideRung = (headless) =>
-    selectRung({
+const decideRung = (headless) => {
+    const rung = selectRung({
         stdout: process.stdout,
         env: process.env,
         options: { logLevel: getLoggingLevel(), headless },
@@ -121,6 +129,9 @@ const decideRung = (headless) =>
             }
         },
     });
+
+    return isJsonRun() && rung !== RUNG.OFF ? RUNG.PLAIN : rung;
+};
 
 /**
  * Emit a block through the logger with the console transport silenced.
@@ -1191,6 +1202,12 @@ export const runOverAppsWithReport = async ({
 
     const report = createRunReport({ command, dryRun });
     recordSelection(report, { namedAppIds, selectorAppIds, selector });
+
+    // Handed to the JSON run report (issue #1090) the moment it exists, so every way out of the
+    // run - the normal return, a second signal, the shutdown watchdog - reports from the same
+    // object the verdict renders from. A no-op unless the run was started with
+    // `--outputformat json`.
+    noteJsonRunReport(report);
 
     // The build's own rows join the plan before either renderer reads it, so
     // the plain block and the run card show the same rows from one call. A

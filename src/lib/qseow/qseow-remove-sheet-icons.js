@@ -22,6 +22,7 @@ import {
 } from '../util/run-report.js';
 import { appProgressLine } from '../util/run-report-render.js';
 import { logError, logAppFailure } from '../util/log-error.js';
+import { noteJsonRunError } from '../util/run-report-json.js';
 
 /**
  * Best-effort app-name lookup for the run report, from the already-open app.
@@ -358,6 +359,8 @@ export const qseowRemoveSheetIcons = async (options) => {
         });
     } catch (err) {
         logError('QSEOW REMOVE SHEET ICONS 2', err);
+        // For the JSON run report: the reason the run never reached an app (issue #1090).
+        noteJsonRunError(err);
 
         return false;
     }

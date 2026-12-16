@@ -12,6 +12,7 @@ import { readQseowPlanFacts } from './qseow-tagged-sheets.js';
 import { toAppIdList } from '../util/app-ids.js';
 import { QSEOW_SHEET_PARTS, QSEOW_SHEET_PART_LABELS } from './sheet-parts.js';
 import { logError } from '../util/log-error.js';
+import { noteJsonRunError } from '../util/run-report-json.js';
 import { QseowError } from '../util/errors.js';
 import { checkQseowLoginMethod } from '../browser/login-credentials.js';
 import {
@@ -273,6 +274,8 @@ export const qseowCreateThumbnails = async (options) => {
         restoreLiveTerminal();
 
         logError('QSEOW CREATE THUMBNAILS 2', err);
+        // For the JSON run report: the reason the run never reached an app (issue #1090).
+        noteJsonRunError(err);
 
         return false;
     }
