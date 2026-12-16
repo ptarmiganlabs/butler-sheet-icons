@@ -1,0 +1,627 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`the CLI surface (issue #1101) commands and their options 1`] = `
+"command browser check
+  option --browser <browser>
+    env BSI_BROWSER_C_BROWSER
+    default "chrome"
+    choice chrome
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --browser-executable-path <path>
+    env BSI_BROWSER_EXECUTABLE_PATH
+  option --browser-gpu [true|false]
+    env BSI_BROWSER_GPU
+    default false
+  option --browser-version <version>
+    env BSI_BROWSER_C_BROWSER_VERSION
+    default "recommended"
+  option --headless <true|false>
+    env BSI_BROWSER_C_HEADLESS
+    default true
+  option --log-level, --loglevel <level>
+    env BSI_BROWSER_C_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+  option --skip-launch [true|false]
+    env BSI_BROWSER_C_SKIP_LAUNCH
+    default false
+command browser install
+  option --browser <browser>
+    env BSI_BROWSER_I_BROWSER
+    default "chrome"
+    choice chrome
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --browser-version <version>
+    env BSI_BROWSER_I_BROWSER_VERSION
+    default "recommended"
+  option -i, --interactive
+  option --log-level, --loglevel <level>
+    env BSI_BROWSER_I_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+command browser list-available
+  option --browser <browser>
+    env BSI_BROWSER_LA_BROWSER
+    default "chrome"
+    choice chrome
+  option --channel <channel>
+    env BSI_BROWSER_LA_CHANNEL
+    default "stable"
+    choice beta
+    choice canary
+    choice dev
+    choice stable
+  option --log-level, --loglevel <level>
+    env BSI_BROWSER_LA_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+command browser list-installed
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --log-level, --loglevel <level>
+    env BSI_BROWSER_LI_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+command browser uninstall
+  option --browser <browser>
+    env BSI_BROWSER_UI_BROWSER
+    default "chrome"
+    choice chrome
+    mandatory
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --browser-version <version>
+    env BSI_BROWSER_UI_BROWSER_VERSION
+    mandatory
+  option -i, --interactive
+  option --log-level, --loglevel <level>
+    env BSI_BROWSER_UI_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+command browser uninstall-all
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --log-level, --loglevel <level>
+    env BS_BROWSER_UIA_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+command doctor check
+  option --allow-network [true|false]
+    env BSI_DOCTOR_C_ALLOW_NETWORK
+    default false
+  option --area <area...>
+    env BSI_DOCTOR_C_AREA
+    choice browser
+    choice config
+    choice environment
+    choice qscloud
+    choice qseow
+  option --browser <browser>
+    env BSI_DOCTOR_C_BROWSER
+    default "chrome"
+    choice chrome
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --browser-executable-path <path>
+    env BSI_BROWSER_EXECUTABLE_PATH
+  option --browser-gpu [true|false]
+    env BSI_BROWSER_GPU
+    default false
+  option --browser-version <version>
+    env BSI_DOCTOR_C_BROWSER_VERSION
+    default "recommended"
+  option --headless <true|false>
+    env BSI_DOCTOR_C_HEADLESS
+    default true
+  option --log-level, --loglevel <level>
+    env BSI_DOCTOR_C_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+  option --outputformat <text|json>
+    env BSI_DOCTOR_C_OUTPUTFORMAT
+    default "text"
+    choice json
+    choice text
+  option --skip-launch [true|false]
+    env BSI_DOCTOR_C_SKIP_LAUNCH
+    default false
+command interactive
+  option --self-test
+    hidden
+command qscloud create-sheet-thumbnails
+  alias create-sheet-icons
+  option --apikey <key>
+    env BSI_QSCLOUD_CST_APIKEY
+    mandatory
+  option --appid <id...>
+    env BSI_QSCLOUD_CST_APP_ID
+  option --blur-factor <factor>
+    env BSI_QSCLOUD_CST_BLUR_FACTOR
+    default "5"
+  option --blur-sheet-number <number...>
+    env BSI_QSCLOUD_CST_BLUR_SHEET_NUMBER
+  option --blur-sheet-status <status...>
+    env BSI_QSCLOUD_CST_BLUR_SHEET_STATUS
+    default []
+    choice public
+    choice published
+  option --blur-sheet-tag <value...>
+    env BSI_QSCLOUD_CST_BLUR_SHEET_TAG
+  option --blur-sheet-title <title...>
+    env BSI_QSCLOUD_CST_BLUR_SHEET_TITLE
+  option --browser <browser>
+    env BSI_QSCLOUD_CST_BROWSER
+    default "chrome"
+    choice chrome
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --browser-executable-path <path>
+    env BSI_BROWSER_EXECUTABLE_PATH
+  option --browser-gpu [true|false]
+    env BSI_BROWSER_GPU
+    default false
+  option --browser-page-timeout <seconds>
+    env BSI_BROWSER_PAGE_TIMEOUT
+    default "90"
+  option --browser-version <version>
+    env BSI_QSCLOUD_CST_BROWSER_VERSION
+    default "recommended"
+  option --capture-overview-after <true|false>
+    env BSI_QSCLOUD_CST_CAPTURE_OVERVIEW_AFTER
+    default true
+  option --collectionid <id>
+    env BSI_QSCLOUD_CST_COLLECTION_ID
+    default ""
+  option --dry-run
+  option --exclude-sheet-number <number...>
+    env BSI_QSCLOUD_CST_EXCLUDE_SHEET_NUMBER
+  option --exclude-sheet-status <status...>
+    env BSI_QSCLOUD_CST_EXCLUDE_SHEET_STATUS
+    default []
+    choice private
+    choice public
+    choice published
+  option --exclude-sheet-tag <value...>
+    env BSI_QSCLOUD_CST_EXCLUDE_SHEET_TAG
+  option --exclude-sheet-title <title...>
+    env BSI_QSCLOUD_CST_EXCLUDE_SHEET_TITLE
+  option --headless <true|false>
+    env BSI_QSCLOUD_CST_HEADLESS
+    default true
+    mandatory
+  option --imagedir <directory>
+    env BSI_QSCLOUD_CST_IMAGE_DIR
+    default "./img"
+    mandatory
+  option --includesheetpart <value>
+    env BSI_QSCLOUD_CST_INCLUDE_SHEET_PART
+    default "1"
+    choice 1
+    choice 2
+    choice 4
+    mandatory
+  option -i, --interactive
+  option --log-level, --loglevel <level>
+    env BSI_QSCLOUD_CST_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+  option --logonpwd <password>
+    env BSI_QSCLOUD_CST_LOGON_PWD
+  option --logonuserid <userid>
+    env BSI_QSCLOUD_CST_LOGON_USER_ID
+  option --outputformat <text|json>
+    env BSI_QSCLOUD_CST_OUTPUTFORMAT
+    default "text"
+    choice json
+    choice text
+  option --pagewait <seconds>
+    env BSI_QSCLOUD_CST_PAGE_WAIT
+    default 5
+    mandatory
+  option --schemaversion <version>
+    env BSI_QSCLOUD_CST_SCHEMAVERSION
+    default "12.612.0"
+    choice 12.1306.0
+    choice 12.1477.0
+    choice 12.1657.0
+    choice 12.170.2
+    choice 12.1823.0
+    choice 12.2015.0
+    choice 12.612.0
+    choice 12.936.0
+  option --skip-login [true|false]
+    env BSI_QSCLOUD_CST_SKIP_LOGIN
+    default false
+  option --stop-on-stdin [true|false]
+    env BSI_QSCLOUD_CST_STOP_ON_STDIN
+    default false
+  option --tenanturl <url>
+    env BSI_QSCLOUD_CST_TENANTURL
+    mandatory
+command qscloud list-collections
+  option --apikey <key>
+    env BSI_QSCLOUD_LC_APIKEY
+    mandatory
+  option --log-level, --loglevel <level>
+    env BSI_QSCLOUD_LC_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+  option --outputformat <table|json>
+    env BSI_QSCLOUD_LC_OUTPUTFORMAT
+    default "table"
+    choice json
+    choice table
+  option --tenanturl <url>
+    env BSI_QSCLOUD_LC_TENANTURL
+    mandatory
+command qscloud remove-sheet-icons
+  alias remove-sheet-thumbnails
+  option --apikey <key>
+    env BSI_QSCLOUD_RSI_APIKEY
+    mandatory
+  option --appid <id...>
+    env BSI_QSCLOUD_RSI_APPID
+  option --collectionid <id>
+    env BSI_QSCLOUD_RSI_COLLECTIONID
+    default ""
+  option --dry-run
+  option --log-level, --loglevel <level>
+    env BSI_QSCLOUD_RSI_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+  option --outputformat <text|json>
+    env BSI_QSCLOUD_RSI_OUTPUTFORMAT
+    default "text"
+    choice json
+    choice text
+  option --schemaversion <version>
+    env BSI_QSCLOUD_RSI_SCHEMAVERSION
+    default "12.612.0"
+    choice 12.1306.0
+    choice 12.1477.0
+    choice 12.1657.0
+    choice 12.170.2
+    choice 12.1823.0
+    choice 12.2015.0
+    choice 12.612.0
+    choice 12.936.0
+  option --stop-on-stdin [true|false]
+    env BSI_QSCLOUD_RSI_STOP_ON_STDIN
+    default false
+  option --tenanturl <url>
+    env BSI_QSCLOUD_RSI_TENANTURL
+    mandatory
+command qseow create-sheet-thumbnails
+  alias create-sheet-icons
+  option --apiuserdir <directory>
+    env BSI_QSEOW_CST_API_USER_DIR
+    mandatory
+  option --apiuserid <userid>
+    env BSI_QSEOW_CST_API_USER_ID
+    mandatory
+  option --appid <id...>
+    env BSI_QSEOW_CST_APP_ID
+  option --blur-factor <factor>
+    env BSI_QSEOW_CST_BLUR_FACTOR
+    default "5"
+  option --blur-sheet-number <number...>
+    env BSI_QSEOW_CST_BLUR_SHEET_NUMBER
+  option --blur-sheet-status <status...>
+    env BSI_QSEOW_CST_BLUR_SHEET_STATUS
+    default []
+    choice public
+    choice published
+  option --blur-sheet-tag <value...>
+    env BSI_QSEOW_CST_BLUR_SHEET_TAG
+  option --blur-sheet-title <title...>
+    env BSI_QSEOW_CST_BLUR_SHEET_TITLE
+  option --browser <browser>
+    env BSI_QSEOW_CST_BROWSER
+    default "chrome"
+    choice chrome
+  option --browser-cache-dir <directory>
+    env BSI_BROWSER_CACHE_DIR
+  option --browser-executable-path <path>
+    env BSI_BROWSER_EXECUTABLE_PATH
+  option --browser-gpu [true|false]
+    env BSI_BROWSER_GPU
+    default false
+  option --browser-page-timeout <seconds>
+    env BSI_BROWSER_PAGE_TIMEOUT
+    default "90"
+  option --browser-version <version>
+    env BSI_QSEOW_CST_BROWSER_VERSION
+    default "recommended"
+  option --capture-overview-after <true|false>
+    env BSI_QSEOW_CST_CAPTURE_OVERVIEW_AFTER
+    default true
+  option --certfile <file>
+    env BSI_QSEOW_CST_CERT_FILE
+    default "./cert/client.pem"
+    mandatory
+  option --certkeyfile <file>
+    env BSI_QSEOW_CST_CERTKEY_FILE
+    default "./cert/client_key.pem"
+    mandatory
+  option --change-app-owner [true|false]
+    env BSI_QSEOW_CST_CHANGE_APP_OWNER
+    default false
+  option --change-app-owner-wait <seconds>
+    env BSI_QSEOW_CST_CHANGE_APP_OWNER_WAIT
+    default 3
+  option --contentlibrary <library-name>
+    env BSI_QSEOW_CST_CONTENT_LIBRARY
+    default "Butler sheet thumbnails"
+    mandatory
+  option --dry-run
+  option --engineport <port>
+    env BSI_QSEOW_CST_ENGINE_PORT
+    default "4747"
+    mandatory
+  option --exclude-sheet-number <number...>
+    env BSI_QSEOW_CST_EXCLUDE_SHEET_NUMBER
+  option --exclude-sheet-status <status...>
+    env BSI_QSEOW_CST_EXCLUDE_SHEET_STATUS
+    default []
+    choice private
+    choice public
+    choice published
+  option --exclude-sheet-tag <value...>
+    env BSI_QSEOW_CST_EXCLUDE_SHEET_TAG
+  option --exclude-sheet-title <title...>
+    env BSI_QSEOW_CST_EXCLUDE_SHEET_TITLE
+  option --headless <true|false>
+    env BSI_QSEOW_CST_HEADLESS
+    default true
+    mandatory
+  option --host <host>
+    env BSI_QSEOW_CST_HOST
+    mandatory
+  option --imagedir <directory>
+    env BSI_QSEOW_CST_IMAGE_DIR
+    default "./img"
+    mandatory
+  option --includesheetpart <value>
+    env BSI_QSEOW_CST_INCLUDE_SHEET_PART
+    default "1"
+    choice 1
+    choice 2
+    choice 3
+    choice 4
+    mandatory
+  option -i, --interactive
+  option --login-method <method>
+    env BSI_QSEOW_CST_LOGIN_METHOD
+    choice form
+    choice session
+    choice skip
+  option --log-level, --loglevel <level>
+    env BSI_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+  option --logonpwd <password>
+    env BSI_QSEOW_CST_LOGON_PWD
+  option --logonuserdir <directory>
+    env BSI_QSEOW_CST_LOGON_USER_DIR
+  option --logonuserid <userid>
+    env BSI_QSEOW_CST_LOGON_USER_ID
+  option --outputformat <text|json>
+    env BSI_QSEOW_CST_OUTPUTFORMAT
+    default "text"
+    choice json
+    choice text
+  option --pagewait <seconds>
+    env BSI_QSEOW_CST_PAGE_WAIT
+    default 5
+    mandatory
+  option --port <port>
+    env BSI_QSEOW_CST_PORT
+  option --prefix <prefix>
+    env BSI_QSEOW_CST_PREFIX
+    default ""
+    mandatory
+  option --qliksensetag <value>
+    env BSI_QSEOW_CST_QLIKSENSE_TAG
+    default ""
+  option --qpsport <port>
+    env BSI_QSEOW_CST_QPS_PORT
+    default "4243"
+  option --qrsport <port>
+    env BSI_QSEOW_CST_QRS_PORT
+    default "4242"
+    mandatory
+  option --rejectUnauthorized <true|false>
+    env BSI_QSEOW_CST_REJECT_UNAUTHORIZED
+    default false
+    mandatory
+  option --schemaversion <version>
+    env BSI_QSEOW_CST_SCHEMA_VERSION
+    default "12.612.0"
+    choice 12.1306.0
+    choice 12.1477.0
+    choice 12.1657.0
+    choice 12.170.2
+    choice 12.1823.0
+    choice 12.2015.0
+    choice 12.612.0
+    choice 12.936.0
+  option --secure <true|false>
+    env BSI_QSEOW_CST_SECURE
+    default true
+    mandatory
+  option --sense-version <version>
+    env BSI_QSEOW_CST_SENSE_VERSION
+    default "2026-May"
+    choice 2022-Nov
+    choice 2023-Aug
+    choice 2023-Feb
+    choice 2023-May
+    choice 2023-Nov
+    choice 2024-Feb
+    choice 2024-May
+    choice 2024-Nov
+    choice 2025-May
+    choice 2025-Nov
+    choice 2026-May
+    choice pre-2022-Nov
+  option --skip-login [true|false]
+    env BSI_QSEOW_CST_SKIP_LOGIN
+    default false
+  option --stop-on-stdin [true|false]
+    env BSI_QSEOW_CST_STOP_ON_STDIN
+    default false
+command qseow remove-sheet-icons
+  alias remove-sheet-thumbnails
+  option --apiuserdir <directory>
+    env BSI_QSEOW_RSI_API_USER_DIR
+    mandatory
+  option --apiuserid <userid>
+    env BSI_QSEOW_RSI_API_USER_ID
+    mandatory
+  option --appid <id...>
+    env BSI_QSEOW_RSI_APP_ID
+  option --certfile <file>
+    env BSI_QSEOW_RSI_CERT_FILE
+    default "./cert/client.pem"
+    mandatory
+  option --certkeyfile <file>
+    env BSI_QSEOW_RSI_CERTKEY_FILE
+    default "./cert/client_key.pem"
+    mandatory
+  option --dry-run
+  option --engineport <port>
+    env BSI_QSEOW_RSI_ENGINE_PORT
+    default "4747"
+    mandatory
+  option --host <host>
+    env BSI_QSEOW_RSI_HOST
+    mandatory
+  option --log-level, --loglevel <level>
+    env BSI_QSEOW_RSI_LOG_LEVEL
+    default "info"
+    choice debug
+    choice error
+    choice info
+    choice silly
+    choice verbose
+    choice warn
+  option --outputformat <text|json>
+    env BSI_QSEOW_RSI_OUTPUTFORMAT
+    default "text"
+    choice json
+    choice text
+  option --prefix <prefix>
+    env BSI_QSEOW_RSI_PREFIX
+    default ""
+    mandatory
+  option --qliksensetag <value>
+    env BSI_QSEOW_RSI_QLIKSENSE_TAG
+    default ""
+  option --qrsport <port>
+    env BSI_QSEOW_RSI_QRS_PORT
+    default "4242"
+    mandatory
+  option --rejectUnauthorized <true|false>
+    env BSI_QSEOW_RSI_REJECT_UNAUTHORIZED
+    default false
+    mandatory
+  option --schemaversion <version>
+    env BSI_QSEOW_RSI_SCHEMA_VERSION
+    default "12.612.0"
+    choice 12.1306.0
+    choice 12.1477.0
+    choice 12.1657.0
+    choice 12.170.2
+    choice 12.1823.0
+    choice 12.2015.0
+    choice 12.612.0
+    choice 12.936.0
+  option --secure <true|false>
+    env BSI_QSEOW_RSI_SECURE
+    default true
+    mandatory
+  option --stop-on-stdin [true|false]
+    env BSI_QSEOW_RSI_STOP_ON_STDIN
+    default false"
+`;
+
+exports[`the CLI surface (issue #1101) environment variables read outside the options 1`] = `
+"BSI_ASCII_ONLY
+BSI_CRASH_DUMP_CREATE_JSON
+BSI_CRASH_DUMP_CREATE_TEXT
+BSI_CRASH_DUMP_DIR
+BSI_CRASH_DUMP_ENABLE
+BSI_CRASH_DUMP_MAX_PER_PROCESS
+BSI_LOG_TIMESTAMPS
+BSI_NO_INTERACTIVE
+BSI_OUTPUT"
+`;
+
+exports[`the CLI surface (issue #1101) exit codes 1`] = `
+"exit 0 RUN_EXIT_CODES.SUCCESS
+exit 1 EXPECTED_FAILURE_EXIT_CODE
+exit 1 RUN_EXIT_CODES.FAILED
+exit 2 RUN_EXIT_CODES.PARTIAL
+exit 129 INTERRUPT_EXIT_CODES.SIGHUP
+exit 130 INTERRUPT_EXIT_CODES.SIGINT
+exit 141 CLOSED_OUTPUT_EXIT_CODE
+exit 143 INTERRUPT_EXIT_CODES.SIGTERM
+exit 143 STDIN_STOP_EXIT_CODE"
+`;
