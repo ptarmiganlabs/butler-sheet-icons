@@ -1132,6 +1132,39 @@ export const emitRunVerdictOnce = () => {
 };
 
 /**
+ * Records on the report how the run ended, once the app loop has returned: the interrupt facts,
+ * or the verdict's pass/fail and whether the run graded as partial.
+ *
+ * @param {object} report - The run report.
+ * @param {Readonly<object>} result - The run outcome from the app loop (`run-outcome.js`).
+ * @param {number} totalApps - How many distinct apps were selected.
+ *
+ * @returns {void}
+ */
+const recordRunEnd = (report, result, totalApps) => {
+    if (isInterrupted()) {
+        // Through the same helper the signal paths use, so the three routes to
+        // a verdict cannot describe the same run differently.
+        stampInterruptOutcome(report, totalApps);
+        return;
+    }
+
+    // The verdict block's own pass/fail, unchanged by issue #1090: every selected app
+    // processed without a failure. The finer grading - some apps failed, or none did - is
+    // `gradeRun`'s, from the counts the app loop returned.
+    report.succeeded = result.selected > 0 && result.failed === 0;
+    // From the same grading as the exit code, so a run that exits 2 is not headed FAILED
+    // (issue #1268): the verdict says PARTIAL when some apps were processed and some were not.
+    report.partial = gradeRun(result).outcome === RUN_OUTCOMES.PARTIAL;
+
+    // A run the loop stopped on purpose (issue #1209) left apps unstarted
+    // just as an interrupt does, and the verdict says how many the same way.
+    if (report.stopped) {
+        report.appsNotStarted = Math.max(0, totalApps - report.apps.length);
+    }
+};
+
+/**
  * The per-app callback of a dry run: plans one app, and marks it on the report when its planning
  * broke or was abandoned by a signal, whatever rows it recorded before it stopped.
  *
@@ -1390,26 +1423,7 @@ export const runOverAppsWithReport = async ({
     }
 
     report.finishedAt = Date.now();
-
-    if (isInterrupted()) {
-        // Through the same helper the signal paths use, so the three routes to
-        // a verdict cannot describe the same run differently.
-        stampInterruptOutcome(report, totalApps);
-    } else {
-        // The verdict block's own pass/fail, unchanged by issue #1090: every selected app
-        // processed without a failure. The finer grading - some apps failed, or none did - is
-        // `gradeRun`'s, from the counts returned below.
-        report.succeeded = result.selected > 0 && result.failed === 0;
-        // From the same grading as the exit code, so a run that exits 2 is not headed FAILED
-        // (issue #1268): the verdict says PARTIAL when some apps were processed and some were not.
-        report.partial = gradeRun(result).outcome === RUN_OUTCOMES.PARTIAL;
-
-        // A run the loop stopped on purpose (issue #1209) left apps unstarted
-        // just as an interrupt does, and the verdict says how many the same way.
-        if (report.stopped) {
-            report.appsNotStarted = Math.max(0, totalApps - report.apps.length);
-        }
-    }
+    recordRunEnd(report, result, totalApps);
 
     // The collapse (issue #1075): the animated region is erased and the
     // cursor restored *before* the verdict renders, so the verdict below
