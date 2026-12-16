@@ -475,9 +475,12 @@ describe('the other --outputformat options are untouched (issue #1090)', () => {
         async () => {
             const result = await runCli(['doctor', 'check', '--outputformat', 'json']);
 
-            expect(result.code).toBe(0);
             const document = JSON.parse(result.stdout);
             expect(document).toMatchObject({ command: 'doctor check', schemaVersion: 1 });
+            // Doctor's own verdict, which depends on the machine: a CI runner with no browser
+            // installed fails a check that a workstation passes. What matters here is that the
+            // exit code is still doctor's, not the run grading's.
+            expect(result.code).toBe(document.ok ? 0 : 1);
             expect(result.stdout.split('\n').length).toBeGreaterThan(10);
             expect(result.stdout).not.toContain('run.done');
         },
