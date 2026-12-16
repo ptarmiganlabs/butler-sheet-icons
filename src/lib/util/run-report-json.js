@@ -213,11 +213,12 @@ const errorMessage = (err) => {
         return err.message;
     }
 
-    if (err !== null && typeof err === 'object') {
+    if (err !== null && (typeof err === 'object' || typeof err === 'function')) {
         return 'an object without a message was thrown';
     }
 
-    return String(err);
+    // What is left is a primitive - a string, a number, undefined - which has a plain text form.
+    return String(/** @type {string|number|boolean|bigint|symbol|null|undefined} */ (err));
 };
 
 /**

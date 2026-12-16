@@ -393,6 +393,16 @@ describe('secrets never reach the document', () => {
         });
     });
 
+    test('a thrown function is not reported by its source code, and a number by its value', () => {
+        const fromFunction = buildWith({ error: function token() {} });
+        const fromNumber = buildWith({ error: 42 });
+
+        expect(JSON.parse(fromFunction).error).toEqual({
+            message: 'an object without a message was thrown',
+        });
+        expect(JSON.parse(fromNumber).error).toEqual({ message: '42' });
+    });
+
     test('a stack trace is support material, not interface: it is left out', () => {
         const err = new Error('Missing certificate file(s)');
         err.stack = 'Error: Missing certificate file(s)\n    at /home/ops/bsi/certs/check.js:1:1';
