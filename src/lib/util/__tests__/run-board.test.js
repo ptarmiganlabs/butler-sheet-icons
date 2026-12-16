@@ -665,6 +665,17 @@ describe('the verdict block', () => {
         expect(verdict).toContain('images in ./img/qseow');
     });
 
+    test('a run graded partial reads PARTIAL, not FAILED (issue #1268)', () => {
+        const report = makeReport();
+        report.partial = true;
+
+        const verdict = stripAnsi(renderBoardVerdict(report, uniCtx()));
+
+        expect(verdict).toContain('PARTIAL after 6m 12s');
+        expect(verdict).not.toContain('FAILED');
+        expect(verdict).toContain('1 failed');
+    });
+
     test('a clean run reads done with its elapsed time', () => {
         const report = makeReport();
         report.apps = report.apps.slice(0, 2);

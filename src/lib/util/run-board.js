@@ -787,6 +787,13 @@ export const renderBoardVerdict = (report, ctx) => {
         );
     } else if (report.succeeded) {
         parts.push(palette.green(elapsed ? `done in ${elapsed}` : 'done'));
+    } else if (report.partial) {
+        // A run that exits 2 (issue #1268): some apps were processed, so not FAILED. Yellow, as
+        // for an interrupted run - there is work left - and the red failed count beside it says
+        // what went wrong.
+        parts.push(
+            palette.yellow('PARTIAL') + (elapsed ? ` ${palette.dim(`after ${elapsed}`)}` : '')
+        );
     } else {
         parts.push(palette.red('FAILED') + (elapsed ? ` ${palette.dim(`after ${elapsed}`)}` : ''));
     }

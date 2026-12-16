@@ -217,7 +217,7 @@ describe('runOverAppsWithReport - the verdict', () => {
         expect(timeline).toContain('LOG   apps          2 ok, 0 failed');
     });
 
-    test('a failed app is counted on the report and fails the verdict', async () => {
+    test('a failed app is counted on the report, and the verdict says PARTIAL', async () => {
         const args = runArgs({
             processApp: jest.fn(async (appId) => {
                 if (appId === 'app-2') {
@@ -232,7 +232,9 @@ describe('runOverAppsWithReport - the verdict', () => {
         // One of two apps failed: partial success, exit code 2 (issue #1090).
         expect(exitCodeOf(result)).toBe(2);
         expect(result).toMatchObject({ attempted: 2, succeeded: 1, failed: 1 });
-        expect(timeline).toContain('LOG RESULT  FAILED');
+        // Headed by the same grading as the exit code, not FAILED (issue #1268).
+        expect(timeline).toContain('LOG RESULT  PARTIAL');
+        expect(timeline).not.toContain('LOG RESULT  FAILED');
         expect(timeline).toContain('LOG   apps          1 ok, 1 failed');
     });
 

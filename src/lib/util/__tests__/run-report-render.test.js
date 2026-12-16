@@ -476,6 +476,16 @@ describe('renderRunVerdictLines', () => {
         ]);
     });
 
+    test('a run graded partial says PARTIAL, not FAILED (issue #1268)', () => {
+        // The run that exits 2: one app processed, one failed.
+        const report = finishedCreateReport();
+        report.partial = true;
+
+        const lines = renderRunVerdictLines(report);
+        expect(lines[1]).toBe('RESULT  PARTIAL');
+        expect(lines).toContain('  apps          1 ok, 1 failed');
+    });
+
     test('a clean run says ok', () => {
         const report = finishedCreateReport();
         report.succeeded = true;

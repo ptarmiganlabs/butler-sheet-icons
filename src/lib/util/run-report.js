@@ -35,7 +35,7 @@ import {
     endInterruptibleRun,
 } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
-import { createRunOutcome } from './run-outcome.js';
+import { createRunOutcome, gradeRun, RUN_OUTCOMES } from './run-outcome.js';
 import { isJsonRun, noteJsonRunReport } from './run-report-json.js';
 
 /**
@@ -397,6 +397,9 @@ export const createRunReport = ({ command, dryRun }) => ({
     startedAt: Date.now(),
     finishedAt: null,
     succeeded: null,
+    // Whether the run graded as partial - some apps processed, some not - so the verdict can say
+    // PARTIAL for a run that exits 2 rather than FAILED (issue #1268).
+    partial: false,
 });
 
 /**
@@ -1388,6 +1391,9 @@ export const runOverAppsWithReport = async ({
         // processed without a failure. The finer grading - some apps failed, or none did - is
         // `gradeRun`'s, from the counts returned below.
         report.succeeded = result.selected > 0 && result.failed === 0;
+        // From the same grading as the exit code, so a run that exits 2 is not headed FAILED
+        // (issue #1268): the verdict says PARTIAL when some apps were processed and some were not.
+        report.partial = gradeRun(result).outcome === RUN_OUTCOMES.PARTIAL;
 
         // A run the loop stopped on purpose (issue #1209) left apps unstarted
         // just as an interrupt does, and the verdict says how many the same way.
