@@ -6,6 +6,7 @@ import { browserInstalled } from '../../browser/browser-installed.js';
 import { browserUninstallAll } from '../../browser/browser-uninstall.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
+import { resultExitCode } from '../../util/run-outcome.js';
 
 const defaultTestTimeout = getTestTimeout(process.env);
 
@@ -86,7 +87,7 @@ test(
 
         const data = await qscloudCreateThumbnails(options);
 
-        expect(data).toBe(true);
+        expect(resultExitCode(data)).toBe(0);
     },
     defaultTestTimeout
 );

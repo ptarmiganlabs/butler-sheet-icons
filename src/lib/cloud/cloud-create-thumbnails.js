@@ -44,7 +44,10 @@ import { checkLoginCredentials, CLOUD_LOGON_CREDENTIALS } from '../browser/login
  * @param {string|string[]} options.blurSheetTag - Tags for sheets whose thumbnail should be blurred. Read only to warn, for the same reason.
  * @param {string} options.blurFactor - Blur factor.
  *
- * @returns {Promise<boolean>} Resolves to `true` if thumbnails were created successfully, `false` otherwise.
+ * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
+ *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
+ *     `false` when the run stopped before its first app - invalid options, a failed connection
+ *     test, an unreachable tenant.
  */
 export const qscloudCreateThumbnails = async (options) => {
     try {

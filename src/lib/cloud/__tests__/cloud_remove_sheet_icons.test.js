@@ -43,6 +43,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 
 const { logger } = await import('../../../globals.js');
+const { resultExitCode } = await import('../../util/run-outcome.js');
 const { qscloudRemoveSheetIcons } = await import('../cloud-remove-sheet-icons.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
 
@@ -151,7 +152,7 @@ describe('qscloudRemoveSheetIcons', () => {
         test('returns false when the tenant cannot be reached', async () => {
             qscloudTestConnection.mockRejectedValue(new Error('401 Unauthorized'));
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
         });
 
         test('never opens an engine session when the tenant cannot be reached', async () => {
@@ -165,13 +166,15 @@ describe('qscloudRemoveSheetIcons', () => {
 
     describe('no app selection', () => {
         test('returns false when neither --appid nor --collectionid is provided', async () => {
-            await expect(
-                qscloudRemoveSheetIcons({
-                    ...BASE_OPTIONS,
-                    appid: '',
-                    collectionid: '',
-                })
-            ).resolves.toBe(false);
+            expect(
+                resultExitCode(
+                    await qscloudRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: '',
+                        collectionid: '',
+                    })
+                )
+            ).toBe(1);
 
             const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
             expect(errors).toContain('No apps to process');
@@ -193,7 +196,7 @@ describe('qscloudRemoveSheetIcons', () => {
         test('returns true after processing the app', async () => {
             wireEnigma([makeSheet('sheet-1', 1)]);
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(true);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(0);
         });
 
         test('clears the thumbnail URL on every sheet', async () => {
@@ -235,7 +238,7 @@ describe('qscloudRemoveSheetIcons', () => {
 
             // The command reports failure rather than rejecting - runOverApps catches the
             // per-app error. What matters here is that the session was still released.
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
 
             expect(session.close).toHaveBeenCalledTimes(1);
         });
@@ -247,7 +250,7 @@ describe('qscloudRemoveSheetIcons', () => {
             const { app } = wireEnigma([makeSheet('sheet-1', 1)]);
             app.doSave.mockRejectedValue(new Error('app is published and cannot be saved'));
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
 
             const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
             expect(errors).toContain('CLOUD REMOVE SHEET ICONS: Failed to process app');
@@ -309,7 +312,7 @@ describe('qscloudRemoveSheetIcons', () => {
         test('handles an app with no sheets', async () => {
             wireEnigma([]);
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(true);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(0);
         });
 
         test('closes the session even when the app has no sheets', async () => {
@@ -338,7 +341,7 @@ describe('qscloudRemoveSheetIcons', () => {
                 return mediaOnly(path);
             });
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(true);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(0);
         });
 
         test('the fetched app name reaches the board row', async () => {
@@ -361,7 +364,7 @@ describe('qscloudRemoveSheetIcons', () => {
             const savedOutput = process.env.BSI_OUTPUT;
             process.env.BSI_OUTPUT = 'board';
             try {
-                await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(true);
+                expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(0);
             } finally {
                 spy.mockRestore();
                 if (savedOutput === undefined) {
@@ -413,7 +416,7 @@ describe('qscloudRemoveSheetIcons', () => {
             });
             app.doSave.mockRejectedValue(new Error('app is published and cannot be saved'));
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
 
             expect(Delete).not.toHaveBeenCalled();
         });
@@ -547,13 +550,15 @@ describe('qscloudRemoveSheetIcons', () => {
                 return [];
             });
 
-            await expect(
-                qscloudRemoveSheetIcons({
-                    ...BASE_OPTIONS,
-                    appid: '',
-                    collectionid: 'collection-1',
-                })
-            ).resolves.toBe(false);
+            expect(
+                resultExitCode(
+                    await qscloudRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: '',
+                        collectionid: 'collection-1',
+                    })
+                )
+            ).toBe(1);
 
             const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
             expect(errors).toContain('No apps to process');
@@ -568,13 +573,15 @@ describe('qscloudRemoveSheetIcons', () => {
                 return [];
             });
 
-            await expect(
-                qscloudRemoveSheetIcons({
-                    ...BASE_OPTIONS,
-                    appid: '',
-                    collectionid: 'collection-1',
-                })
-            ).resolves.toBe(false);
+            expect(
+                resultExitCode(
+                    await qscloudRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: '',
+                        collectionid: 'collection-1',
+                    })
+                )
+            ).toBe(1);
         });
 
         test('an explicitly named --appid still runs when the collection is empty', async () => {
@@ -588,13 +595,15 @@ describe('qscloudRemoveSheetIcons', () => {
                 return [];
             });
 
-            await expect(
-                qscloudRemoveSheetIcons({
-                    ...BASE_OPTIONS,
-                    appid: ['test-app-id'],
-                    collectionid: 'collection-1',
-                })
-            ).resolves.toBe(true);
+            expect(
+                resultExitCode(
+                    await qscloudRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: ['test-app-id'],
+                        collectionid: 'collection-1',
+                    })
+                )
+            ).toBe(0);
 
             expect(enigmaCreate).toHaveBeenCalledTimes(1);
         });
@@ -605,13 +614,15 @@ describe('qscloudRemoveSheetIcons', () => {
                 return [];
             });
 
-            await expect(
-                qscloudRemoveSheetIcons({
-                    ...BASE_OPTIONS,
-                    appid: '',
-                    collectionid: 'collection-1',
-                })
-            ).resolves.toBe(false);
+            expect(
+                resultExitCode(
+                    await qscloudRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: '',
+                        collectionid: 'collection-1',
+                    })
+                )
+            ).toBe(1);
         });
 
         test('says which collection was missing', async () => {
@@ -655,15 +666,18 @@ describe('qscloudRemoveSheetIcons', () => {
                 return [];
             });
 
-            // The other app is still attempted - but the run as a whole is a failure now,
-            // not a success with error text buried in the log.
-            await expect(
-                qscloudRemoveSheetIcons({
-                    ...BASE_OPTIONS,
-                    appid: '',
-                    collectionid: 'collection-1',
-                })
-            ).resolves.toBe(false);
+            // The other app is still attempted, and the run is graded on both: one done, one
+            // failed is a partial success, exit 2 (issue #1090) - not a success with error text
+            // buried in the log.
+            expect(
+                resultExitCode(
+                    await qscloudRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: '',
+                        collectionid: 'collection-1',
+                    })
+                )
+            ).toBe(2);
 
             expect(enigmaCreate).toHaveBeenCalledTimes(2);
 
@@ -675,7 +689,7 @@ describe('qscloudRemoveSheetIcons', () => {
             enigmaCreate.mockRejectedValue(new Error('engine unreachable'));
 
             // Reports false rather than throwing: the caller sets the exit code from it.
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
 
             expect(logger.error).toHaveBeenCalled();
         });
@@ -688,7 +702,7 @@ describe('qscloudRemoveSheetIcons', () => {
             sheet.obj.setProperties.mockRejectedValue(new Error('sheet is read-only'));
             wireEnigma([sheet]);
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
 
             expect(logger.error).toHaveBeenCalled();
         });
@@ -710,7 +724,7 @@ describe('qscloudRemoveSheetIcons', () => {
 
         test('a failing sheet does not stop the sheets after it', async () => {
             // A one-sheet fixture cannot tell isolation from abort: the outer catch
-            // satisfies resolves.toBe(true) either way.
+            // grades the run the same either way.
             const sheets = [
                 makeSheet('sheet-1', 1),
                 makeSheet('sheet-2', 2),
@@ -780,7 +794,7 @@ describe('qscloudRemoveSheetIcons', () => {
                 throw new Error('API token parameter is required');
             });
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
         });
     });
 
@@ -814,9 +828,9 @@ describe('qscloudRemoveSheetIcons', () => {
             const sheets = [makeSheet('s1', 1), makeSheet('s2', 2)];
             const { app } = wireEnigma(sheets);
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true })).resolves.toBe(
-                true
-            );
+            expect(
+                resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true }))
+            ).toBe(0);
 
             // Reads happened: the engine session was opened and properties read.
             expect(enigmaCreate).toHaveBeenCalled();
@@ -861,9 +875,9 @@ describe('qscloudRemoveSheetIcons', () => {
                 return good.obj;
             });
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true })).resolves.toBe(
-                false
-            );
+            expect(
+                resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS, dryRun: true }))
+            ).toBe(1);
 
             const info = logger.info.mock.calls.map((call) => String(call[0])).join('\n');
             expect(info).toContain('this plan is incomplete');
@@ -882,7 +896,7 @@ describe('qscloudRemoveSheetIcons', () => {
             }
             const { app } = wireEnigma(sheets);
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(true);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(0);
 
             for (const sheet of sheets) {
                 expect(sheet.obj.setProperties).not.toHaveBeenCalled();
@@ -902,7 +916,7 @@ describe('qscloudRemoveSheetIcons', () => {
             const fine = makeSheet('s2', 2);
             const { app } = wireEnigma([bare, fine]);
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(true);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(0);
 
             expect(bare.obj.setProperties).toHaveBeenCalledTimes(1);
             expect(fine.obj.setProperties).toHaveBeenCalledTimes(1);
@@ -960,7 +974,7 @@ describe('qscloudRemoveSheetIcons', () => {
             const fine = makeSheet('s2', 2);
             const { app } = wireEnigma([broken, fine]);
 
-            await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(true);
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(0);
 
             expect(broken.obj.setProperties).not.toHaveBeenCalled();
             expect(fine.obj.setProperties).toHaveBeenCalled();
@@ -998,7 +1012,8 @@ describe('an app interrupted mid-removal (issue #1210)', () => {
         });
         wireEnigma(sheets);
 
-        await expect(qscloudRemoveSheetIcons({ ...BASE_OPTIONS })).resolves.toBe(false);
+        // Interrupted wins over the counts: the SIGINT code, not a failure (issue #1090).
+        expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(130);
 
         // The verdict's `apps` line - the plan block has one of its own.
         const verdict = logger.info.mock.calls

@@ -13,6 +13,16 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 const { logger } = await import('../../../globals.js');
 const { runOverApps } = await import('../run-over-apps.js');
 const { markInterrupted, resetInterruptState } = await import('../interrupt.js');
+const { gradeRun } = await import('../run-outcome.js');
+
+/**
+ * The exit code a run outcome grades to (issue #1090).
+ *
+ * @param {object} outcome - From `runOverApps`.
+ *
+ * @returns {number} The exit code.
+ */
+const exitCodeOf = (outcome) => gradeRun(outcome).exitCode;
 
 const CTX = { logPrefix: 'TEST PREFIX' };
 
@@ -66,7 +76,8 @@ describe('runOverApps', () => {
     test('reports success when every app was processed', async () => {
         const result = await runOverApps(['a', 'b'], CTX, jest.fn().mockResolvedValue(true));
 
-        expect(result).toBe(true);
+        expect(result).toMatchObject({ selected: 2, attempted: 2, succeeded: 2, failed: 0 });
+        expect(exitCodeOf(result)).toBe(0);
     });
 
     test('processes an app named twice only once', async () => {
@@ -76,7 +87,7 @@ describe('runOverApps', () => {
         const result = await runOverApps(['a', 'b', 'a'], CTX, worker);
 
         expect(worker).toHaveBeenCalledTimes(2);
-        expect(result).toBe(true);
+        expect(result).toMatchObject({ selected: 2, attempted: 2, succeeded: 2 });
     });
 
     test('counts the deduplicated apps, not the raw input, in the summary', async () => {
@@ -112,7 +123,10 @@ describe('runOverApps', () => {
 
             const result = await runOverApps(['a', 'b', 'c'], CTX, worker);
 
-            expect(result).toBe(false);
+            // The count itself comes back, not a boolean made from it (issue #1090): two of
+            // three failed, one succeeded, which grades as a partial success.
+            expect(result).toMatchObject({ attempted: 3, succeeded: 1, failed: 2 });
+            expect(exitCodeOf(result)).toBe(2);
             expect(errorLog()).toContain('Failed to process 2 of 3 app(s)');
         });
 
@@ -142,7 +156,10 @@ describe('runOverApps', () => {
                 throw new Error('engine unreachable');
             });
 
-            await expect(runOverApps(['a'], CTX, worker)).resolves.toBe(false);
+            const result = await runOverApps(['a'], CTX, worker);
+
+            expect(result).toMatchObject({ attempted: 1, succeeded: 0, failed: 1 });
+            expect(exitCodeOf(result)).toBe(1);
         });
     });
 
@@ -180,9 +197,12 @@ describe('runOverApps', () => {
         });
 
         test('reports failure, not a vacuous success', async () => {
-            // An empty selection resolves to false: the operator asked for apps and got
-            // none, which must not be reported as a clean run.
-            await expect(runOverApps([], CTX, jest.fn())).resolves.toBe(false);
+            // An empty selection comes back with nothing attempted: the operator asked for
+            // apps and got none, which grades as a run that did not start - exit 1, never 0.
+            const result = await runOverApps([], CTX, jest.fn());
+
+            expect(result).toMatchObject({ selected: 0, attempted: 0 });
+            expect(exitCodeOf(result)).toBe(1);
         });
     });
 
@@ -199,7 +219,7 @@ describe('runOverApps', () => {
 
         const result = await runOverApps(['a'], CTX, worker);
 
-        expect(result).toBe(false);
+        expect(result.failed).toBe(1);
         expect(errorLog()).toContain('just a string');
     });
 });
@@ -270,17 +290,19 @@ describe('runOverApps when the run is interrupted (issue #1107)', () => {
 
         const result = await runOverApps(['a', 'b', 'c'], CTX, worker);
 
-        expect(result).toBe(false);
+        expect(result).toMatchObject({ failed: 1, interrupted: true });
         expect(errorLog()).toContain('Failed to process app a');
     });
 
-    test('an interrupted run with nothing failing still returns true here', async () => {
-        // runOverAppsWithReport overrides this - the verdict a stopped run
-        // reports is not this loop's job. Pinned so a future change to either
-        // side has to look at the other.
+    test('an interrupted run with nothing failing says so, and grades as interrupted', async () => {
+        // The loop counted no failure - it stopped at a boundary - so the
+        // interruption has to travel with the counts, or the run would exit 0.
         const worker = jest.fn(async () => markInterrupted('SIGINT'));
 
-        await expect(runOverApps(['a', 'b'], CTX, worker)).resolves.toBe(true);
+        const result = await runOverApps(['a', 'b'], CTX, worker);
+
+        expect(result).toMatchObject({ attempted: 1, failed: 0, interrupted: true });
+        expect(exitCodeOf(result)).toBe(130);
     });
 });
 
@@ -304,9 +326,13 @@ describe('runOverApps when a failure makes going on unsafe (issue #1209)', () =>
             }
         });
 
-        await expect(runOverApps(['a', 'b', 'c', 'd'], CTX, worker)).resolves.toBe(false);
+        const result = await runOverApps(['a', 'b', 'c', 'd'], CTX, worker);
 
         expect(worker.mock.calls.map(([appId]) => appId)).toEqual(['a', 'b']);
+        // App a succeeded, yet the run exits 1: it stopped itself, and an app may be
+        // left with the wrong owner (issue #1090).
+        expect(result).toMatchObject({ attempted: 2, succeeded: 1, failed: 1, stopped: true });
+        expect(exitCodeOf(result)).toBe(1);
     });
 
     test('counts the app as failed and says why the rest were not started', async () => {

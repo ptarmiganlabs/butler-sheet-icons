@@ -37,6 +37,16 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 const { runOverAppsWithReport } = await import('../run-report.js');
 const { getLoggingLevel, setLoggingLevel } = await import('../../../globals.js');
 const { emitRunVerdictOnce, addAppToReport } = await import('../run-report.js');
+const { gradeRun } = await import('../run-outcome.js');
+
+/**
+ * The exit code a run outcome grades to (issue #1090).
+ *
+ * @param {object} outcome - From `runOverAppsWithReport`.
+ *
+ * @returns {number} The exit code.
+ */
+const exitCodeOf = (outcome) => gradeRun(outcome).exitCode;
 const { markInterrupted, resetInterruptState, hasInterruptibleWork } =
     await import('../interrupt.js');
 const { installSignalHandlers, resetSignalHandlerState } = await import('../signal-handlers.js');
@@ -157,7 +167,7 @@ describe('runOverAppsWithReport - rows the build contributes (issue #1232)', () 
 
         const result = await runOverAppsWithReport(runArgs());
 
-        expect(result).toBe(true);
+        expect(exitCodeOf(result)).toBe(0);
         expect(timeline).toContain('PROCESS app-2');
         const { logger } = await import('../../../globals.js');
         expect(logger.warn.mock.calls.some(([line]) => line.includes('cannot describe that'))).toBe(
@@ -200,7 +210,7 @@ describe('runOverAppsWithReport - the verdict', () => {
     test('a clean real run closes with RESULT ok after the last app', async () => {
         const result = await runOverAppsWithReport(runArgs());
 
-        expect(result).toBe(true);
+        expect(exitCodeOf(result)).toBe(0);
         const verdictIndex = timeline.findIndex((entry) => entry === 'LOG RESULT  ok');
         const lastProcess = timeline.map((e) => e.startsWith('PROCESS')).lastIndexOf(true);
         expect(verdictIndex).toBeGreaterThan(lastProcess);
@@ -219,7 +229,9 @@ describe('runOverAppsWithReport - the verdict', () => {
 
         const result = await runOverAppsWithReport(args);
 
-        expect(result).toBe(false);
+        // One of two apps failed: partial success, exit code 2 (issue #1090).
+        expect(exitCodeOf(result)).toBe(2);
+        expect(result).toMatchObject({ attempted: 2, succeeded: 1, failed: 1 });
         expect(timeline).toContain('LOG RESULT  FAILED');
         expect(timeline).toContain('LOG   apps          1 ok, 1 failed');
     });
@@ -229,7 +241,9 @@ describe('runOverAppsWithReport - the verdict', () => {
             runArgs({ appIds: [], namedAppIds: [], selectorAppIds: [] })
         );
 
-        expect(result).toBe(false);
+        // Nothing selected, so nothing started: exit code 1 (issue #1090).
+        expect(exitCodeOf(result)).toBe(1);
+        expect(result).toMatchObject({ selected: 0, attempted: 0 });
         expect(timeline).toContain('LOG RESULT  FAILED');
         expect(timeline).toContain('LOG   apps          0 selected - nothing was done');
     });
@@ -256,7 +270,8 @@ describe('runOverAppsWithReport - the verdict', () => {
             })
         );
 
-        expect(result).toBe(false);
+        // A dry run is graded on its planning: one of two apps planned (issue #1090).
+        expect(exitCodeOf(result)).toBe(2);
         expect(timeline.some((entry) => entry.includes('could not be fully planned'))).toBe(true);
         expect(
             timeline.some((entry) => entry.includes('Fix the errors above before applying'))
@@ -335,9 +350,12 @@ describe('runOverAppsWithReport - an interrupted run (issue #1107)', () => {
         // its job.
         const processApp = jest.fn(async () => markInterrupted('SIGINT'));
 
-        await expect(
-            runOverAppsWithReport(runArgs({ appIds: ['app-1', 'app-2'], processApp }))
-        ).resolves.toBe(false);
+        const result = await runOverAppsWithReport(
+            runArgs({ appIds: ['app-1', 'app-2'], processApp })
+        );
+
+        expect(result.interrupted).toBe(true);
+        expect(exitCodeOf(result)).toBe(130);
     });
 
     test('the app in flight is recorded as interrupted, not failed', async () => {
@@ -508,7 +526,9 @@ describe('runOverAppsWithReport - --change-app-owner (issue #1209)', () => {
             })
         );
 
-        expect(result).toBe(false);
+        // A run that stopped itself exits 1, whatever came before (issue #1090).
+        expect(exitCodeOf(result)).toBe(1);
+        expect(result.stopped).toBe(true);
         expect(processApp).toHaveBeenCalledTimes(1);
 
         const log = timeline.join('\n');
@@ -531,7 +551,8 @@ describe('runOverAppsWithReport - --change-app-owner (issue #1209)', () => {
             })
         );
 
-        expect(result).toBe(false);
+        expect(exitCodeOf(result)).toBe(1);
+        expect(result.stopped).toBe(true);
         expect(processApp).toHaveBeenCalledTimes(1);
 
         const log = timeline.join('\n');
@@ -549,7 +570,7 @@ describe('runOverAppsWithReport - --change-app-owner (issue #1209)', () => {
             runArgs({ processApp: processWithOwner(fakeObjectOwners()) })
         );
 
-        expect(result).toBe(true);
+        expect(exitCodeOf(result)).toBe(0);
         expect(timeline.join('\n')).toContain(
             'app owner     2 changed and restored, 2 object(s) given back to ACME\\joe'
         );
@@ -583,7 +604,7 @@ describe('runOverAppsWithReport - --change-app-owner (issue #1209)', () => {
             runArgs({ processApp: processWithOwner(fakeOwners()) })
         );
 
-        expect(result).toBe(true);
+        expect(exitCodeOf(result)).toBe(0);
 
         const log = timeline.join('\n');
         expect(log).toContain('RESULT  ok');

@@ -35,6 +35,7 @@ import {
     endInterruptibleRun,
 } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
+import { createRunOutcome } from './run-outcome.js';
 
 /**
  * The run report: one object holding what a run resolved and decided, read by
@@ -1162,7 +1163,9 @@ export const emitRunVerdictOnce = () => {
  * @param {(appId: string, report: object) => Promise<void>} run.planApp - The per-app planner.
  * @param {(appId: string, report: object) => Promise<unknown>} run.processApp - The per-app processor.
  *
- * @returns {Promise<boolean>} The verdict from the app loop.
+ * @returns {Promise<Readonly<object>>} The run outcome from the app loop (`run-outcome.js`):
+ *     the counts `runCommand` grades into an exit code, with `interrupted` read once more after
+ *     the verdict has rendered, since a signal can land while it does.
  */
 export const runOverAppsWithReport = async ({
     command,
@@ -1364,7 +1367,10 @@ export const runOverAppsWithReport = async ({
         // a verdict cannot describe the same run differently.
         stampInterruptOutcome(report, totalApps);
     } else {
-        report.succeeded = result;
+        // The verdict block's own pass/fail, unchanged by issue #1090: every selected app
+        // processed without a failure. The finer grading - some apps failed, or none did - is
+        // `gradeRun`'s, from the counts returned below.
+        report.succeeded = result.selected > 0 && result.failed === 0;
 
         // A run the loop stopped on purpose (issue #1209) left apps unstarted
         // just as an interrupt does, and the verdict says how many the same way.
@@ -1396,5 +1402,9 @@ export const runOverAppsWithReport = async ({
         emitRunVerdictOnce();
     }
 
-    return isInterrupted() ? false : result;
+    // Read again rather than trusted from the loop: a signal can arrive while the verdict above
+    // renders, and a run stopped then must still grade as interrupted, not exit 0.
+    return isInterrupted() && !result.interrupted
+        ? createRunOutcome({ ...result, interrupted: true })
+        : result;
 };

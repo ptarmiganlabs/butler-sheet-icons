@@ -33,6 +33,7 @@ jest.unstable_mockModule('../../util/redact-secrets.js', () => ({
 }));
 
 const { logger } = await import('../../../globals.js');
+const { resultExitCode } = await import('../../util/run-outcome.js');
 const { qseowCreateThumbnails } = await import('../qseow-create-thumbnails.js');
 
 describe('qseow-create-thumbnails.js — no app selection', () => {
@@ -60,7 +61,7 @@ describe('qseow-create-thumbnails.js — no app selection', () => {
             {}
         );
 
-        expect(result).toBe(false);
+        expect(resultExitCode(result)).toBe(1);
 
         const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
         expect(errors).toContain('No apps to process');

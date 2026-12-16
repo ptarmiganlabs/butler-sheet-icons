@@ -8,6 +8,7 @@ import { answersToOptions } from './to-cli-options.js';
 import { formatCommandLine, formatSecretEnvVars } from './render-command-line.js';
 import { defaultRuntime } from './prompt-runtime.js';
 import { isInterrupted } from '../util/interrupt.js';
+import { isRunOutcome, resultExitCode } from '../util/run-outcome.js';
 import { buildTheme } from './theme.js';
 import { getSymbols } from './symbols.js';
 import { loadWizard } from './registry.js';
@@ -101,8 +102,9 @@ const review = async ({ path, specs, answers, runtime, theme, symbols }) => {
  * @param {object} [args.runtime] - Prompt runtime. Injectable for tests.
  * @param {string} [args.cwd] - Directory a saved `.env` is written to. Injectable for tests.
  *
- * @returns {Promise<boolean>} `true` when the command ran and succeeded, when the user cancelled, or
- *     when the wizard's `precheck` declined to start.
+ * @returns {Promise<boolean|object>} `true` when the command ran and succeeded, when the user
+ *     cancelled, or when the wizard's `precheck` declined to start. A run over apps returns its run
+ *     outcome instead (`run-outcome.js`, issue #1090), for `runCommand` to grade into the exit code.
  */
 export const runInteractive = async ({
     path,
@@ -468,9 +470,15 @@ export const runInteractive = async ({
 
         // Prompting is over, so winston owns the terminal again from here.
         const result = await wizard.run(options);
-        const ok = result !== false;
 
-        // An interrupted run returns false so the exit code is right, but it
+        // A run over apps returns its counts, not a boolean (issue #1090). Judged here only for
+        // the closing line - "Done" only when every app was processed - and handed back intact
+        // below, so `runCommand` grades the exit code from the same counts as on a command line.
+        // An outcome is never `false`, so the old `result !== false` would read a run with failed
+        // apps as a success, and returning a boolean would lose the partial-success code.
+        const ok = resultExitCode(result) === 0;
+
+        // An interrupted run never grades as a success, but it
         // did not fail (issue #1107). Saying so here would sit directly under
         // a verdict that just went out of its way to print INTERRUPTED rather
         // than FAILED, and send the operator hunting for broken apps that do
@@ -486,6 +494,6 @@ export const runInteractive = async ({
 
         runtime.write(`\n${line}\n`);
 
-        return ok;
+        return isRunOutcome(result) ? result : ok;
     }
 };

@@ -4,6 +4,7 @@ import 'dotenv/config';
 import { qseowCreateThumbnails } from '../qseow-create-thumbnails.js';
 import { assertEnv, getTestTimeout } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
+import { resultExitCode } from '../../util/run-outcome.js';
 
 const defaultTestTimeout = getTestTimeout(process.env);
 
@@ -74,7 +75,7 @@ test(
         });
 
         const data = await qseowCreateThumbnails(options);
-        expect(data).toBe(false);
+        expect(resultExitCode(data)).toBe(1);
     },
     defaultTestTimeout
 );

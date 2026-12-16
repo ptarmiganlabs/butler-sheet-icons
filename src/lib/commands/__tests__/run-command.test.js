@@ -17,6 +17,7 @@ jest.unstable_mockModule('../../util/run-live.js', () => ({ restoreLiveTerminal 
 
 const { runCommand } = await import('../run-command.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
+const { createRunOutcome } = await import('../../util/run-outcome.js');
 
 /**
  * The exit code the process had before this suite ran, so a test that sets it
@@ -109,5 +110,56 @@ describe('runCommand when the run is interrupted (issue #1107)', () => {
         });
 
         expect(restoreLiveTerminal).toHaveBeenCalled();
+    });
+});
+
+describe('runCommand grading a run outcome (issue #1090)', () => {
+    const outcome = (counts) => async () => createRunOutcome(counts);
+
+    test('every app processed: exit code untouched, true returned', async () => {
+        await expect(
+            runCommand('TEST', outcome({ selected: 2, attempted: 2, failed: 0 }))
+        ).resolves.toBe(true);
+
+        expect(process.exitCode).toBeUndefined();
+    });
+
+    test('some apps failed: exit 2, and the count is not collapsed on the way', async () => {
+        await expect(
+            runCommand('TEST', outcome({ selected: 50, attempted: 50, failed: 1 }))
+        ).resolves.toBe(false);
+
+        expect(process.exitCode).toBe(2);
+    });
+
+    test('every app failed: exit 1', async () => {
+        await runCommand('TEST', outcome({ selected: 3, attempted: 3, failed: 3 }));
+
+        expect(process.exitCode).toBe(1);
+    });
+
+    test('no app started: exit 1', async () => {
+        await runCommand('TEST', outcome({ selected: 0, attempted: 0, failed: 0 }));
+
+        expect(process.exitCode).toBe(1);
+    });
+
+    test('an interrupted run still exits with the signal code', async () => {
+        await runCommand('TEST', async () => {
+            markInterrupted('SIGTERM');
+            return createRunOutcome({ selected: 3, attempted: 1, failed: 0, interrupted: true });
+        });
+
+        expect(process.exitCode).toBe(143);
+    });
+
+    test('a signal after the outcome was graded still wins', async () => {
+        await runCommand('TEST', async () => {
+            const result = createRunOutcome({ selected: 2, attempted: 2, failed: 1 });
+            markInterrupted('SIGINT');
+            return result;
+        });
+
+        expect(process.exitCode).toBe(130);
     });
 });

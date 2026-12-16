@@ -304,7 +304,10 @@ const planRemoveSheetIconsCloudApp = async (appId, saasInstance, options, report
  * @param {string} options.collectionid - The ID of the collection containing apps to process.
  * @param {string} options.loglevel - The level of logging to output. Valid values are 'error', 'warn', 'info', 'verbose', 'debug', 'silly'.
  *
- * @returns {Promise<boolean>} Resolves to `true` if thumbnails were removed successfully, `false` otherwise.
+ * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
+ *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
+ *     `false` when the run stopped before its first app - invalid options, a failed connection
+ *     test, an unreachable tenant.
  */
 export const qscloudRemoveSheetIcons = async (options) => {
     try {

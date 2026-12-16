@@ -143,6 +143,7 @@ let IMAGE_TRANSFORM_CONTEXT_KEYS;
 let markInterrupted;
 let resetInterruptState;
 let runOverAppsWithReport;
+let resultExitCode;
 let puppeteer;
 let enigma;
 let logger;
@@ -183,6 +184,7 @@ beforeAll(async () => {
     ({ IMAGE_TRANSFORM_CONTEXT_KEYS } = await import('../../extensions/apply.js'));
     ({ markInterrupted, resetInterruptState } = await import('../../util/interrupt.js'));
     ({ runOverAppsWithReport } = await import('../../util/run-report.js'));
+    ({ resultExitCode } = await import('../../util/run-outcome.js'));
 });
 
 describe('process-cloud-app.js — puppeteer launch and click options', () => {
@@ -1734,7 +1736,11 @@ describe('process-cloud-app.js — an interrupt inside the sheet loop (#1210)', 
         const saasInstance = setupTwoSheets();
         takeSheetScreenshot.mockImplementation(capture);
 
-        await expect(runApp(saasInstance)).resolves.toBe(false);
+        // Graded as an interrupted run (issue #1090): the signal's own code, with the app counted
+        // as abandoned rather than failed.
+        const result = await runApp(saasInstance);
+        expect(resultExitCode(result)).toBe(130);
+        expect(result).toMatchObject({ interrupted: true, failed: 0, abandoned: 1 });
 
         // The verdict's `apps` line - the plan block has one of its own.
         const verdict = logger.info.mock.calls

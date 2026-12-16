@@ -16,6 +16,7 @@ import {
 } from '../../test-helpers/sheet-icon-state.js';
 import { assertEnv, getTestTimeout } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
+import { resultExitCode } from '../../util/run-outcome.js';
 
 /**
  * `qseow remove-sheet-icons` against a live QSEoW server.
@@ -223,7 +224,7 @@ test(
             console.log(
                 'No sheet in the selected app(s) carries an icon. Creating thumbnails first, so the removal has something to remove.'
             );
-            expect(await qseowCreateThumbnails(options)).toBe(true);
+            expect(resultExitCode(await qseowCreateThumbnails(options))).toBe(0);
             iconsBefore = await readIconState();
         }
 
@@ -236,7 +237,7 @@ test(
         // makes the same per-sheet engine reads the real run makes, which is exactly the shape
         // that could start writing without anyone noticing. Costs seconds: no browser, no upload.
         // ---------------------------------------------------------------------------------
-        expect(await qseowRemoveSheetIcons({ ...options, dryRun: true })).toBe(true);
+        expect(resultExitCode(await qseowRemoveSheetIcons({ ...options, dryRun: true }))).toBe(0);
 
         expect(await readSheetModifiedDates(qrsInteractInstance)).toEqual(datesBefore);
 
@@ -250,7 +251,7 @@ test(
         // ---------------------------------------------------------------------------------
         // Act 1: remove the icons.
         // ---------------------------------------------------------------------------------
-        expect(await qseowRemoveSheetIcons(options)).toBe(true);
+        expect(resultExitCode(await qseowRemoveSheetIcons(options))).toBe(0);
 
         const iconsAfterRemoval = await readIconState();
         const datesAfterRemoval = await readSheetModifiedDates(qrsInteractInstance);
@@ -276,7 +277,7 @@ test(
         // ---------------------------------------------------------------------------------
         // Act 2: remove again. Issue #1113 - a second removal must write nothing and not save.
         // ---------------------------------------------------------------------------------
-        expect(await qseowRemoveSheetIcons(options)).toBe(true);
+        expect(resultExitCode(await qseowRemoveSheetIcons(options))).toBe(0);
 
         // Not "no icons", which was already true before this run and would pass either way: the
         // question is whether anything was written, and QRS answers it. The control case above
@@ -286,7 +287,7 @@ test(
         // ---------------------------------------------------------------------------------
         // Restore, and close the round trip: the icons an administrator removed can be put back.
         // ---------------------------------------------------------------------------------
-        expect(await qseowCreateThumbnails(options)).toBe(true);
+        expect(resultExitCode(await qseowCreateThumbnails(options))).toBe(0);
 
         const iconsRestored = await readIconState();
 

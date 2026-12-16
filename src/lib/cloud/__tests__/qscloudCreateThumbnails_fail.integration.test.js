@@ -4,6 +4,7 @@ import 'dotenv/config';
 import { qscloudCreateThumbnails } from '../cloud-create-thumbnails.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
+import { resultExitCode } from '../../util/run-outcome.js';
 
 // Failure paths for Qlik Sense Cloud. QSEoW has had a failure integration test since early on
 // (a non-existing content library) while Cloud had only a success test, so a Cloud run that
@@ -66,7 +67,7 @@ describe('qs cloud create sheet thumbnails - failure paths', () => {
                 })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -84,7 +85,7 @@ describe('qs cloud create sheet thumbnails - failure paths', () => {
                 })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -102,7 +103,7 @@ describe('qs cloud create sheet thumbnails - failure paths', () => {
                 buildOptions({ appid: ['00000000-0000-0000-0000-000000000000'] })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -118,7 +119,7 @@ describe('qs cloud create sheet thumbnails - failure paths', () => {
                 buildOptions({ collectionid: '000000000000000000000000' })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
@@ -137,7 +138,7 @@ describe('qs cloud create sheet thumbnails - failure paths', () => {
                 })
             );
 
-            expect(result).toBe(false);
+            expect(resultExitCode(result)).toBe(1);
         },
         defaultTestTimeout
     );
