@@ -14,7 +14,8 @@
  *   - **The flag.** Whether a signal has arrived, and which one. The two app
  *     loops read it at their boundaries to stop starting new work, and the
  *     report reads it to record an abandoned app as interrupted rather than
- *     failed.
+ *     failed. A stop requested on standard input (`--stop-on-stdin`, issue
+ *     #1258) sets the same flag, with no signal: its source says which.
  *   - **An `AbortController`.** `sleep()` in `globals.js` binds to its signal,
  *     so a pending `--pagewait` rejects the moment the flag is set instead of
  *     running out its clock. Without this, shutdown waits for whatever the
@@ -70,12 +71,33 @@ export const INTERRUPT_EXIT_CODES = Object.freeze({
 /** Used when the signal name is not one of the two above. */
 const DEFAULT_INTERRUPT_EXIT_CODE = 130;
 
+/**
+ * What stopped the run: a signal, or a stop requested on standard input with `--stop-on-stdin`
+ * (issue #1258). The second exists for Windows, where a parent process cannot send a signal:
+ * Node's `subprocess.kill()` there ends the process outright, whatever signal it names.
+ */
+export const INTERRUPT_SOURCES = Object.freeze({
+    SIGNAL: 'signal',
+    STDIN: 'stdin',
+});
+
+/**
+ * The exit code for a stop requested on standard input: SIGTERM's 143, set here rather than
+ * reached through the default, which is Ctrl-C's 130. A parent asking a run to stop is what
+ * SIGTERM means - `docker stop`, a service shutting down - and a parent that sends SIGTERM on
+ * Linux and `stop` on Windows then sees one code for one request.
+ */
+export const STDIN_STOP_EXIT_CODE = INTERRUPT_EXIT_CODES.SIGTERM;
+
 // ---------------------------------------------------------------------------
 // Module-level state
 // ---------------------------------------------------------------------------
 
-/** The signal that interrupted the run, or null while it has not been. */
+/** The signal that interrupted the run, or null: not interrupted, or stopped on standard input. */
 let interruptingSignal = null;
+
+/** What interrupted the run, from {@link INTERRUPT_SOURCES}, or null while nothing has. */
+let interruptingSource = null;
 
 /**
  * Aborted when the first signal arrives. Recreated by `resetInterruptState()`
@@ -106,24 +128,28 @@ let openRuns = 0;
 // ---------------------------------------------------------------------------
 
 /**
- * Records that a signal arrived, and aborts everything bound to the shared
- * controller.
+ * Records that a signal arrived, or that a stop was requested on standard
+ * input, and aborts everything bound to the shared controller.
  *
  * Idempotent: the first signal owns the shutdown, and a second one must not
  * re-abort or overwrite which signal is being reported. `signal-handlers.js`
  * checks {@link isInterrupted} before calling this and takes the force-exit
  * path instead, so the guard here is a backstop rather than the mechanism.
  *
- * @param {string} signal - The signal name, e.g. `'SIGINT'`.
+ * @param {string|null} signal - The signal name, e.g. `'SIGINT'`; null for a stop on standard
+ *     input, which is no signal.
+ * @param {string} [source] - What stopped the run, from {@link INTERRUPT_SOURCES}. A signal by
+ *     default.
  *
  * @returns {boolean} `true` if this call was the one that set the flag.
  */
-export const markInterrupted = (signal) => {
-    if (interruptingSignal !== null) {
+export const markInterrupted = (signal, source = INTERRUPT_SOURCES.SIGNAL) => {
+    if (interruptingSource !== null) {
         return false;
     }
 
-    interruptingSignal = signal;
+    interruptingSignal = signal ?? null;
+    interruptingSource = source;
 
     try {
         controller.abort();
@@ -137,26 +163,42 @@ export const markInterrupted = (signal) => {
 };
 
 /**
- * Whether a signal has arrived. Read at every loop boundary and by the report.
+ * Whether a signal has arrived, or a stop was requested on standard input. Read at every loop
+ * boundary and by the report.
  *
  * @returns {boolean} `true` once the run has been interrupted.
  */
-export const isInterrupted = () => interruptingSignal !== null;
+export const isInterrupted = () => interruptingSource !== null;
 
 /**
  * The signal that interrupted the run.
  *
- * @returns {string|null} The signal name, or null if the run was not interrupted.
+ * @returns {string|null} The signal name, or null if the run was not interrupted, or was stopped
+ *     on standard input.
  */
 export const interruptSignal = () => interruptingSignal;
 
 /**
- * The exit code for the signal that interrupted the run.
+ * What interrupted the run.
  *
- * @returns {number} 130 for SIGINT, 143 for SIGTERM, 130 for anything else.
+ * @returns {string|null} A word from {@link INTERRUPT_SOURCES}, or null if the run was not
+ *     interrupted.
  */
-export const interruptExitCode = () =>
-    INTERRUPT_EXIT_CODES[interruptingSignal] ?? DEFAULT_INTERRUPT_EXIT_CODE;
+export const interruptSource = () => interruptingSource;
+
+/**
+ * The exit code for what interrupted the run.
+ *
+ * @returns {number} 130 for SIGINT, 143 for SIGTERM, 129 for SIGHUP, 143 for a stop on standard
+ *     input, 130 for anything else.
+ */
+export const interruptExitCode = () => {
+    if (interruptingSource === INTERRUPT_SOURCES.STDIN) {
+        return STDIN_STOP_EXIT_CODE;
+    }
+
+    return INTERRUPT_EXIT_CODES[interruptingSignal] ?? DEFAULT_INTERRUPT_EXIT_CODE;
+};
 
 /**
  * The `AbortSignal` that fires when the run is interrupted.
@@ -289,6 +331,7 @@ export const hasInterruptibleWork = () => openRuns > 0;
  */
 export const resetInterruptState = () => {
     interruptingSignal = null;
+    interruptingSource = null;
     controller = new AbortController();
     actions.clear();
     openRuns = 0;

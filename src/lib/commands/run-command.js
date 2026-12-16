@@ -4,6 +4,7 @@ import { restoreLiveTerminal } from '../util/run-live.js';
 import { isInterrupted, interruptExitCode } from '../util/interrupt.js';
 import { gradeRun, isRunOutcome, RUN_OUTCOMES } from '../util/run-outcome.js';
 import { emitJsonRunReportOnce, noteJsonRunError } from '../util/run-report-json.js';
+import { releaseStdinStop } from '../util/stdin-stop.js';
 
 /**
  * Runs a command implementation on behalf of a Commander action handler, and makes its
@@ -82,6 +83,12 @@ export const runCommand = async (logPrefix, run, onError) => {
 
         return false;
     } finally {
+        // First: the run is over, so `--stop-on-stdin` stops reading standard input (issue
+        // #1258). Left open, the pipe would keep the process alive until the parent closed it,
+        // and the close would then count as a stop - a run that did its job would exit 143. A
+        // no-op unless the option started a reader.
+        releaseStdinStop();
+
         // The completion half of the live view's terminal-restore hook
         // (issue #1075): whatever the command did or threw, the cursor and
         // the console transport are back before control returns to the

@@ -31,6 +31,7 @@ import { measureImageFiles } from './image-dir.js';
 import {
     isInterrupted,
     interruptSignal,
+    interruptSource,
     beginInterruptibleRun,
     endInterruptibleRun,
 } from './interrupt.js';
@@ -1098,7 +1099,9 @@ const stampInterruptOutcome = (report, totalApps) => {
         markAppInterrupted(report, inFlightAppId);
     }
 
-    report.interrupted = { signal: interruptSignal() };
+    // The source says what stopped the run when it was no signal: a stop on standard input
+    // (`--stop-on-stdin`, issue #1258) has a null signal.
+    report.interrupted = { signal: interruptSignal(), source: interruptSource() };
     report.appsNotStarted = Math.max(0, (totalApps ?? report.apps.length) - report.apps.length);
 
     // Not a success whatever the loop counted: it broke off before reaching

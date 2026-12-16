@@ -3,6 +3,7 @@ import { fromOption, validateEntries } from './validators.js';
 import { isInteractiveOption } from './interactive-option.js';
 import { isDryRunOption } from '../commands/dry-run-option.js';
 import { isRunOutputFormatOption } from '../commands/run-output-format-option.js';
+import { isStopOnStdinOption } from '../commands/helpers.js';
 
 const SECRET_KEYS = new Set(BSI_SECRET_KEYS.map((key) => key.toLowerCase()));
 
@@ -240,6 +241,9 @@ export const specsFromCommand = (command, { env = process.env } = {}) => {
         // command line refuses `-i` with `json` outright. Only the run commands' option:
         // `list-collections` keeps its own --outputformat question.
         .filter((option) => !isRunOutputFormatOption(option))
+        // Nor is --stop-on-stdin (issue #1258): the wizard reads its answers from standard input,
+        // where the stop line would go, and the command line refuses the two together.
+        .filter((option) => !isStopOnStdinOption(option))
         .map((option) => specFromOption(option, { env }));
     const seen = new Set();
 
