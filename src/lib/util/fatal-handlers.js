@@ -97,8 +97,11 @@
  * same path, but silences nothing: it is guessing which stream broke, and the
  * stream's own listener silences the right one at its next write. The exit
  * code stays non-zero either way, so a misattributed socket failure still
- * fails a scheduled task. Once a stop is under way, a later broken pipe from
- * either path no longer cuts the shutdown short.
+ * fails a scheduled task. That is also why, once the JSON report is out, only
+ * a stream's own listener is let go quietly: the backstop's guess then exits
+ * 141 at once rather than with the report's code, which may be 0, and there
+ * is nothing left to cut short. Before that, once a stop is under way, a later
+ * broken pipe from either path no longer cuts the shutdown short.
  */
 
 import { logger as defaultLogger } from '../../globals.js';
@@ -378,11 +381,15 @@ export const silenceConsoleLogOn = (stream, logger = defaultLogger) => {
  *
  * A JSON run whose report is already out is left alone: it has said on stdout how it ended, and a
  * log closed after that must not make the process exit with a code the report does not state.
+ * That holds only for a stream its own listener named. A broken pipe from the `uncaughtException`
+ * backstop names none and may not be a log at all, so it is not taken, and the process exits 141
+ * rather than with a report's 0.
  * In a text run the log is the output, so losing its reader still means 141 (issue #1019).
  *
  * Never throws: the caller's fallback is to exit, which must stay reachable.
  *
- * @param {import('node:stream').Writable} stream - The stream whose reader went away.
+ * @param {import('node:stream').Writable|undefined} stream - The stream whose reader went away,
+ *     or undefined when the `uncaughtException` backstop cannot tell which.
  * @param {object} [deps] - Overrides for tests.
  * @param {() => boolean} [deps.requestStop] - Stops the run; true when it is being stopped.
  *     Defaults to {@link requestStopFromClosedOutput}.
@@ -397,6 +404,13 @@ export const stopRunForClosedOutput = (
 ) => {
     try {
         if (isJsonRunReportOut()) {
+            // Only a stream its own listener named. A broken pipe the backstop cannot place might
+            // be a socket failure, and letting it go would exit with the report's code - 0 for a
+            // run that did its job. So it exits 141, even though the report states another code.
+            if (stream === undefined) {
+                return false;
+            }
+
             // Taken whatever the silencing does: exiting 141 here would contradict the report.
             try {
                 silenceLogOn(stream);

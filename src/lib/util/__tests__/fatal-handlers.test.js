@@ -1060,6 +1060,7 @@ describe('inside a run, a closed output stops it cleanly (issue #1275)', () => {
 describe('the uncaughtException backstop, inside a run (issue #1275)', () => {
     afterEach(() => {
         resetInterruptState();
+        resetJsonRun();
     });
 
     test('hands its broken pipe to the run too, naming no stream', async () => {
@@ -1119,6 +1120,35 @@ describe('the uncaughtException backstop, inside a run (issue #1275)', () => {
         target.emit('uncaughtException', brokenPipeError());
         await flush();
 
+        expect(exit).not.toHaveBeenCalled();
+    });
+
+    test('after a JSON report that says 0, its broken pipe still exits 141, not 0', async () => {
+        // The guess may be a socket failure, and the exit code must stay non-zero.
+        install({
+            onClosedOutput: (stream) => stopRunForClosedOutput(stream, { requestStop: () => true }),
+        });
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: () => {} });
+        emitJsonRunReportOnce({ exitCode: 0 });
+
+        target.emit('uncaughtException', brokenPipeError());
+        await flush();
+
+        expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+    });
+
+    test('while a closed stderr after that report is still let go, keeping its code', async () => {
+        const onClosedOutput = jest.fn((stream) =>
+            stopRunForClosedOutput(stream, { requestStop: () => true, silenceLogOn: () => {} })
+        );
+        install({ onClosedOutput });
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: () => {} });
+        emitJsonRunReportOnce({ exitCode: 0 });
+
+        stderr.emit('error', brokenPipeError());
+        await flush();
+
+        expect(onClosedOutput).toHaveBeenCalledWith(stderr);
         expect(exit).not.toHaveBeenCalled();
     });
 });
@@ -1188,6 +1218,18 @@ describe('stopRunForClosedOutput (issue #1275)', () => {
 
         expect(requestStop).not.toHaveBeenCalled();
         expect(silenceLogOn).toHaveBeenCalledWith(stream);
+    });
+
+    test('but once the report is out, a broken pipe the backstop cannot place is not taken', () => {
+        // It may be a socket, not a log: let go, the process would exit with the report's 0.
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: () => {} });
+        beginInterruptibleRun();
+        emitJsonRunReportOnce({ exitCode: 0 });
+
+        expect(stopRunForClosedOutput(undefined, { requestStop, silenceLogOn })).toBe(false);
+
+        expect(requestStop).not.toHaveBeenCalled();
+        expect(silenceLogOn).not.toHaveBeenCalled();
     });
 
     test('no handlers to stop through: not taken', () => {
