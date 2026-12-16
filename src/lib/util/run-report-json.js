@@ -54,8 +54,9 @@ import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
  * crashes (`fatal-handlers.js` emits, with `outcome: "failed"` and exit code 1, beside the crash
  * dump). All of them call {@link emitJsonRunReportOnce}, and only the first one writes. The one
  * way out with no report is a command line Commander refused before any of this ran: exit code 1
- * with an empty stdout means that, and only that. A reader that has gone away (exit 141) gets
- * nothing either, but then there is no one left to read it.
+ * with an empty stdout means that, and only that. A reader that has gone away gets nothing either,
+ * but then there is no one left to read it: the run goes on without stdout and exits with its own
+ * code (see {@link noteJsonStdoutClosed}), where a text run exits with 141.
  *
  * ## State
  *
@@ -105,10 +106,12 @@ const TOOL_NAME = 'butler-sheet-icons';
  * The JSON run in progress, or null when this process is not producing one.
  *
  * `emitted` is set once the report line has been written (or given up on): nothing goes to stdout
- * after it. `buildWarned` is set once a progress line could not be built and that was said on stderr.
+ * after it. `stdoutClosed` is set when the reader of stdout has gone away (see
+ * {@link noteJsonStdoutClosed}): the run goes on, writing nothing more to stdout.
+ * `buildWarned` is set once a progress line could not be built and that was said on stderr.
  *
  * @type {{command: string, dryRun: boolean, toolVersion: string|null, startedAt: number,
- *     report: object|null, error: unknown, emitted: boolean,
+ *     report: object|null, error: unknown, emitted: boolean, stdoutClosed: boolean,
  *     buildWarned: boolean, write: (text: string) => unknown}|null}
  */
 let jsonRun = null;
@@ -145,6 +148,7 @@ export const beginJsonRun = ({
         report: null,
         error: null,
         emitted: false,
+        stdoutClosed: false,
         buildWarned: false,
         write,
     };
@@ -484,17 +488,46 @@ const warnOnStderr = (message) => {
 };
 
 /**
+ * Note that the reader of stdout has gone away, and keep the run going.
+ *
+ * Called by `fatal-handlers.js` when stdout reports a broken pipe. Outside a JSON run that ends the
+ * process with exit code 141 (issue #1019). In a JSON run stdout carries only these lines, so a
+ * reader that stops reading - `| head -n 1`, or a monitor that disconnects - is no reason to stop
+ * the work halfway through an app, or to skip signing out of Qlik Sense. The run finishes, writes
+ * nothing more to stdout, and exits with its own code. It is said once, on stderr, where the log
+ * is.
+ *
+ * @returns {boolean} True when a JSON run took the closed stdout over; false otherwise, so the
+ *     caller ends the process as before.
+ */
+export const noteJsonStdoutClosed = () => {
+    if (!jsonRun) {
+        return false;
+    }
+
+    if (!jsonRun.stdoutClosed) {
+        jsonRun.stdoutClosed = true;
+        warnOnStderr(
+            'standard output was closed by its reader. The run goes on, and its remaining JSON lines, the run report included, are not written.'
+        );
+    }
+
+    return true;
+};
+
+/**
  * Write one line to stdout for the JSON run: redacted, compact, never throwing.
  *
  * Built by the same mappers as the report and redacted the same two ways, so a progress line can
- * carry nothing the report would not. Nothing is written once the report is out (`emitted`).
+ * carry nothing the report would not. Nothing is written once the report is out (`emitted`) or
+ * the reader has gone (`stdoutClosed`).
  *
  * @param {object} line - The line, `type` first.
  *
  * @returns {boolean} True if the line was written.
  */
 const writeJsonLine = (line) => {
-    if (!jsonRun || jsonRun.emitted) {
+    if (!jsonRun || jsonRun.emitted || jsonRun.stdoutClosed) {
         return false;
     }
 
@@ -514,8 +547,8 @@ const writeJsonLine = (line) => {
     try {
         jsonRun.write(text);
     } catch {
-        // A stdout that cannot be written has nobody reading it. The closed-pipe case is
-        // `fatal-handlers.js`'s to report (exit 141), through the stream's own `error` event.
+        // A stdout that cannot be written has nobody reading it; the closed-pipe case reaches
+        // noteJsonStdoutClosed through the stream's own `error` event.
         return false;
     }
 
@@ -632,8 +665,8 @@ export const emitAppDone = (entry) => {
  *
  * Never throws. It is called from `finally` blocks and the signal handler's exit path, where a
  * throw would turn an ordinary end into a crash report; and a stdout that can no longer be
- * written to has nobody reading it. The closed-pipe case is `fatal-handlers.js`'s to report
- * (exit 141), through the stream's own `error` event.
+ * written to has nobody reading it. When the reader has already gone ({@link
+ * noteJsonStdoutClosed}) nothing is written, and the call says so by returning false.
  *
  * @param {object} [end] - How the run ended.
  * @param {number} end.exitCode - The exit code the process will end with.
@@ -658,6 +691,10 @@ export const emitJsonRunReportOnce = ({
     // Set first, so no progress line can follow the report - not even one from code still
     // unwinding after a signal handler wrote it.
     jsonRun.emitted = true;
+
+    if (jsonRun.stdoutClosed) {
+        return false;
+    }
 
     let line;
     try {

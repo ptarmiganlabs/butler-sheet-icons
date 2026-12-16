@@ -7,6 +7,7 @@ import {
     isJsonRun,
     noteJsonRunReport,
     noteJsonRunError,
+    noteJsonStdoutClosed,
     resetJsonRun,
     emitJsonRunReportOnce,
     emitRunStart,
@@ -696,5 +697,48 @@ describe('progress outside a JSON run', () => {
         } finally {
             write.mockRestore();
         }
+    });
+});
+
+describe('a reader that goes away (issue #1257)', () => {
+    let stderr;
+
+    beforeEach(() => {
+        stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    });
+
+    afterEach(() => {
+        stderr.mockRestore();
+    });
+
+    test('outside a JSON run it is not taken over, so the caller exits as before', () => {
+        expect(noteJsonStdoutClosed()).toBe(false);
+        expect(stderr).not.toHaveBeenCalled();
+    });
+
+    test('a JSON run takes it over and says so on stderr once, however often stdout reports it', () => {
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: discard });
+
+        expect(noteJsonStdoutClosed()).toBe(true);
+        expect(noteJsonStdoutClosed()).toBe(true);
+
+        expect(stderr).toHaveBeenCalledTimes(1);
+        expect(String(stderr.mock.calls[0][0])).toContain(
+            'standard output was closed by its reader'
+        );
+    });
+
+    test('nothing more is written to stdout: no progress, and no report', () => {
+        const out = capture();
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: out.write });
+        emitAppStart('app-1', { n: 1, total: 2 });
+        noteJsonStdoutClosed();
+
+        emitAppStart('app-2', { n: 2, total: 2 });
+        expect(emitJsonRunReportOnce({ exitCode: 0, now: T1 })).toBe(false);
+        // Settled, not pending: a later way out does not try again.
+        expect(emitJsonRunReportOnce({ exitCode: 0, now: T1 })).toBe(false);
+
+        expect(out.lines().map((line) => JSON.parse(line).type)).toEqual(['app.start']);
     });
 });

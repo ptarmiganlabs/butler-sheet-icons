@@ -436,19 +436,81 @@ describePosix('an interrupted JSON run (issue #1090)', () => {
     );
 });
 
-describePosix('a reader that goes away early (issue #1019)', () => {
+describePosix('a reader that goes away early (issues #1019 and #1257)', () => {
     test(
-        'closing stdout before the report is written: exit 141, quietly, and no crash dump',
+        'text output: closing stdout ends the run with exit 141, quietly, and no crash dump',
         async () => {
-            // `... --outputformat json | head -c 0`: the reader is gone before the run writes its
-            // one line. Measured through a real shell pipe as well: exit 141 every time.
-            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+            // `... | head -c 0`: the reader of the log is gone before the run writes to it.
+            const result = await runCli([...QSEOW_CREATE, '--appid', 'app-a', 'app-b'], {
                 env: { BSI_FAKE_FAIL_APPS: 'app-b' },
                 drive: (child) => child.stdout.destroy(),
             });
 
             expect(result.code).toBe(141);
             expect(result.stderr).not.toContain('FATAL');
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'JSON output: closing stdout first, the run still does every app and exits with its own code',
+        async () => {
+            // `... --outputformat json | head -c 0`. Stdout carries only the JSON lines, so the run
+            // has no reason to stop: it finishes, says so once on stderr, and exits 2 because
+            // one app of two failed.
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_FAKE_FAIL_APPS: 'app-b' },
+                drive: (child) => child.stdout.destroy(),
+            });
+
+            expect(result.code).toBe(2);
+            expect(result.stderr).toContain('FAKE-APP-END app-a');
+            expect(result.stderr).toContain('FAKE-APP-END app-b');
+            expect(result.stderr.match(/standard output was closed by its reader/g)).toHaveLength(
+                1
+            );
+            expect(result.stderr).not.toContain('FATAL');
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'JSON output: closing stderr, where the log goes, still exits with 141',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a'), {
+                drive: (child) => child.stderr.destroy(),
+            });
+
+            expect(result.code).toBe(141);
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+// No signal and no shell convention involved, so unlike the cases above this one runs on Windows
+// too: the JSON run's handling of a closed stdout has nothing platform-specific in it.
+describe('a JSON run whose reader leaves part-way (issue #1257)', () => {
+    test(
+        'JSON output: a reader that leaves after run.start does not stop the run halfway',
+        async () => {
+            // `... --outputformat json | head -n 1`: the reader takes the first line and goes,
+            // while the first app is still being worked on.
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c'), {
+                env: { BSI_FAKE_APP_DELAY_MS: '300' },
+                drive: (child) => {
+                    child.stdout.once('data', () => child.stdout.destroy());
+                },
+            });
+
+            expect(result.code).toBe(0);
+            expect(result.stdout.startsWith('{"type":"run.start"')).toBe(true);
+            for (const appId of ['app-a', 'app-b', 'app-c']) {
+                expect(result.stderr).toContain(`FAKE-APP-END ${appId}`);
+            }
+            expect(result.stderr).toContain('standard output was closed by its reader');
             expect(crashDumped(result)).toBe(false);
         },
         TEST_TIMEOUT_MS
