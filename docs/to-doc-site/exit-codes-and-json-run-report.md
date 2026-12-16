@@ -20,15 +20,15 @@ Until 6.0.0, a run in which some apps failed and a run in which every app failed
 
 Every command reports its outcome in the process exit code:
 
-| Exit code | Meaning                                                                                                                                                                            |
-| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`       | Everything the command was asked to do succeeded. For a run over apps: every app was processed.                                                                                    |
-| `1`       | Nothing succeeded. The command line was refused, the run stopped before its first app, every app failed, or the run stopped itself to protect the apps that were left (see below). |
-| `2`       | Partly done: at least one app was processed, and at least one could not be.                                                                                                        |
-| `130`     | The run was stopped with Ctrl-C (SIGINT). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                     |
-| `143`     | The run was stopped with SIGTERM (`docker stop`, `kubectl delete pod`). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                       |
-| `129`     | The terminal was closed or the connection dropped (SIGHUP). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                   |
-| `141`     | The command's output pipe closed before it finished writing. See [Exit code 141](#exit-code-141).                                                                                  |
+| Exit code | Meaning                                                                                                                                                                                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`       | Everything the command was asked to do succeeded. For a run over apps: every app was processed.                                                                                                                                                                             |
+| `1`       | Nothing succeeded. The command line was refused, the run stopped before its first app, every app failed, or the run stopped itself to protect the apps that were left (see below).                                                                                          |
+| `2`       | Partly done: at least one app was processed, and at least one could not be.                                                                                                                                                                                                 |
+| `130`     | The run was stopped with Ctrl-C (SIGINT). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                                              |
+| `143`     | The run was stopped with SIGTERM (`docker stop`, `kubectl delete pod`). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                |
+| `129`     | The terminal was closed or the connection dropped (SIGHUP). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                            |
+| `141`     | The command's output pipe closed before it finished writing. See [Exit code 141](#exit-code-141). With `--outputformat json`, only when the log's pipe (standard error) closed: see [When the reader goes away](/guide/advanced/json-run-report#when-the-reader-goes-away). |
 
 A stopped run always exits with `130`, `143` or `129`, however many apps were done before the signal arrived.
 
@@ -94,7 +94,7 @@ If a program needs to know _which_ apps failed, rather than reading the log, use
 
 > Proposed as its own page, `guide/advanced/json-run-report.md`.
 
-For a program that runs Butler Sheet Icons (a scheduler, a pipeline, a monitoring script) the log is written for people. Add `--outputformat json` to any of the four run commands, and the run ends by writing a report a program can read: what was selected, what happened to each app and sheet, and how the run ended.
+For a program that runs Butler Sheet Icons (a scheduler, a pipeline, a monitoring script) the log is written for people. Add `--outputformat json` to any of the four run commands, and the run writes what a program can read instead: progress while it goes, and at the end a report of what was selected, what happened to each app and sheet, and how the run ended.
 
 ```bash
 butler-sheet-icons qseow create-sheet-thumbnails --host sense.example.com --qliksensetag "Nightly thumbnails" --outputformat json > run-report.json
@@ -106,18 +106,24 @@ The option can also be set with an environment variable, like every other option
 
 With `--outputformat json`:
 
-- **Standard output carries the report and nothing else.** It is written once, when the run ends.
+- **Standard output carries JSON and nothing else:** a line for each step of the run while it goes, and the report when it ends.
 - **The whole log goes to standard error**, as plain text, exactly as it would otherwise appear. Redirect it to a file if you want to keep it: `2> run.log`.
 
 The report is written however the run ends: when every app succeeded, when some or all failed, when the run stopped before its first app, when it was stopped with Ctrl-C or `docker stop`, and when it crashed. The exit code is the same as without the option.
 
 The one exception is a **command line that is refused**: a missing option, a misspelt one, or a value that is not accepted. Butler Sheet Icons never starts the run, so there is no report. It exits with `1`, the reason is on standard error, and standard output is empty. A program can therefore read an empty standard output with exit code `1` as "the command line is wrong".
 
-### One line per report
+### One JSON object per line
 
-The report is a single line of JSON: one compact object, followed by a line break. This is different from `doctor check --outputformat json`, which prints one document spread over many lines.
+Standard output is a series of lines, each one compact JSON object followed by a line break (the format known as JSON Lines). This is different from `doctor check --outputformat json`, which prints one document spread over many lines.
 
-Read standard output line by line, and use the line whose `type` is `run.done`. Today it is the only line. A later version may write other lines before it, each a JSON object with its own `type`, for example progress while the run is going. A program that picks out the `run.done` line keeps working when that happens.
+Every line has a `type`. The last line is always the report, with `type` `run.done`. The lines before it report progress (see [Progress while the run goes](#progress-while-the-run-goes)).
+
+A program that wants only the report reads standard output line by line and keeps the line whose `type` is `run.done`. With `jq`:
+
+```bash
+butler-sheet-icons qseow create-sheet-thumbnails ... --outputformat json | jq -c 'select(.type == "run.done")'
+```
 
 ### Docker: do not use `-t`
 
@@ -143,6 +149,7 @@ An example, for a run over two apps where one failed (shortened, and spread over
 {
     "type": "run.done",
     "schemaVersion": 1,
+    "time": "2026-12-15T02:04:12.000Z",
     "tool": "butler-sheet-icons",
     "toolVersion": "6.0.0",
     "command": "qseow create-sheet-thumbnails",
@@ -189,9 +196,27 @@ An example, for a run over two apps where one failed (shortened, and spread over
             "sheetsUpdated": 5,
             "durationMs": 61234,
             "sheets": [
-                { "n": 1, "title": "Overview", "action": "update", "reason": null },
-                { "n": 2, "title": "Margins", "action": "blur", "reason": "--blur-sheet-tag" },
-                { "n": 3, "title": "Drafts", "action": "skip", "reason": "--exclude-sheet-tag" }
+                {
+                    "n": 1,
+                    "id": "b8f6e2a4-6d3c-4f8e-9a1b-2c3d4e5f6a7b",
+                    "title": "Overview",
+                    "action": "update",
+                    "reason": null
+                },
+                {
+                    "n": 2,
+                    "id": "JmNqPq",
+                    "title": "Margins",
+                    "action": "blur",
+                    "reason": "--blur-sheet-tag"
+                },
+                {
+                    "n": 3,
+                    "id": "e1c4a7d0-1b2c-4d3e-8f90-a1b2c3d4e5f6",
+                    "title": "Drafts",
+                    "action": "skip",
+                    "reason": "--exclude-sheet-tag"
+                }
             ]
         },
         {
@@ -211,6 +236,7 @@ An example, for a run over two apps where one failed (shortened, and spread over
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `type`                    | Always `run.done` for the report.                                                                                                                                                                                                                                                   |
 | `schemaVersion`           | The version of this layout. See [Keeping a program working across versions](#keeping-a-program-working-across-versions).                                                                                                                                                            |
+| `time`                    | When the line was written, in UTC. Every line has one.                                                                                                                                                                                                                              |
 | `tool`, `toolVersion`     | `butler-sheet-icons`, and the version that wrote the report.                                                                                                                                                                                                                        |
 | `command`                 | The command that ran, for example `qscloud remove-sheet-icons`.                                                                                                                                                                                                                     |
 | `dryRun`                  | `true` for a run with `--dry-run`, which changes nothing.                                                                                                                                                                                                                           |
@@ -230,7 +256,7 @@ An example, for a run over two apps where one failed (shortened, and spread over
 | `apps[].sheetCount`       | Sheets in the app, or `null` if the app failed before they were read.                                                                                                                                                                                                               |
 | `apps[].sheetsUpdated`    | Sheets given a new thumbnail, or `null` when not known.                                                                                                                                                                                                                             |
 | `apps[].durationMs`       | How long the app took, in milliseconds, or `null`.                                                                                                                                                                                                                                  |
-| `apps[].sheets`           | What happened to each sheet: its position `n`, its `title`, the `action` (`update`, `blur`, `skip` or `clear`) and the `reason` for a skipped or blurred sheet, which names the option or rule responsible.                                                                         |
+| `apps[].sheets`           | What happened to each sheet: its position `n`, its `id` (the sheet's id, as in the sheet's URL), its `title`, the `action` (`update`, `blur`, `skip` or `clear`) and the `reason` for a skipped or blurred sheet, which names the option or rule responsible.                       |
 
 The run's `outcome`:
 
@@ -244,9 +270,63 @@ The run's `outcome`:
 
 An app's `outcome` is `partial` when only some of its sheets were done. Butler Sheet Icons 6.0.0 does not report apps that way yet: an app with any sheet that could not be updated is reported as `failed`. The value is listed now so a program written today handles it when it does appear.
 
+### Progress while the run goes {#progress-while-the-run-goes}
+
+Before the report, a run writes a line each time it moves on, so a program can show progress or react to one app without waiting for the whole run. The lines come in this order:
+
+| `type`       | Written when                                                                        | Fields                                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `run.start`  | Once, when the apps are chosen and before the first one.                            | `tool`, `toolVersion`, `command`, `dryRun`, `selection` (as in the report), and `appIds`, the apps in run order. |
+| `app.start`  | Work on an app begins.                                                              | `appId`, its position `n`, and `total`, the number of apps in the run.                                           |
+| `app.open`   | The app is open and its sheets are listed. This can take a while after `app.start`. | `appId`, `name`, `sheetCount`.                                                                                   |
+| `sheet.done` | A sheet is done (see below).                                                        | `appId`, `sheetId`, and the sheet as the report shows it: `n`, `title`, `action`, `reason`.                      |
+| `app.done`   | Work on the app has ended, whatever the outcome.                                    | `appId`, and the app as the report shows it: `name`, `outcome`, `sheetCount`, `sheetsUpdated`, `durationMs`.     |
+| `run.done`   | The run has ended. This is the report.                                              | See [What the report contains](#what-the-report-contains).                                                       |
+
+Every line also has `schemaVersion` and `time`. The progress lines carry the same values as the report: a `sheet.done` line and the report's entry for that sheet always agree, and so do an `app.done` line and the report's entry for that app.
+
+A run over one app with two sheets, where the second sheet is excluded, writes:
+
+```json
+{"type":"run.start","schemaVersion":1,"time":"2026-12-15T02:00:00.000Z","tool":"butler-sheet-icons","toolVersion":"6.0.0","command":"qseow create-sheet-thumbnails","dryRun":false,"selection":{"named":1,"fromSelector":0,"total":1,"selector":null},"appIds":["4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f"]}
+{"type":"app.start","schemaVersion":1,"time":"2026-12-15T02:00:00.010Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","n":1,"total":1}
+{"type":"app.open","schemaVersion":1,"time":"2026-12-15T02:00:21.400Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","name":"Sales","sheetCount":2}
+{"type":"sheet.done","schemaVersion":1,"time":"2026-12-15T02:00:24.950Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","sheetId":"b8f6e2a4-6d3c-4f8e-9a1b-2c3d4e5f6a7b","n":1,"title":"Overview","action":"update","reason":null}
+{"type":"sheet.done","schemaVersion":1,"time":"2026-12-15T02:00:25.010Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","sheetId":"e1c4a7d0-1b2c-4d3e-8f90-a1b2c3d4e5f6","n":2,"title":"Drafts","action":"skip","reason":"--exclude-sheet-tag"}
+{"type":"app.done","schemaVersion":1,"time":"2026-12-15T02:00:31.200Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","name":"Sales","outcome":"success","sheetCount":2,"sheetsUpdated":1,"durationMs":31190}
+{"type":"run.done","schemaVersion":1,"time":"2026-12-15T02:00:31.210Z", ...}
+```
+
+What a `sheet.done` line means depends on the run:
+
+- **`create-sheet-thumbnails`:** the sheet's thumbnail image was made (`update` or `blur`), or the sheet was left out (`skip`). The images are uploaded to Qlik Sense after the app's last sheet, so the app's `app.done` says whether that worked.
+- **A dry run (`--dry-run`):** what a real run would do to the sheet. A dry run writes the same kinds of line, in the same order, as a real run, with `dryRun: true` on `run.start`, and changes nothing.
+- **`remove-sheet-icons`:** the sheet's icon was removed (`clear`), or it had none (`clear`, with the reason `no icon currently set`).
+
+A sheet that could not be done gets no `sheet.done` line; its app's `app.done` then has the outcome `failed`, and the log says why. An app that could not be opened gets `app.start` and `app.done`, with no `app.open` between them.
+
+A run that is stopped with Ctrl-C or `docker stop` finishes the app it is on with an `app.done` whose outcome is `interrupted`, then writes the report. A second Ctrl-C stops the run at once, and the `app.done` of the app it was on can then be missing. The report is written in every case, and it is always the last line. A run that stops before its apps are chosen, for example because it cannot reach the server, writes the report alone.
+
+To follow a run from a script, filter on `type`. For example, to print each app's outcome as it finishes:
+
+```bash
+butler-sheet-icons qseow create-sheet-thumbnails ... --outputformat json | jq -r --unbuffered 'select(.type == "app.done") | "\(.appId) \(.outcome)"'
+```
+
+### When the reader goes away {#when-the-reader-goes-away}
+
+With `--outputformat json`, standard output carries only these lines. So if the program reading it stops reading before the run ends (for example `| head -n 1`, or a monitoring script that disconnects), Butler Sheet Icons does not stop the run halfway through an app:
+
+- the run carries on to the end, and signs out of Qlik Sense as usual;
+- it says once, on standard error, that standard output was closed;
+- it writes nothing more to standard output, so there is no report;
+- it exits with the exit code the run would have had anyway.
+
+Without `--outputformat json`, a closed output still stops the run with exit code `141`, as before. In both modes, a run whose standard error (the log) is closed stops with `141`.
+
 ### What the report never contains
 
-The report says what happened, not how the run was set up. It never contains the API key, passwords, or the contents or paths of certificate files, and the server or tenant address is not one of its fields.
+The report says what happened, not how the run was set up. It never contains the API key, passwords, or the contents or paths of certificate files, and the server or tenant address is not one of its fields. The same holds for the progress lines before it.
 
 Two things in it come from your setup, so check them before you share a report outside your organisation:
 
@@ -260,6 +340,8 @@ Two things in it come from your setup, so check them before you share a report o
 So that a program keeps working across upgrades:
 
 - **Ignore fields you do not know.** New ones may appear in any release.
+- **Skip lines whose `type` you do not know.** New kinds of progress line may appear in any release. The report is always the line whose `type` is `run.done`.
+- **Expect an `action` you do not know.** A sheet's `action` (in the report and on `sheet.done` lines) may gain new values, for example for a sheet that could not be done.
 - **Treat an `outcome` you do not know as "not a success".** Today's values are all listed above.
 - **Check `schemaVersion`** and stop with a clear message if it is higher than the version your program was written for.
 - **Take the exit code from `exitCode`** in the report, or from the process: they are always the same.
