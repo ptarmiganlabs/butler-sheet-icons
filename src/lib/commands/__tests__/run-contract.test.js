@@ -27,8 +27,8 @@ const REGISTER = pathToFileURL(
 ).href;
 
 // Signals and broken pipes are POSIX behaviour. On Windows `child.kill('SIGINT')` ends the process
-// outright, with no handler run, and exit 141 is a shell convention. A stop a parent process can
-// send on Windows is issue #1258's.
+// outright, with no handler run, and exit 141 is a shell convention. The stop a parent process can
+// send on Windows is `--stop-on-stdin` (issue #1258), and its tests run everywhere.
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
 
 const SPAWN_TIMEOUT_MS = 30000;
@@ -48,13 +48,16 @@ afterAll(() => {
  * @param {string[]} args - Command line.
  * @param {object} [options] - How to run it.
  * @param {object} [options.env] - Extra environment for the child (the `BSI_FAKE_*` knobs).
- * @param {(child: import('node:child_process').ChildProcess, stderrSoFar: () => string) => void} [options.drive]
- *     Called once the child has started, to signal it or close its stdout.
+ * @param {'ignore'|'pipe'} [options.stdin] - The child's standard input: closed from the start, as
+ *     before, or a pipe the test holds open, writes to and closes (`--stop-on-stdin`, #1258).
+ * @param {(child: import('node:child_process').ChildProcess, stderrSoFar: () => string,
+ *     stdoutSoFar: () => string) => void} [options.drive]
+ *     Called once the child has started, to signal it, close its stdout or write to its stdin.
  *
  * @returns {Promise<{code: number|null, signal: string|null, stdout: string, stderr: string, cwd: string}>}
  *     How it ended.
  */
-const runCli = (args, { env = {}, drive } = {}) => {
+const runCli = (args, { env = {}, stdin = 'ignore', drive } = {}) => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bsi-run-contract-'));
     workDirs.push(cwd);
 
@@ -76,8 +79,11 @@ const runCli = (args, { env = {}, drive } = {}) => {
                     : {}),
                 ...env,
             },
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: [stdin, 'pipe', 'pipe'],
         });
+
+        // A write or close after the child has gone must not fail the test on its own error.
+        child.stdin?.on('error', () => {});
 
         let stdout = '';
         let stderr = '';
@@ -100,10 +106,16 @@ const runCli = (args, { env = {}, drive } = {}) => {
         child.on('error', reject);
         child.on('close', (code, signal) => {
             clearTimeout(timer);
+            // A test that held stdin open lets go of it only now, when the child has exited.
+            child.stdin?.destroy();
             resolve({ code, signal, stdout, stderr, cwd });
         });
 
-        drive?.(child, () => stderr);
+        drive?.(
+            child,
+            () => stderr,
+            () => stdout
+        );
     });
 };
 
@@ -365,6 +377,10 @@ describe('a command line that is refused never starts a run (issue #1090)', () =
             ['qseow', 'create-sheet-thumbnails', '--outputformat', 'json'],
         ],
         ['an unknown option', json('--appid', 'app-a', '--no-such-option')],
+        [
+            'a --stop-on-stdin that is not true or false',
+            json('--appid', 'a', '--stop-on-stdin', 'x'),
+        ],
         ['an unknown output format', [...QSEOW_CREATE, '--appid', 'a', '--outputformat', 'yaml']],
     ])(
         '%s: exit 1, the error on stderr, nothing on stdout',
@@ -650,6 +666,378 @@ describe('secrets never reach the report (issue #1090)', () => {
             expect(result.stdout).not.toContain('Hunter2pass');
             expect(result.stdout).not.toContain('fake-token-for-tests');
             expect(result.stdout).not.toContain('/secret/probe');
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+/**
+ * Waits for a line on a stream, then does something - write to the child's stdin, close it.
+ *
+ * @param {() => string} soFar - What the stream has written so far.
+ * @param {string} marker - What to wait for.
+ * @param {import('node:child_process').ChildProcess} child - Killed if the marker never comes.
+ * @param {() => void} then - What to do.
+ *
+ * @returns {void}
+ */
+const when = (soFar, marker, child, then) => {
+    waitForStderr(soFar, marker).then(then, () => child.kill('SIGKILL'));
+};
+
+// In all of these the test holds the child's standard input open and never closes it unless the
+// test is about a close: a child that kept reading it after the run would never exit, and
+// runCli's timer would fail the test. That is the point of releasing it in runCommand.
+describe('a stop on standard input, on every platform (issue #1258)', () => {
+    const STOP_ON_STDIN = '--stop-on-stdin';
+
+    const expectStoppedOnStdin = (result) => {
+        expect(result.code).toBe(143);
+        const report = theReport(result);
+        expect(report).toMatchObject({
+            outcome: 'interrupted',
+            exitCode: 143,
+            interrupted: { signal: null, source: 'stdin' },
+            counts: { apps: { succeeded: 1, interrupted: 1, notStarted: 1 } },
+        });
+        expect(report.apps.map((app) => [app.id, app.outcome])).toEqual([
+            ['app-a', 'success'],
+            ['app-b', 'interrupted'],
+        ]);
+        expect(crashDumped(result)).toBe(false);
+        return report;
+    };
+
+    test.each([
+        ['stop', 'stop\n'],
+        ['a Windows line, in capitals, after a byte-order mark', '﻿STOP\r\n'],
+    ])(
+        '%s while an app is being processed: exit 143, and the report says standard input',
+        async (_label, line) => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c', STOP_ON_STDIN), {
+                env: { BSI_FAKE_SLOW_APPS: 'app-b' },
+                stdin: 'pipe',
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-b', child, () => child.stdin.write(line));
+                },
+            });
+
+            expectStoppedOnStdin(result);
+            expect(result.stderr).toContain(
+                'Stop requested on standard input. Stopping the run and reporting what has already been done - write stop again to exit immediately.'
+            );
+            expect(result.stderr).not.toContain('Ctrl-C again');
+            expect(result.stderr).not.toContain('null');
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'standard input closing before any stop is a stop: the program that started the run is gone',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c', STOP_ON_STDIN), {
+                env: { BSI_FAKE_SLOW_APPS: 'app-b' },
+                stdin: 'pipe',
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-b', child, () => child.stdin.end());
+                },
+            });
+
+            expectStoppedOnStdin(result);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'stop, then standard input closes: one graceful stop, not an immediate exit',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c', STOP_ON_STDIN), {
+                env: { BSI_FAKE_SLOW_APPS: 'app-b' },
+                stdin: 'pipe',
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-b', child, () =>
+                        child.stdin.end('stop\n')
+                    );
+                },
+            });
+
+            expectStoppedOnStdin(result);
+            expect(result.stderr).not.toContain('Second stop');
+            // The graceful path: the app in flight got its app.done before the report.
+            expect(theLines(result).at(-2)).toMatchObject({ type: 'app.done', appId: 'app-b' });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'a second stop exits at once, and the report is still the last line',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c', STOP_ON_STDIN), {
+                env: { BSI_FAKE_SLOW_APPS: 'app-b' },
+                stdin: 'pipe',
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-b', child, () =>
+                        child.stdin.write('stop\nstop\n')
+                    );
+                },
+            });
+
+            expect(result.code).toBe(143);
+            expect(result.stderr).toContain(
+                'Second stop requested on standard input. Exiting immediately.'
+            );
+            expect(theReport(result)).toMatchObject({
+                outcome: 'interrupted',
+                exitCode: 143,
+                interrupted: { signal: null, source: 'stdin' },
+            });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test.each([
+        ['every app processed', {}, 0, 'success'],
+        ['one app of two failed', { BSI_FAKE_FAIL_APPS: 'app-b' }, 2, 'partial'],
+    ])(
+        '%s while the parent keeps standard input open: exit %i, promptly',
+        async (_label, env, code, outcome) => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', STOP_ON_STDIN), {
+                env,
+                stdin: 'pipe',
+            });
+
+            expect(result.code).toBe(code);
+            expect(theReport(result)).toMatchObject({ outcome, exitCode: code, interrupted: null });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'a dry run with standard input held open: exit 0, promptly',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', '--dry-run', STOP_ON_STDIN), {
+                stdin: 'pipe',
+            });
+
+            expect(result.code).toBe(0);
+            expect(theReport(result)).toMatchObject({ dryRun: true, outcome: 'success' });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test.each([
+        [
+            'stopped before the first app',
+            json('--appid', 'app-a', STOP_ON_STDIN),
+            { BSI_FAKE_NO_CONTENT_LIBRARY: '1' },
+        ],
+        [
+            'a removal that fails on its certificate, before it connects',
+            [
+                'qseow',
+                'remove-sheet-icons',
+                '--host',
+                'sense.example.invalid',
+                '--apiuserdir',
+                'INTERNAL',
+                '--apiuserid',
+                'sa_api',
+                '--appid',
+                'app-a',
+                '--outputformat',
+                'json',
+                STOP_ON_STDIN,
+            ],
+            {},
+        ],
+    ])(
+        '%s, with standard input held open: exit 1, promptly',
+        async (_label, args, env) => {
+            const result = await runCli(args, { env, stdin: 'pipe' });
+
+            expect(result.code).toBe(1);
+            expect(theReport(result).exitCode).toBe(1);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'standard input closing after the run has reported changes nothing',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', STOP_ON_STDIN), {
+                stdin: 'pipe',
+                drive: (child, _stderrSoFar, stdoutSoFar) => {
+                    when(stdoutSoFar, '"type":"run.done"', child, () => child.stdin.end());
+                },
+            });
+
+            expect(result.code).toBe(0);
+            expect(theReport(result)).toMatchObject({ outcome: 'success', interrupted: null });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'without the option, a parent that keeps standard input open does not hold the run up',
+        async () => {
+            // Every run started by a program before this option existed: standard input is
+            // never touched, so a pipe left open cannot keep the process alive.
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), { stdin: 'pipe' });
+
+            expect(result.code).toBe(0);
+            expect(theReport(result)).toMatchObject({ outcome: 'success', interrupted: null });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'without the option, standard input is never read: a stop and a close change nothing',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_FAKE_APP_DELAY_MS: '300' },
+                stdin: 'pipe',
+                drive: (child) => child.stdin.end('stop\n'),
+            });
+
+            expect(result.code).toBe(0);
+            expect(theReport(result)).toMatchObject({ outcome: 'success', interrupted: null });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'set to false in the environment it is off, even with standard input closed from the start',
+        async () => {
+            // Slowed down, as in the next test, so a stop would have time to land if this were on.
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_QSEOW_CST_STOP_ON_STDIN: 'false', BSI_FAKE_APP_DELAY_MS: '300' },
+            });
+
+            expect(result.code).toBe(0);
+            expect(theReport(result)).toMatchObject({ outcome: 'success' });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'set to true in the environment with standard input closed from the start: the run stops at once',
+        async () => {
+            // The close arrives a moment after the start. A real run spends seconds signing in
+            // before its first app; the fakes take none, so they are slowed down to match.
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_QSEOW_CST_STOP_ON_STDIN: 'true', BSI_FAKE_APP_DELAY_MS: '300' },
+            });
+
+            expect(result.code).toBe(143);
+            expect(theReport(result)).toMatchObject({
+                outcome: 'interrupted',
+                exitCode: 143,
+                interrupted: { signal: null, source: 'stdin' },
+            });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test.each([
+        [
+            'the option',
+            [],
+            "option '--stop-on-stdin' cannot be used with option '-i, --interactive'",
+        ],
+        [
+            'the environment variable',
+            ['BSI_QSEOW_CST_STOP_ON_STDIN'],
+            "environment variable BSI_QSEOW_CST_STOP_ON_STDIN cannot be used with option '-i, --interactive'",
+        ],
+    ])(
+        '%s with -i: exit 1, the reason on stderr, nothing on stdout',
+        async (label, envNames, message) => {
+            const env = Object.fromEntries(envNames.map((name) => [name, 'true']));
+            const args = [...QSEOW_CREATE, '--appid', 'app-a', '-i'];
+            const result = await runCli(label === 'the option' ? [...args, STOP_ON_STDIN] : args, {
+                env,
+                stdin: 'pipe',
+            });
+
+            expect(result.code).toBe(1);
+            expect(result.stdout).toBe('');
+            expect(result.stderr).toContain(message);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'the Qlik Cloud twin: a stop while an app is being processed, exit 143',
+        async () => {
+            const result = await runCli(
+                [
+                    'qscloud',
+                    'create-sheet-thumbnails',
+                    '--tenanturl',
+                    'tenant.example.invalid',
+                    '--apikey',
+                    'not-a-real-key',
+                    '--skip-login',
+                    '--appid',
+                    'app-a',
+                    'app-b',
+                    'app-c',
+                    '--outputformat',
+                    'json',
+                    STOP_ON_STDIN,
+                ],
+                {
+                    env: { BSI_FAKE_SLOW_APPS: 'app-b' },
+                    stdin: 'pipe',
+                    drive: (child, stderrSoFar) => {
+                        when(stderrSoFar, 'FAKE-APP-START app-b', child, () =>
+                            child.stdin.write('stop\n')
+                        );
+                    },
+                }
+            );
+
+            expect(expectStoppedOnStdin(result).command).toBe('qscloud create-sheet-thumbnails');
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+// Signals are POSIX behaviour, as above.
+describePosix('a signal, then standard input closing (issue #1258)', () => {
+    test(
+        "SIGTERM, then the parent's pipe closes: one graceful stop, with the signal's code",
+        async () => {
+            const result = await runCli(
+                json('--appid', 'app-a', 'app-b', 'app-c', '--stop-on-stdin'),
+                {
+                    // The app takes a second to unwind, as a browser close does, so the close
+                    // lands while the run is still shutting down from the signal.
+                    env: { BSI_FAKE_SLOW_APPS: 'app-b', BSI_FAKE_SHUTDOWN_DELAY_MS: '1000' },
+                    stdin: 'pipe',
+                    drive: (child, stderrSoFar) => {
+                        when(stderrSoFar, 'FAKE-APP-START app-b', child, () => {
+                            child.kill('SIGTERM');
+                            // The close after the signal has been taken, as when a parent dies of
+                            // the same Ctrl-C. (A close that lands first is the first stop, and the
+                            // signal then the second: that exits at once, by design.)
+                            when(stderrSoFar, 'FAKE-APP-UNWINDING app-b', child, () =>
+                                child.stdin.end()
+                            );
+                        });
+                    },
+                }
+            );
+
+            expect(result.code).toBe(143);
+            expect(result.stderr).not.toContain('Exiting immediately');
+            const lines = theLines(result);
+            expect(lines.at(-1)).toMatchObject({
+                outcome: 'interrupted',
+                interrupted: { signal: 'SIGTERM', source: 'signal' },
+            });
+            // The graceful path: the app in flight got its app.done before the report.
+            expect(lines.at(-2)).toMatchObject({ type: 'app.done', appId: 'app-b' });
         },
         TEST_TIMEOUT_MS
     );

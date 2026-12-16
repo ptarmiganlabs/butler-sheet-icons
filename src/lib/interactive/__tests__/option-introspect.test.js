@@ -10,6 +10,7 @@ import {
 import { isInteractiveOption, INTERACTIVE_OPTION_ATTRIBUTE } from '../interactive-option.js';
 import { isDryRunOption } from '../../commands/dry-run-option.js';
 import { isRunOutputFormatOption } from '../../commands/run-output-format-option.js';
+import { isStopOnStdinOption } from '../../commands/helpers.js';
 
 const ENV_SNAPSHOT = { ...process.env };
 
@@ -91,10 +92,14 @@ describe('command-tree', () => {
 describe('every option yields exactly one question', () => {
     // Every option except the flag that opens the wizard, the dry-run flag, which the wizard
     // neither asks about nor emits (#993 q3, deferred to #897), and a run command's
-    // --outputformat, which cannot be combined with the wizard (#1090).
+    // --outputformat and --stop-on-stdin, which cannot be combined with the wizard (#1090, #1258).
     const askableOptions = (command) =>
         command.options.filter(
-            (o) => !isInteractiveOption(o) && !isDryRunOption(o) && !isRunOutputFormatOption(o)
+            (o) =>
+                !isInteractiveOption(o) &&
+                !isDryRunOption(o) &&
+                !isRunOutputFormatOption(o) &&
+                !isStopOnStdinOption(o)
         );
 
     test.each(EVERY_COMMAND)('%s', (_path, command) => {
@@ -163,6 +168,27 @@ describe("a run command's --outputformat is never a question (issue #1090)", () 
         const command = leafCommandAt('qscloud list-collections');
 
         expect(specsFromCommand(command).map((spec) => spec.key)).toContain('outputformat');
+    });
+});
+
+describe("a run command's --stop-on-stdin is never a question (issue #1258)", () => {
+    // The wizard reads its answers from standard input, where the stop line would go, so the
+    // command line refuses -i with --stop-on-stdin.
+    const WITH_STOP = EVERY_COMMAND.filter(([, command]) =>
+        command.options.some(isStopOnStdinOption)
+    );
+
+    test('the four run commands carry it, and nothing else does', () => {
+        expect(WITH_STOP.map(([path]) => path).sort()).toEqual([
+            'qscloud create-sheet-thumbnails',
+            'qscloud remove-sheet-icons',
+            'qseow create-sheet-thumbnails',
+            'qseow remove-sheet-icons',
+        ]);
+    });
+
+    test.each(WITH_STOP)('%s asks no stopOnStdin question', (_path, command) => {
+        expect(specsFromCommand(command).map((spec) => spec.key)).not.toContain('stopOnStdin');
     });
 });
 

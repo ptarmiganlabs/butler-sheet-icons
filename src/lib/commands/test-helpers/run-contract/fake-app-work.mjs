@@ -8,6 +8,8 @@
  *   for the signal tests. Interrupted, they reject the way a real app does when shutdown closes
  *   its browser.
  * - `BSI_FAKE_APP_DELAY_MS`: how long every app takes, so a test can act while the run is going.
+ * - `BSI_FAKE_SHUTDOWN_DELAY_MS`: how long a slow app takes to unwind once interrupted, as a real
+ *   browser close does, so a test can act while the run is shutting down (issue #1258).
  *
  * Every app writes `FAKE-APP-START <id>` to stderr as it starts, so a test knows when to signal,
  * and `FAKE-APP-END <id>` when it is done, failed or not.
@@ -86,6 +88,12 @@ const fakeAppWork = async (appId, report) => {
 
         // What a real app's last await rejects with when shutdown closes its browser under it.
         if (isInterrupted()) {
+            const shutdownMs = Number(process.env.BSI_FAKE_SHUTDOWN_DELAY_MS ?? 0);
+            if (shutdownMs > 0) {
+                process.stderr.write(`FAKE-APP-UNWINDING ${appId}\n`);
+                await sleep(shutdownMs);
+            }
+
             throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
         }
     }

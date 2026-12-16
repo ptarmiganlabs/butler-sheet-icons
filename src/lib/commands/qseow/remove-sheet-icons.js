@@ -4,7 +4,8 @@ import { addRunOutputFormatOption } from '../run-output-format-option.js';
 import { logger, setLoggingLevel } from '../../../globals.js';
 import { qseowRemoveSheetIcons } from '../../qseow/qseow-remove-sheet-icons.js';
 import { runCommand } from '../run-command.js';
-import { collectAppIds } from '../helpers.js';
+import { collectAppIds, buildStopOnStdinOption } from '../helpers.js';
+import { applyStopOnStdin } from '../../util/stdin-stop.js';
 import { buildQseowConnectionOptions } from '../qseow-connection-options.js';
 import { toAppIdList } from '../../util/app-ids.js';
 
@@ -30,6 +31,10 @@ const handleQseowRemoveSheetIcons = async (options = {}, cmd) => {
     // Joined explicitly: --appid is variadic, and letting a template literal coerce the
     // array reads as one strange id rather than as several.
     logger.verbose(`appid=${toAppIdList(options.appid).join(', ')}`);
+
+    // Before the run: `--stop-on-stdin` refuses a terminal, and otherwise starts reading standard
+    // input for `stop` (issue #1258). `runCommand` releases it.
+    applyStopOnStdin(options, cmd);
 
     return runCommand('QSEOW MAIN 2', () => qseowRemoveSheetIcons(options, cmd));
 };
@@ -90,6 +95,7 @@ const buildQseowRemoveSheetIconsCommand = () => {
         .addOption(connection.prefix);
 
     addRunOutputFormatOption(command, 'BSI_QSEOW_RSI_OUTPUTFORMAT');
+    command.addOption(buildStopOnStdinOption('BSI_QSEOW_RSI_STOP_ON_STDIN'));
 
     // After the option set is complete: the description this adds depends on
     // whether the command declares exclude/blur rules.

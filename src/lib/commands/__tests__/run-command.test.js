@@ -16,7 +16,11 @@ const restoreLiveTerminal = jest.fn();
 jest.unstable_mockModule('../../util/run-live.js', () => ({ restoreLiveTerminal }));
 
 const { runCommand } = await import('../run-command.js');
-const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
+const { markInterrupted, resetInterruptState, INTERRUPT_SOURCES } =
+    await import('../../util/interrupt.js');
+const { startStdinStop, releaseStdinStop, isStdinStopActive } =
+    await import('../../util/stdin-stop.js');
+const { PassThrough } = await import('node:stream');
 const { createRunOutcome } = await import('../../util/run-outcome.js');
 const { beginJsonRun, noteJsonRunReport, resetJsonRun } =
     await import('../../util/run-report-json.js');
@@ -36,6 +40,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    releaseStdinStop();
     resetInterruptState();
     resetJsonRun();
     process.exitCode = originalExitCode;
@@ -114,6 +119,63 @@ describe('runCommand when the run is interrupted (issue #1107)', () => {
         });
 
         expect(restoreLiveTerminal).toHaveBeenCalled();
+    });
+});
+
+describe('runCommand releasing a --stop-on-stdin reader (issue #1258)', () => {
+    // Read, standard input keeps the process alive until the parent closes it, and that close
+    // would then count as a stop. So every way out of a run lets go of it.
+    test.each([
+        ['a run that succeeded', async () => true],
+        ['a run that failed', async () => false],
+        [
+            'a run that threw before its first app',
+            async () => {
+                throw new Error('server unreachable');
+            },
+        ],
+        [
+            'a run that was stopped',
+            async () => {
+                markInterrupted(null, INTERRUPT_SOURCES.STDIN);
+                return true;
+            },
+        ],
+    ])('%s', async (_label, run) => {
+        const stream = new PassThrough();
+        startStdinStop({ stream, onStop: jest.fn(), logger: { warn: jest.fn() } });
+
+        await runCommand('TEST', run);
+
+        expect(isStdinStopActive()).toBe(false);
+        expect(stream.destroyed).toBe(true);
+    });
+
+    test('before the exit code is decided, so a close after the run cannot become a stop', async () => {
+        const onStop = jest.fn();
+        const stream = new PassThrough();
+        startStdinStop({ stream, onStop, logger: { warn: jest.fn() } });
+
+        await runCommand('TEST', async () => true);
+        stream.emit('end');
+
+        expect(onStop).not.toHaveBeenCalled();
+        expect(process.exitCode).toBeUndefined();
+    });
+
+    test('a stop on standard input exits 143', async () => {
+        await runCommand('TEST', async () => {
+            markInterrupted(null, INTERRUPT_SOURCES.STDIN);
+            return true;
+        });
+
+        expect(process.exitCode).toBe(143);
+    });
+
+    test('without a reader it does nothing', async () => {
+        await runCommand('TEST', async () => true);
+
+        expect(isStdinStopActive()).toBe(false);
     });
 });
 

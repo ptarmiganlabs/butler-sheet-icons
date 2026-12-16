@@ -16,7 +16,9 @@ import {
     buildBrowserExecutablePathOption,
     buildBrowserGpuOption,
     buildSkipLoginOption,
+    buildStopOnStdinOption,
 } from '../helpers.js';
+import { applyStopOnStdin } from '../../util/stdin-stop.js';
 import { toAppIdList } from '../../util/app-ids.js';
 import { addInteractiveOption } from '../../interactive/interactive-option.js';
 import { addDryRunOption } from '../dry-run-option.js';
@@ -45,6 +47,10 @@ const handleCloudCreateSheetThumbnails = async (options = {}, cmd) => {
     // Joined explicitly: --appid is variadic, and letting a template literal coerce the
     // array reads as one strange id rather than as several.
     logger.verbose(`appid=${toAppIdList(options.appid).join(', ')}`);
+
+    // Before the run, and before the wizard: `--stop-on-stdin` refuses a terminal and `-i`, and
+    // otherwise starts reading standard input for `stop` (issue #1258). `runCommand` releases it.
+    applyStopOnStdin(options, cmd);
 
     if (options?.interactive) {
         // Loaded on demand; see the note in browser/uninstall.js for why this
@@ -301,6 +307,7 @@ const buildCloudCreateSheetThumbnailsCommand = () => {
         .addOption(buildBrowserGpuOption());
 
     addRunOutputFormatOption(command, 'BSI_QSCLOUD_CST_OUTPUTFORMAT');
+    command.addOption(buildStopOnStdinOption('BSI_QSCLOUD_CST_STOP_ON_STDIN'));
     addInteractiveOption(command);
     addDryRunOption(command);
 

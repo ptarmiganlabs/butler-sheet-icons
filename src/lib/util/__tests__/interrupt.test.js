@@ -2,9 +2,12 @@ import { describe, test, expect, beforeEach, afterEach, jest } from '@jest/globa
 
 import {
     INTERRUPT_EXIT_CODES,
+    INTERRUPT_SOURCES,
+    STDIN_STOP_EXIT_CODE,
     markInterrupted,
     isInterrupted,
     interruptSignal,
+    interruptSource,
     interruptExitCode,
     interruptAbortSignal,
     registerInterruptAction,
@@ -27,6 +30,7 @@ describe('interrupt state', () => {
     test('starts clean', () => {
         expect(isInterrupted()).toBe(false);
         expect(interruptSignal()).toBeNull();
+        expect(interruptSource()).toBeNull();
         expect(hasInterruptibleWork()).toBe(false);
         expect(interruptAbortSignal().aborted).toBe(false);
     });
@@ -65,6 +69,56 @@ describe('interrupt state', () => {
     test('an unknown signal still gets a usable exit code', () => {
         markInterrupted('SIGUSR2');
         expect(interruptExitCode()).toBe(130);
+    });
+
+    test('a signal is the source when none is named, so every existing caller is unchanged', () => {
+        markInterrupted('SIGINT');
+
+        expect(interruptSource()).toBe(INTERRUPT_SOURCES.SIGNAL);
+    });
+
+    describe('a stop on standard input (issue #1258)', () => {
+        test('interrupts, with no signal, and aborts the shared controller', () => {
+            const signal = interruptAbortSignal();
+
+            expect(markInterrupted(null, INTERRUPT_SOURCES.STDIN)).toBe(true);
+
+            expect(isInterrupted()).toBe(true);
+            expect(interruptSignal()).toBeNull();
+            expect(interruptSource()).toBe('stdin');
+            expect(signal.aborted).toBe(true);
+        });
+
+        test("exits 143, SIGTERM's code, set rather than reached through the default", () => {
+            expect(STDIN_STOP_EXIT_CODE).toBe(143);
+
+            markInterrupted(null, INTERRUPT_SOURCES.STDIN);
+
+            expect(interruptExitCode()).toBe(143);
+        });
+
+        test('the first stop wins over a later signal, and the other way round', () => {
+            markInterrupted(null, INTERRUPT_SOURCES.STDIN);
+            expect(markInterrupted('SIGINT')).toBe(false);
+            expect(interruptSource()).toBe('stdin');
+            expect(interruptExitCode()).toBe(143);
+
+            resetInterruptState();
+
+            markInterrupted('SIGINT');
+            expect(markInterrupted(null, INTERRUPT_SOURCES.STDIN)).toBe(false);
+            expect(interruptSource()).toBe('signal');
+            expect(interruptExitCode()).toBe(130);
+        });
+
+        test('a reset clears the source', () => {
+            markInterrupted(null, INTERRUPT_SOURCES.STDIN);
+
+            resetInterruptState();
+
+            expect(isInterrupted()).toBe(false);
+            expect(interruptSource()).toBeNull();
+        });
     });
 
     test('the abort signal is re-read after a reset, never captured once', () => {

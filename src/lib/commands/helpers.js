@@ -355,6 +355,43 @@ const buildChangeAppOwnerWaitOption = ({ envVar }) =>
         .default(3)
         .env(envVar);
 
+/** The long name of `--stop-on-stdin`, which the wizard leaves out. */
+const STOP_ON_STDIN_OPTION_LONG = '--stop-on-stdin';
+
+/**
+ * Whether an option is `--stop-on-stdin`. The wizard leaves it out: it reads its answers from
+ * standard input, where the stop line would go, and the command line refuses the two together.
+ *
+ * @param {object} option - A Commander option.
+ *
+ * @returns {boolean} True for `--stop-on-stdin`.
+ */
+const isStopOnStdinOption = (option) => option?.long === STOP_ON_STDIN_OPTION_LONG;
+
+/**
+ * The `--stop-on-stdin` option, for the four run commands (issue #1258): the run stops cleanly
+ * when the line `stop` arrives on standard input, or when standard input closes. For a program
+ * that starts a run and has to be able to stop it - on Windows, where it cannot send a signal.
+ *
+ * Declared like {@link buildChangeAppOwnerOption}, with an optional argument, so that
+ * `BSI_..._STOP_ON_STDIN=false` is off. As a bare flag the variable's mere presence would turn it
+ * on, and a run would then stop the moment it was started without a pipe on standard input.
+ *
+ * Stored under `stopOnStdin`, and applied by `applyStopOnStdin` in `util/stdin-stop.js`.
+ *
+ * @param {string} envVar - The command's own environment variable.
+ *
+ * @returns {Option} A new `--stop-on-stdin` option.
+ */
+const buildStopOnStdinOption = (envVar) =>
+    new Option(
+        `${STOP_ON_STDIN_OPTION_LONG} [true|false]`,
+        'Stop the run cleanly when the line "stop" arrives on standard input, or when standard input is closed: for a program that starts this run and has to be able to stop it, as on Windows, where it cannot send Ctrl-C or SIGTERM. The run finishes the report for what it did and exits with 143. A second "stop" exits at once. Standard input must be a pipe, not a terminal.'
+    )
+        .default(false)
+        .argParser(booleanOptionParser({ whenEmpty: false }))
+        .env(envVar);
+
 export {
     parsePositiveInteger,
     collectPositiveIntegers,
@@ -367,4 +404,6 @@ export {
     buildSkipLoginOption,
     buildChangeAppOwnerOption,
     buildChangeAppOwnerWaitOption,
+    buildStopOnStdinOption,
+    isStopOnStdinOption,
 };

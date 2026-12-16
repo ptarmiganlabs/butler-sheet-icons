@@ -4,7 +4,8 @@ import { addRunOutputFormatOption } from '../run-output-format-option.js';
 import { setLoggingLevel } from '../../../globals.js';
 import { qscloudRemoveSheetIcons } from '../../cloud/cloud-remove-sheet-icons.js';
 import { runCommand } from '../run-command.js';
-import { collectAppIds, buildTenantUrlOption } from '../helpers.js';
+import { collectAppIds, buildTenantUrlOption, buildStopOnStdinOption } from '../helpers.js';
+import { applyStopOnStdin } from '../../util/stdin-stop.js';
 
 /**
  * Commander action that removes sheet icons from specified Qlik Sense Cloud apps.
@@ -24,6 +25,10 @@ const handleCloudRemoveSheetIcons = async (options = {}, cmd) => {
     if (options.loglevel) {
         setLoggingLevel(options.loglevel);
     }
+
+    // Before the run: `--stop-on-stdin` refuses a terminal, and otherwise starts reading standard
+    // input for `stop` (issue #1258). `runCommand` releases it.
+    applyStopOnStdin(options, cmd);
 
     return runCommand('CLOUD MAIN 5', () => qscloudRemoveSheetIcons(options, cmd));
 };
@@ -85,6 +90,7 @@ const buildCloudRemoveSheetIconsCommand = () => {
         );
 
     addRunOutputFormatOption(command, 'BSI_QSCLOUD_RSI_OUTPUTFORMAT');
+    command.addOption(buildStopOnStdinOption('BSI_QSCLOUD_RSI_STOP_ON_STDIN'));
     addDryRunOption(command);
 
     return command;

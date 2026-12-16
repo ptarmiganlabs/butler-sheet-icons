@@ -10,16 +10,21 @@ jest.unstable_mockModule('../run-report.js', () => ({ emitRunVerdictOnce }));
 
 const {
     installSignalHandlers,
+    requestStopFromStdin,
     resetSignalHandlerState,
     INTERRUPT_EXIT_WATCHDOG_MS,
     HANDLED_SIGNALS,
     SHOW_CURSOR,
 } = await import('../signal-handlers.js');
 
+const { startStdinStop, releaseStdinStop } = await import('../stdin-stop.js');
+const { PassThrough } = await import('node:stream');
+
 const {
     resetInterruptState,
     isInterrupted,
     interruptSignal,
+    interruptSource,
     interruptAbortSignal,
     registerInterruptAction,
     beginInterruptibleRun,
@@ -249,6 +254,105 @@ describe('a signal during a run', () => {
         target.emit('SIGTERM');
 
         expect(exit).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a stop on standard input (issue #1258)', () => {
+    afterEach(() => {
+        releaseStdinStop();
+        endInterruptibleRun();
+    });
+
+    test('goes nowhere before the handlers are installed', () => {
+        expect(requestStopFromStdin()).toBe(false);
+
+        expect(isInterrupted()).toBe(false);
+        expect(exit).not.toHaveBeenCalled();
+    });
+
+    test('outside a run, exits at once with 143, and the log says standard input', () => {
+        install();
+
+        expect(requestStopFromStdin()).toBe(true);
+
+        expect(exit).toHaveBeenCalledWith(143);
+        expect(interruptSource()).toBe('stdin');
+        expect(interruptSignal()).toBeNull();
+        expect(loggedText()).toBe('Stop requested on standard input. Exiting.');
+    });
+
+    test('during a run, stops it the way the first signal does, and says how to exit at once', () => {
+        const closeBrowser = jest.fn();
+        const abort = interruptAbortSignal();
+        registerInterruptAction(closeBrowser);
+        beginInterruptibleRun();
+        install();
+
+        requestStopFromStdin();
+
+        expect(exit).not.toHaveBeenCalled();
+        expect(abort.aborted).toBe(true);
+        expect(closeBrowser).toHaveBeenCalledTimes(1);
+        expect(loggedText()).toBe(
+            'Stop requested on standard input. Stopping the run and reporting what has already been done - write stop again to exit immediately.'
+        );
+    });
+
+    test('a second stop exits at once, with 143', () => {
+        beginInterruptibleRun();
+        install();
+
+        requestStopFromStdin();
+        requestStopFromStdin();
+
+        expect(exit).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(143);
+        expect(loggedText()).toContain(
+            'Second stop requested on standard input. Exiting immediately.'
+        );
+        expect(emitRunVerdictOnce).toHaveBeenCalled();
+    });
+
+    test("a stop after a signal exits at once, keeping the signal's code", () => {
+        beginInterruptibleRun();
+        install();
+
+        target.emit('SIGINT');
+        requestStopFromStdin();
+
+        expect(exit).toHaveBeenCalledWith(130);
+    });
+
+    test("a signal after a stop exits at once, keeping the stop's code", () => {
+        beginInterruptibleRun();
+        install();
+
+        requestStopFromStdin();
+        target.emit('SIGINT');
+
+        expect(exit).toHaveBeenCalledWith(143);
+        expect(loggedText()).toContain('Second SIGINT received. Exiting immediately.');
+    });
+
+    test('installing the handlers connects the reader to them, and a reset disconnects it', async () => {
+        beginInterruptibleRun();
+        install();
+        const stream = new PassThrough();
+        startStdinStop({ stream, logger });
+
+        stream.write('stop\n');
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(interruptSource()).toBe('stdin');
+
+        releaseStdinStop();
+        resetSignalHandlerState();
+        resetInterruptState();
+        const later = new PassThrough();
+        startStdinStop({ stream: later, logger });
+
+        later.write('stop\n');
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(isInterrupted()).toBe(false);
     });
 });
 

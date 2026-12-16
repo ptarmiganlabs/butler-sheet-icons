@@ -72,6 +72,15 @@
  * every dependency injectable so the handlers can be tested without killing the
  * test process, listeners recorded so a re-install removes exactly what it
  * added, and a reset for tests.
+ *
+ * ## A stop on standard input takes the same path (issue #1258)
+ *
+ * On Windows a parent process cannot send a signal: Node's `subprocess.kill()`
+ * ends the child outright, whatever signal it names. `--stop-on-stdin` lets the
+ * parent write `stop` on the run's standard input instead, and `stdin-stop.js`
+ * hands that to {@link requestStopFromStdin}, which is the signal listener with
+ * no signal: the first stop shuts the run down gracefully, a second one exits
+ * at once, and the log lines say standard input rather than a signal name.
  */
 
 import { logger as defaultLogger } from '../../globals.js';
@@ -80,7 +89,9 @@ import { flushAndExit } from './flush-exit.js';
 import { emitRunVerdictOnce } from './run-report.js';
 import { emitJsonRunReportOnce, isJsonRun } from './run-report-json.js';
 import { RUN_OUTCOMES } from './run-outcome.js';
+import { setStdinStopTarget } from './stdin-stop.js';
 import {
+    INTERRUPT_SOURCES,
     isInterrupted,
     markInterrupted,
     interruptExitCode,
@@ -130,6 +141,14 @@ let exiting = false;
 
 /** Handle for the watchdog timer, cleared when the process exits. */
 let watchdogTimer = null;
+
+/**
+ * The dependencies of the current installation, so a stop that arrives on standard input rather
+ * than as a signal reaches the same logger, exit and watchdog. Null until installed.
+ *
+ * @type {object|null}
+ */
+let installedDeps = null;
 
 /**
  * Every listener the current installation registered, so a re-install or a
@@ -289,35 +308,61 @@ const armWatchdog = (deps) => {
 };
 
 /**
- * Handles the second (or later) signal: exit now, without waiting for anything.
+ * The words the log uses for a stop: the signal's name, or standard input.
  *
- * @param {string} signal - The signal received.
+ * @param {string|null} signal - The signal received; null for a stop on standard input.
+ * @param {string} source - What stopped the run, from {@link INTERRUPT_SOURCES}.
+ *
+ * @returns {{received: string, second: string, again: string}} How the first and second stop
+ *     are announced, and how to send the second.
+ */
+const stopWords = (signal, source) =>
+    source === INTERRUPT_SOURCES.STDIN
+        ? {
+              received: 'Stop requested on standard input',
+              second: 'Second stop requested on standard input',
+              again: 'write stop again',
+          }
+        : {
+              received: `${signal} received`,
+              second: `Second ${signal} received`,
+              again: 'press Ctrl-C again',
+          };
+
+/**
+ * Handles the second (or later) signal or stop: exit now, without waiting for anything.
+ *
+ * @param {string|null} signal - The signal received; null for a stop on standard input.
  * @param {object} deps - Resolved dependencies for this installation.
+ * @param {string} [source] - What sent it, from {@link INTERRUPT_SOURCES}. A signal by default.
  *
  * @returns {void}
  */
-const handleForceExit = (signal, deps) => {
+const handleForceExit = (signal, deps, source = INTERRUPT_SOURCES.SIGNAL) => {
     if (exiting) return;
 
     restoreQuietly(deps);
-    logQuietly(deps.logger, 'warn', `Second ${signal} received. Exiting immediately.`);
+    logQuietly(deps.logger, 'warn', `${stopWords(signal, source).second}. Exiting immediately.`);
     emitVerdictQuietly();
     exitOnce(deps);
 };
 
 /**
- * Handles the first signal.
+ * Handles the first signal or stop.
  *
- * @param {string} signal - The signal received.
+ * @param {string|null} signal - The signal received; null for a stop on standard input.
  * @param {object} deps - Resolved dependencies for this installation.
+ * @param {string} [source] - What sent it, from {@link INTERRUPT_SOURCES}. A signal by default.
  *
  * @returns {void}
  */
-const handleFirstSignal = (signal, deps) => {
+const handleFirstSignal = (signal, deps, source = INTERRUPT_SOURCES.SIGNAL) => {
+    const words = stopWords(signal, source);
+
     // Aborts the shared controller, so every pending sleep rejects. Done
     // before the browser close, so a run parked on a --pagewait starts
     // unwinding at the same moment as one parked on a page navigation.
-    markInterrupted(signal);
+    markInterrupted(signal, source);
 
     restoreQuietly(deps);
 
@@ -325,7 +370,7 @@ const handleFirstSignal = (signal, deps) => {
     // install`, `doctor`. Waiting here would make Ctrl-C look ignored for
     // eight seconds and then exit with the same code anyway.
     if (!hasInterruptibleWork()) {
-        logQuietly(deps.logger, 'warn', `${signal} received. Exiting.`);
+        logQuietly(deps.logger, 'warn', `${words.received}. Exiting.`);
         exitOnce(deps);
         return;
     }
@@ -333,7 +378,7 @@ const handleFirstSignal = (signal, deps) => {
     logQuietly(
         deps.logger,
         'warn',
-        `${signal} received. Stopping the run and reporting what has already been done - press Ctrl-C again to exit immediately.`
+        `${words.received}. Stopping the run and reporting what has already been done - ${words.again} to exit immediately.`
     );
 
     // Fired, not awaited. This listener is synchronous, and the point of these
@@ -409,6 +454,11 @@ export const installSignalHandlers = ({
     removeInstalledListeners();
 
     const deps = { logger, exit, watchdogMs, restoreTerminal, stdout, flushAndExit: flush };
+    installedDeps = deps;
+
+    // A stop on standard input (`--stop-on-stdin`, issue #1258) goes through these handlers too.
+    // Connected from this side: see `stdin-stop.js` for why it does not import this module.
+    setStdinStopTarget(requestStopFromStdin);
 
     for (const signal of HANDLED_SIGNALS) {
         /**
@@ -438,6 +488,29 @@ export const installSignalHandlers = ({
 };
 
 /**
+ * A stop requested on standard input (`--stop-on-stdin`, issue #1258): the signal listener's
+ * logic, with standard input in place of a signal. The first stop shuts the run down the way the
+ * first `SIGINT` does - stop starting work, close the browser, report what was done - and exits
+ * with 143 (see `STDIN_STOP_EXIT_CODE`); a second one, or a stop after a signal, exits at once.
+ *
+ * @returns {boolean} False when no handlers are installed, so there is nothing to stop through.
+ */
+export const requestStopFromStdin = () => {
+    const deps = installedDeps;
+    if (deps === null) {
+        return false;
+    }
+
+    if (isInterrupted()) {
+        handleForceExit(null, deps, INTERRUPT_SOURCES.STDIN);
+    } else {
+        handleFirstSignal(null, deps, INTERRUPT_SOURCES.STDIN);
+    }
+
+    return true;
+};
+
+/**
  * Removes the installed listeners and clears the exit and watchdog state.
  *
  * Exists for tests. Production code installs the handlers once and never
@@ -450,6 +523,8 @@ export const resetSignalHandlerState = () => {
     removeInstalledListeners();
 
     exiting = false;
+    installedDeps = null;
+    setStdinStopTarget(null);
 
     if (watchdogTimer !== null) {
         clearTimeout(watchdogTimer);

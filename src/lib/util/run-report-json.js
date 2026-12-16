@@ -1,6 +1,6 @@
 import { verdictCounts } from './run-report-render.js';
 import { redactSensitivePatterns, redactValue } from './redact-secrets.js';
-import { interruptSignal, isInterrupted } from './interrupt.js';
+import { interruptSignal, interruptSource, isInterrupted } from './interrupt.js';
 import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
 
 /**
@@ -425,7 +425,12 @@ export const buildRunReportDocument = ({
         exitCode,
         appsAttempted: apps.length,
         interrupted: interrupted
-            ? { signal: report?.interrupted?.signal ?? interruptSignal() ?? null }
+            ? {
+                  signal: report?.interrupted?.signal ?? interruptSignal() ?? null,
+                  // `signal`, or `stdin` for a stop requested on standard input (issue #1258),
+                  // whose signal is null.
+                  source: report?.interrupted?.source ?? interruptSource() ?? null,
+              }
             : null,
         stopped: report?.stopped
             ? { appId: report.stopped.appId, reason: report.stopped.reason ?? null }

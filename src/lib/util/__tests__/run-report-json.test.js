@@ -23,7 +23,7 @@ import {
     addAppToReport,
     recordSheetDecision,
 } from '../run-report.js';
-import { markInterrupted, resetInterruptState } from '../interrupt.js';
+import { INTERRUPT_SOURCES, markInterrupted, resetInterruptState } from '../interrupt.js';
 
 const T0 = Date.parse('2026-12-15T10:00:00.000Z');
 const T1 = Date.parse('2026-12-15T10:05:00.000Z');
@@ -308,12 +308,31 @@ describe('the document', () => {
         markInterrupted('SIGTERM');
         const report = twoAppReport();
         report.selection.total = 5;
-        report.interrupted = { signal: 'SIGTERM' };
+        report.interrupted = { signal: 'SIGTERM', source: 'signal' };
 
         const doc = build({ report, outcome: 'interrupted', exitCode: 143 });
 
-        expect(doc.interrupted).toEqual({ signal: 'SIGTERM' });
+        expect(doc.interrupted).toEqual({ signal: 'SIGTERM', source: 'signal' });
         expect(doc.counts.apps.notStarted).toBe(3);
+    });
+
+    test('a run stopped on standard input says so, with no signal (issue #1258)', () => {
+        markInterrupted(null, INTERRUPT_SOURCES.STDIN);
+        const report = twoAppReport();
+        report.interrupted = { signal: null, source: 'stdin' };
+
+        const doc = build({ report, outcome: 'interrupted', exitCode: 143 });
+
+        expect(doc.interrupted).toEqual({ signal: null, source: 'stdin' });
+    });
+
+    test('a forced exit on standard input, before the report was stamped, still names it', () => {
+        // The second stop: the report has no `interrupted` yet, so the document reads the state.
+        markInterrupted(null, INTERRUPT_SOURCES.STDIN);
+
+        const doc = build({ report: twoAppReport(), outcome: 'interrupted', exitCode: 143 });
+
+        expect(doc.interrupted).toEqual({ signal: null, source: 'stdin' });
     });
 
     test('a forced exit counts the in-flight app as interrupted, even before it had an entry', () => {
@@ -328,7 +347,7 @@ describe('the document', () => {
         expect(doc.apps.find((app) => app.id === 'app-3')).toMatchObject({
             outcome: 'interrupted',
         });
-        expect(doc.interrupted).toEqual({ signal: 'SIGINT' });
+        expect(doc.interrupted).toEqual({ signal: 'SIGINT', source: 'signal' });
         expect(doc.appsAttempted).toBe(3);
     });
 
