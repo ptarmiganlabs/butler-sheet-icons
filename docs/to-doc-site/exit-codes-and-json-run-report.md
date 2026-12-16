@@ -285,7 +285,7 @@ Before the report, a run writes a line each time it moves on, so a program can s
 
 Every line also has `schemaVersion` and `time`. The progress lines carry the same values as the report: a `sheet.done` line and the report's entry for that sheet always agree, and so do an `app.done` line and the report's entry for that app.
 
-A run over one app with two sheets, where the second sheet is excluded, writes:
+A run over one app with two sheets, where the second sheet is excluded, writes these lines, followed by its `run.done` report:
 
 ```json
 {"type":"run.start","schemaVersion":1,"time":"2026-12-15T02:00:00.000Z","tool":"butler-sheet-icons","toolVersion":"6.0.0","command":"qseow create-sheet-thumbnails","dryRun":false,"selection":{"named":1,"fromSelector":0,"total":1,"selector":null},"appIds":["4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f"]}
@@ -294,7 +294,6 @@ A run over one app with two sheets, where the second sheet is excluded, writes:
 {"type":"sheet.done","schemaVersion":1,"time":"2026-12-15T02:00:24.950Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","sheetId":"b8f6e2a4-6d3c-4f8e-9a1b-2c3d4e5f6a7b","n":1,"title":"Overview","action":"update","reason":null}
 {"type":"sheet.done","schemaVersion":1,"time":"2026-12-15T02:00:25.010Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","sheetId":"e1c4a7d0-1b2c-4d3e-8f90-a1b2c3d4e5f6","n":2,"title":"Drafts","action":"skip","reason":"--exclude-sheet-tag"}
 {"type":"app.done","schemaVersion":1,"time":"2026-12-15T02:00:31.200Z","appId":"4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f","name":"Sales","outcome":"success","sheetCount":2,"sheetsUpdated":1,"durationMs":31190}
-{"type":"run.done","schemaVersion":1,"time":"2026-12-15T02:00:31.210Z", ...}
 ```
 
 What a `sheet.done` line means depends on the run:
