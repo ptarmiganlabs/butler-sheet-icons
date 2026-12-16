@@ -43,7 +43,7 @@ A stopped run always exits with `130`, `143` or `129`, however many apps were do
 
 ### What exits with 2
 
-A run that processed at least one app and failed at least one. One bad app does not stop the others: every selected app is still attempted, and the log and the run card at the end say which apps failed and why.
+A run that processed at least one app and failed at least one. One bad app does not stop the others: every selected app is still attempted, and the log and the run card at the end say which apps failed and why. The run card's result reads `PARTIAL` for such a run, not `FAILED`.
 
 An app counts as failed when any of its sheets could not be updated, or its icon could not be removed. The other sheets in that app are still attempted.
 
@@ -246,7 +246,12 @@ An app's `outcome` is `partial` when only some of its sheets were done. Butler S
 
 ### What the report never contains
 
-The report says what happened, not how the run was set up. No option values are copied into it: not the API key, passwords, certificate files or host names. Error messages are included as Butler Sheet Icons logged them, with any credentials inside them, such as a password in a URL, replaced by `[REDACTED]`.
+The report says what happened, not how the run was set up. It never contains the API key, passwords, or the contents or paths of certificate files, and the server or tenant address is not one of its fields.
+
+Two things in it come from your setup, so check them before you share a report outside your organisation:
+
+- **`selection.selector`** repeats the tag or collection the apps were chosen by, as you gave it to `--qliksensetag` or `--collectionid`.
+- **`error.message`** is the error as Butler Sheet Icons logged it, and it can name the server, for example `getaddrinfo ENOTFOUND sense.example.com`. Credentials inside a message, such as a password in a URL, are replaced by `[REDACTED]`.
 
 ### Keeping a program working across versions {#keeping-a-program-working-across-versions}
 
