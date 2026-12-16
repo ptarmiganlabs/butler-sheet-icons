@@ -26,11 +26,11 @@ Every command reports its outcome in the process exit code:
 | `1`       | Nothing succeeded. The command line was refused, the run stopped before its first app, every app failed, or the run stopped itself to protect the apps that were left (see below).                                                                                          |
 | `2`       | Partly done: at least one app was processed, and at least one could not be.                                                                                                                                                                                                 |
 | `130`     | The run was stopped with Ctrl-C (SIGINT). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                                              |
-| `143`     | The run was stopped with SIGTERM (`docker stop`, `kubectl delete pod`). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                |
+| `143`     | The run was stopped with SIGTERM (`docker stop`, `kubectl delete pod`), or with a `stop` on standard input (`--stop-on-stdin`). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                        |
 | `129`     | The terminal was closed or the connection dropped (SIGHUP). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                            |
 | `141`     | The command's output pipe closed before it finished writing. See [Exit code 141](#exit-code-141). With `--outputformat json`, only when the log's pipe (standard error) closed: see [When the reader goes away](/guide/advanced/json-run-report#when-the-reader-goes-away). |
 
-A stopped run always exits with `130`, `143` or `129`, however many apps were done before the signal arrived.
+A stopped run always exits with `130`, `143` or `129`, however many apps were done before it was stopped.
 
 `2` is only ever reported by the four commands that work through apps: `create-sheet-thumbnails` and `remove-sheet-icons`, for both Qlik Sense Enterprise on Windows and Qlik Sense Cloud, whether you start them directly or from the wizard (`-i`, or the `interactive` command). Every other command (`browser`, `doctor`, `qscloud list-collections`) exits with `0` or `1`, as before.
 
@@ -244,7 +244,7 @@ An example, for a run over two apps where one failed (shortened, and spread over
 | `outcome`                 | How the run ended, in one word. See the table below.                                                                                                                                                                                                                                |
 | `exitCode`                | The exit code the process ends with.                                                                                                                                                                                                                                                |
 | `appsAttempted`           | How many apps the run started on. `0` means the run stopped before its first app.                                                                                                                                                                                                   |
-| `interrupted`             | `null`, or the signal that stopped the run: `{ "signal": "SIGINT" }`.                                                                                                                                                                                                               |
+| `interrupted`             | `null`, or what stopped the run. A signal: `{ "signal": "SIGINT", "source": "signal" }`. A `stop` on standard input ([`--stop-on-stdin`](/guide/concepts/interrupting-a-run#stop-on-stdin)): `{ "signal": null, "source": "stdin" }`.                                               |
 | `stopped`                 | `null`, or the app at which the run stopped itself and why: `{ "appId": "...", "reason": "..." }`.                                                                                                                                                                                  |
 | `error`                   | `null`, or `{ "message": "..." }`: the first error that stopped the run, for example `Content library does not exist`. Errors that only failed one app are in the log, not here.                                                                                                    |
 | `selection`               | How the apps were chosen: how many were named with `--appid` (`named`), how many came from `--qliksensetag` or `--collectionid` (`fromSelector`), how many that made in all (`total`), and which tag or collection (`selector`). `null` when the run stopped before selecting apps. |
@@ -266,7 +266,7 @@ The run's `outcome`:
 | `partial`     | Some apps were processed and some failed.               | `2`                   |
 | `failed`      | No app was processed, or the run stopped itself.        | `1`                   |
 | `not-started` | The run stopped before its first app. `error` says why. | `1`                   |
-| `interrupted` | The run was stopped by a signal.                        | `130`, `143` or `129` |
+| `interrupted` | The run was stopped, by a signal or by a `stop`.        | `130`, `143` or `129` |
 
 An app's `outcome` is `partial` when only some of its sheets were done. Butler Sheet Icons 6.0.0 does not report apps that way yet: an app with any sheet that could not be updated is reported as `failed`. The value is listed now so a program written today handles it when it does appear.
 
@@ -304,7 +304,7 @@ What a `sheet.done` line means depends on the run:
 
 A sheet that could not be done gets no `sheet.done` line; its app's `app.done` then has the outcome `failed`, and the log says why. An app that could not be opened gets `app.start` and `app.done`, with no `app.open` between them.
 
-A run that is stopped with Ctrl-C or `docker stop` finishes the app it is on with an `app.done` whose outcome is `interrupted`, then writes the report. A second Ctrl-C stops the run at once, and the `app.done` of the app it was on can then be missing. The report is written in every case, and it is always the last line. A run that stops before its apps are chosen, for example because it cannot reach the server, writes the report alone.
+A run that is stopped with Ctrl-C, `docker stop` or a `stop` on standard input finishes the app it is on with an `app.done` whose outcome is `interrupted`, then writes the report. A second Ctrl-C or `stop` stops the run at once, and the `app.done` of the app it was on can then be missing. The report is written in every case, and it is always the last line. A run that stops before its apps are chosen, for example because it cannot reach the server, writes the report alone.
 
 To follow a run from a script, filter on `type`. For example, to print each app's outcome as it finishes:
 
