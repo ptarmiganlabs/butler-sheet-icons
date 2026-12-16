@@ -118,9 +118,13 @@ export const applyRunOutputFormat = (
 
     if (options[INTERACTIVE_OPTION_ATTRIBUTE] === true) {
         // Exits, through Commander's own error path: the same stream, code and version stamp as
-        // any other refused command line.
+        // any other refused command line. Named by where the value came from: set in the
+        // environment (or a `.env` file), it is a variable the operator never typed here.
+        const envName = actionCommand.options.find(isRunOutputFormatOption)?.envVar;
         actionCommand.error(
-            "error: option '--outputformat json' cannot be used with option '-i, --interactive'. The wizard asks its questions on stdout, where the JSON report goes. Run the wizard without --outputformat, then add --outputformat json to the command line it shows."
+            actionCommand.getOptionValueSource('outputformat') === 'env' && envName
+                ? `error: environment variable ${envName}=json cannot be used with option '-i, --interactive'. The wizard asks its questions on stdout, where the JSON report goes. Unset ${envName} (or remove it from the .env file) for the wizard run.`
+                : "error: option '--outputformat json' cannot be used with option '-i, --interactive'. The wizard asks its questions on stdout, where the JSON report goes. Run the wizard without --outputformat, then add --outputformat json to the command line it shows."
         );
     }
 

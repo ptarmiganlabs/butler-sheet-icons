@@ -186,6 +186,32 @@ describe('applyRunOutputFormat', () => {
         expect(d.begin).not.toHaveBeenCalled();
     });
 
+    test('json from the environment is named as the environment variable in the refusal', async () => {
+        const { program, run } = smallRun();
+        const envName = run.options.find((option) => option.long === '--outputformat')?.envVar;
+        const saved = process.env[envName];
+        process.env[envName] = 'json';
+        try {
+            await program.parseAsync(['qseow', 'create-sheet-thumbnails', '-i'], { from: 'user' });
+        } finally {
+            if (saved === undefined) delete process.env[envName];
+            else process.env[envName] = saved;
+        }
+
+        let refusal;
+        try {
+            applyRunOutputFormat(run, deps());
+        } catch (err) {
+            refusal = err;
+        }
+
+        expect(envName).toMatch(/^BSI_/);
+        expect(refusal?.exitCode).toBe(1);
+        expect(refusal?.message).toContain(`environment variable ${envName}=json`);
+        expect(refusal?.message).toContain(`Unset ${envName}`);
+        expect(refusal?.message).not.toContain("option '--outputformat json'");
+    });
+
     test('-i with text is not refused', async () => {
         const { program, run } = smallRun();
         await program.parseAsync(
