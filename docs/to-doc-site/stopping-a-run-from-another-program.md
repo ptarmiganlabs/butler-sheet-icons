@@ -132,7 +132,7 @@ To try it by hand from a Linux or macOS shell, send a `stop` after 20 seconds an
 
 ### If your program goes away
 
-If your program crashes or is killed, its end of the pipe closes, and the run stops cleanly with `143`, as if it had written `stop`. You do not need the option for that to happen when your program reads the run's log through a pipe: when the log's reader goes away, the run stops the same clean way, and exits with `141`. It closes the browser, puts back any app owner it changed, and signs out of Qlik Sense. If your program holds both pipes, the run stops for whichever close it notices first. Standard input closing is noticed at once, but a closed log only when the run next writes a line. So the exit code can be either `143` or `141`. Treat both as "stopped because my program went away". With `--outputformat json`, the report says which of the two stopped it.
+If your program crashes or is killed, its end of the pipe closes, and the run stops cleanly with `143`, as if it had written `stop`. You do not need the option for that to happen when your program reads the run's log through a pipe: when the log's reader goes away, the run stops the same clean way, and exits with `141`. It closes the browser and puts back any app owner it changed, and it ends a session it started with `--login-method session`. If your program holds both pipes, the run stops for whichever close it notices first. Standard input closing is noticed at once, but a closed log only when the run next writes a line. So the exit code can be either `143` or `141`. Treat both as "stopped because my program went away". With `--outputformat json`, the report says which of the two stopped it.
 
 ### Where it cannot be used
 

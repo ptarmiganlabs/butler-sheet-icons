@@ -316,12 +316,12 @@ butler-sheet-icons qseow create-sheet-thumbnails ... --outputformat json | jq -r
 
 With `--outputformat json`, standard output carries only these lines. So if the program reading it stops reading before the run ends (for example `| head -n 1`, or a monitoring script that disconnects), Butler Sheet Icons does not stop the run halfway through an app:
 
-- the run carries on to the end, and signs out of Qlik Sense as usual;
+- the run carries on to the end and finishes as usual;
 - it says once, on standard error, that standard output was closed;
 - it writes nothing more to standard output, so there is no report;
 - it exits with the exit code the run would have had anyway.
 
-Standard error is different: it carries the log. If the program reading it closes it during a run, Butler Sheet Icons stops the run the way Ctrl-C does. It closes the browser, puts back any app owner it changed with `--change-app-owner`, and signs out of Qlik Sense. Then it writes the report and exits with `141`. The report's `interrupted` field is `{ "signal": null, "source": "output" }`. If the report had already been written when the log was closed, nothing changes, and the run exits with the code the report states.
+Standard error is different: it carries the log. If the program reading it closes it during a run, Butler Sheet Icons stops the run the way Ctrl-C does. It closes the browser and puts back any app owner it changed with `--change-app-owner`. A session it started with `--login-method session` is ended. Any other sign-in is not signed out, as after Ctrl-C: the browser closes, and Qlik Sense ends that session when it times out. Then the run writes the report and exits with `141`. The report's `interrupted` field is `{ "signal": null, "source": "output" }`. If the run was already stopping, because of Ctrl-C, `docker stop` or a `stop` on standard input, the closed log changes nothing: the run keeps that stop's exit code and source. Nothing changes either if the report had already been written when the log was closed: the run exits with the code the report states.
 
 Without `--outputformat json`, the log goes to standard output. If it is closed during a run, the run stops the same clean way and exits with `141`. Outside a run, for example `butler-sheet-icons browser list-available | head -3`, the command exits with `141` at once, as before.
 
