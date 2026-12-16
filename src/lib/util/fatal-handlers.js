@@ -82,6 +82,7 @@
 import { logger as defaultLogger } from '../../globals.js';
 import { writeCrashDump as defaultWriteCrashDump } from './crash-dump.js';
 import { restoreLiveTerminal } from './run-live.js';
+import { flushAndExit as defaultFlushAndExit } from './flush-exit.js';
 import { emitJsonRunReportOnce, noteJsonRunError } from './run-report-json.js';
 import { RUN_OUTCOMES } from './run-outcome.js';
 
@@ -92,13 +93,13 @@ import { RUN_OUTCOMES } from './run-outcome.js';
  *
  * @param {Error} err - The error that caused the crash.
  *
- * @returns {void}
+ * @returns {boolean} True if this call wrote the report, so the exit must drain stdout first.
  */
 const emitCrashJsonReport = (err) => {
     noteJsonRunError(err);
     // Named rather than inferred: a crash during a shutdown would otherwise read as
     // `interrupted`, which the docs tie to 130/143/129, beside the exit 1 this path really takes.
-    emitJsonRunReportOnce({ exitCode: 1, outcome: RUN_OUTCOMES.FAILED });
+    return emitJsonRunReportOnce({ exitCode: 1, outcome: RUN_OUTCOMES.FAILED });
 };
 
 // ---------------------------------------------------------------------------
@@ -390,11 +391,19 @@ function handleFatal(err, source, deps) {
 
     // After the FATAL line, which goes to stderr like every log line in a JSON run, and before the
     // crash dump, whose wait the watchdog can cut short: the report is what a JSON caller reads.
+    let wroteJsonReport = false;
     try {
-        deps.emitJsonReport(err);
+        wroteJsonReport = deps.emitJsonReport(err) === true;
     } catch {
         // The crash dump and the exit come first.
     }
+
+    // A report on a pipe can still be queued when the dump settles - pipes are asynchronous on
+    // macOS and Windows - and a hard exit would cut the line off. Drained first, as the signal path
+    // drains its verdict; `flushAndExit` bounds the wait itself.
+    const exit = wroteJsonReport
+        ? (code) => deps.flushAndExit(code, { exit: deps.exit })
+        : deps.exit;
 
     try {
         // `Promise.resolve` so that a `writeCrashDump` which returns a
@@ -402,11 +411,11 @@ function handleFatal(err, source, deps) {
         // never become a new fatal event.
         Promise.resolve(deps.writeCrashDump(err, source))
             .catch(() => {})
-            .finally(() => exitOnce(1, deps.exit));
+            .finally(() => exitOnce(1, exit));
     } catch {
         // `writeCrashDump` threw synchronously. Exit anyway — that is the one
         // thing this handler must always do.
-        exitOnce(1, deps.exit);
+        exitOnce(1, exit);
     }
 }
 
@@ -467,7 +476,9 @@ function registerListener(emitter, event, listener) {
  * @param {Function} [options.restoreTerminal] - Terminal restore hook, run before the fatal
  *   line is logged. Defaults to the live run view's {@link restoreLiveTerminal}.
  * @param {Function} [options.emitJsonReport] - Writes the JSON run report for the crash, under
- *   `--outputformat json` only. Defaults to the real one.
+ *   `--outputformat json` only, and returns whether it did. Defaults to the real one.
+ * @param {Function} [options.flushAndExit] - Drain-then-exit helper, used instead of a hard exit
+ *   once a JSON report was written. Defaults to the real {@link defaultFlushAndExit}.
  *
  * @returns {void}
  */
@@ -476,6 +487,7 @@ export function installFatalHandlers({
     writeCrashDump = defaultWriteCrashDump,
     restoreTerminal = restoreLiveTerminal,
     emitJsonReport = emitCrashJsonReport,
+    flushAndExit = defaultFlushAndExit,
     /**
      * Default exit function: terminate the process with the given code.
      *
@@ -490,7 +502,15 @@ export function installFatalHandlers({
 } = {}) {
     removeInstalledListeners();
 
-    const deps = { logger, writeCrashDump, exit, watchdogMs, restoreTerminal, emitJsonReport };
+    const deps = {
+        logger,
+        writeCrashDump,
+        exit,
+        watchdogMs,
+        restoreTerminal,
+        emitJsonReport,
+        flushAndExit,
+    };
 
     /**
      * Listener for synchronous uncaught exceptions.
