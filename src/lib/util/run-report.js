@@ -36,7 +36,15 @@ import {
 } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
 import { createRunOutcome, gradeRun, RUN_OUTCOMES } from './run-outcome.js';
-import { isJsonRun, noteJsonRunReport } from './run-report-json.js';
+import {
+    emitAppDone,
+    emitAppOpen,
+    emitAppStart,
+    emitRunStart,
+    emitSheetDone,
+    isJsonRun,
+    noteJsonRunReport,
+} from './run-report-json.js';
 
 /**
  * The run report: one object holding what a run resolved and decided, read by
@@ -546,7 +554,7 @@ const markAppFailed = (report, appId) => {
     if (entry) {
         entry.failed = true;
     } else {
-        addAppToReport(report, { id: appId }).failed = true;
+        pushAppEntry(report, { id: appId }).failed = true;
     }
 };
 
@@ -578,7 +586,7 @@ const markAppInterrupted = (report, appId) => {
     if (entry) {
         entry.interrupted = true;
     } else {
-        addAppToReport(report, { id: appId }).interrupted = true;
+        pushAppEntry(report, { id: appId }).interrupted = true;
     }
 };
 
@@ -675,7 +683,7 @@ export const selectionCounts = ({ namedAppIds, selectorAppIds }) => {
 };
 
 /**
- * Open a per-app section in the report.
+ * Make an app's entry in the report, and hand it to the live view.
  *
  * Real runs additionally record outcome fields directly on the entry as they
  * happen: `sheetsUpdated`, `imagesKeptFiles`, `imagesKeptBytes`,
@@ -689,9 +697,9 @@ export const selectionCounts = ({ namedAppIds, selectorAppIds }) => {
  * @param {string} [app.name] - App name, when known.
  * @param {number} [app.sheetCount] - Number of sheets found.
  *
- * @returns {object} The app entry; pass it to {@link recordSheetDecision}.
+ * @returns {object} The app entry.
  */
-export const addAppToReport = (report, { id, name, sheetCount }) => {
+const pushAppEntry = (report, { id, name, sheetCount }) => {
     const entry = {
         id,
         name: name ?? null,
@@ -712,11 +720,36 @@ export const addAppToReport = (report, { id, name, sheetCount }) => {
 };
 
 /**
+ * Open a per-app section in the report: the app is open and its sheets are
+ * listed. For the processors and planners.
+ *
+ * Besides the entry, this is the run's `app.open` moment: under
+ * `--outputformat json` it writes that progress line (issue #1257). The loop's
+ * own fallbacks - an app that failed or was interrupted before it opened -
+ * make their entry with {@link pushAppEntry} instead, because that app never
+ * opened.
+ *
+ * @param {object} report - The report.
+ * @param {object} app - App facts.
+ * @param {string} app.id - App id.
+ * @param {string} [app.name] - App name, when known.
+ * @param {number} [app.sheetCount] - Number of sheets found.
+ *
+ * @returns {object} The app entry; pass it to {@link recordSheetDecision}.
+ */
+export const addAppToReport = (report, app) => {
+    const entry = pushAppEntry(report, app);
+    emitAppOpen(entry);
+    return entry;
+};
+
+/**
  * Record one sheet's decision.
  *
  * @param {object} appEntry - From {@link addAppToReport}.
  * @param {object} decision - The decision.
  * @param {number} decision.n - 1-based sheet position (after rank sort).
+ * @param {string|null} [decision.id] - The sheet's engine object id (`qInfo.qId`).
  * @param {string} decision.title - Sheet title.
  * @param {'update'|'blur'|'skip'|'clear'} decision.action - What the run would do:
  *     `update` a regular thumbnail, `blur` it, `skip` the sheet, or `clear` an
@@ -726,12 +759,15 @@ export const addAppToReport = (report, { id, name, sheetCount }) => {
  *
  * @returns {void}
  */
-export const recordSheetDecision = (appEntry, { n, title, action, reason = null }) => {
-    appEntry.sheets.push({ n, title, action, reason });
+export const recordSheetDecision = (appEntry, { n, id = null, title, action, reason = null }) => {
+    const row = { n, id, title, action, reason };
+    appEntry.sheets.push(row);
 
-    // Repaint the live per-app block. The row was recorded first, so the
-    // display can only ever show what the report already holds.
+    // Repaint the live per-app block, and under `--outputformat json` write the
+    // `sheet.done` line (issue #1257). The row was recorded first, so neither
+    // can ever show what the report does not hold.
     activeLiveView()?.sheetRecorded(appEntry);
+    emitSheetDone(appEntry, row);
 };
 
 /**
@@ -994,6 +1030,7 @@ export const renderDryRunReport = (report, log = logger) => {
  * @param {object} appEntry - From {@link addAppToReport}.
  * @param {object} planned - The sheet and its decisions.
  * @param {number} planned.n - 1-based sheet position.
+ * @param {string|null} [planned.id] - The sheet's engine object id (`qInfo.qId`).
  * @param {string} planned.title - Sheet title.
  * @param {boolean} planned.excludeSheet - Whether an exclude rule matched.
  * @param {string|null} planned.excludeReason - The responsible exclude rule.
@@ -1004,13 +1041,14 @@ export const renderDryRunReport = (report, log = logger) => {
  */
 export const recordPlannedSheet = (
     appEntry,
-    { n, title, excludeSheet, excludeReason, blurSheet, blurReason }
+    { n, id, title, excludeSheet, excludeReason, blurSheet, blurReason }
 ) => {
     if (excludeSheet === true) {
-        recordSheetDecision(appEntry, { n, title, action: 'skip', reason: excludeReason });
+        recordSheetDecision(appEntry, { n, id, title, action: 'skip', reason: excludeReason });
     } else {
         recordSheetDecision(appEntry, {
             n,
+            id,
             title,
             action: blurSheet ? 'blur' : 'update',
             reason: blurReason,
@@ -1165,15 +1203,37 @@ const recordRunEnd = (report, result, totalApps) => {
 };
 
 /**
+ * Write an app's `app.done` line (issue #1257) once the loop is done with it.
+ * A no-op outside `--outputformat json`, and for an app with no entry - which
+ * the per-app callbacks never leave behind, since a failure or an abandon
+ * makes one.
+ *
+ * @param {object} report - The run report.
+ * @param {string} appId - The app.
+ *
+ * @returns {void}
+ */
+const emitAppDoneFor = (report, appId) => {
+    const entry = report.apps.find((app) => app.id === appId);
+    if (entry) {
+        emitAppDone(entry);
+    }
+};
+
+/**
  * The per-app callback of a dry run: plans one app, and marks it on the report when its planning
  * broke or was abandoned by a signal, whatever rows it recorded before it stopped.
  *
  * @param {object} report - The run report.
  * @param {Function} planApp - The platform planner, `(appId, report) => Promise`.
  *
- * @returns {Function} `(appId) => Promise`, for `runOverApps`.
+ * Under `--outputformat json` it also writes the app's `app.start` and
+ * `app.done` lines (issue #1257), as the real run's callback does.
+ *
+ * @returns {Function} `(appId, position) => Promise`, for `runOverApps`.
  */
-const planAppOnReport = (report, planApp) => async (appId) => {
+const planAppOnReport = (report, planApp) => async (appId, position) => {
+    emitAppStart(appId, position);
     markAppInFlight(report, appId);
     try {
         return await planApp(appId, report);
@@ -1193,6 +1253,7 @@ const planAppOnReport = (report, planApp) => async (appId) => {
         throw err;
     } finally {
         clearAppInFlight(report, appId);
+        emitAppDoneFor(report, appId);
     }
 };
 
@@ -1312,8 +1373,14 @@ export const runOverAppsWithReport = async ({
     const removal = isRemovalReport(report);
 
     // One owner for "how many apps were selected", shared by the verdict
-    // registration and the post-loop stamping below.
-    const totalApps = new Set(appIds).size;
+    // registration and the post-loop stamping below. In the order the loop
+    // works in: each app once, first mention first.
+    const runOrder = [...new Set(appIds)];
+    const totalApps = runOrder.length;
+
+    // Under `--outputformat json`, the run's first progress line (issue #1257):
+    // the selection and the plan are settled and no app has started.
+    emitRunStart(report, runOrder);
 
     // From here to the `finally` below, a signal shuts the run down
     // gracefully instead of exiting on the spot: there is work to unwind and a
@@ -1357,6 +1424,7 @@ export const runOverAppsWithReport = async ({
                           total: position.total,
                           id: appId,
                       });
+                      emitAppStart(appId, position);
                       markAppInFlight(report, appId);
                       try {
                           const result = await processApp(appId, report);
@@ -1365,7 +1433,7 @@ export const runOverAppsWithReport = async ({
                           // verdict's ok-count silently undercounts a processor
                           // that recorded nothing.
                           if (!report.apps.some((app) => app.id === appId)) {
-                              addAppToReport(report, { id: appId });
+                              pushAppEntry(report, { id: appId });
                           }
 
                           return result;
@@ -1414,6 +1482,10 @@ export const runOverAppsWithReport = async ({
                                       process.stdout.write(row);
                                   }
                               }
+
+                              // Last, once the duration is stamped: the line
+                              // says what `run.done` will say about this app.
+                              emitAppDone(entry);
                           }
                       }
                   }

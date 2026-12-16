@@ -116,6 +116,7 @@ export const qseowPlanApp = async (appId, options, report) => {
 
                 recordPlannedSheet(appEntry, {
                     n: iSheetNum,
+                    id: engineSheetId,
                     title: sheet.qMeta.title,
                     excludeSheet,
                     excludeReason,

@@ -2,12 +2,18 @@ import { describe, test, expect, beforeEach, afterEach, jest } from '@jest/globa
 
 import {
     RUN_REPORT_SCHEMA_VERSION,
+    PROGRESS_TYPES,
     beginJsonRun,
     isJsonRun,
     noteJsonRunReport,
     noteJsonRunError,
     resetJsonRun,
     emitJsonRunReportOnce,
+    emitRunStart,
+    emitAppStart,
+    emitAppOpen,
+    emitSheetDone,
+    emitAppDone,
     buildRunReportDocument,
 } from '../run-report-json.js';
 import {
@@ -52,8 +58,14 @@ const twoAppReport = () => {
     });
 
     const ok = addAppToReport(report, { id: 'app-1', name: 'Sales', sheetCount: 2 });
-    recordSheetDecision(ok, { n: 1, title: 'Overview', action: 'update' });
-    recordSheetDecision(ok, { n: 2, title: 'Drafts', action: 'skip', reason: 'exclude-sheet-tag' });
+    recordSheetDecision(ok, { n: 1, id: 'sheet-o', title: 'Overview', action: 'update' });
+    recordSheetDecision(ok, {
+        n: 2,
+        id: 'sheet-d',
+        title: 'Drafts',
+        action: 'skip',
+        reason: 'exclude-sheet-tag',
+    });
     ok.sheetsUpdated = 1;
     ok.durationMs = 4200;
 
@@ -94,9 +106,18 @@ describe('outside a JSON run', () => {
     });
 });
 
+// The progress lines a report's own building writes (issue #1257) go nowhere in the tests that
+// read only the report line, which they hand their own writer.
+const discard = () => {};
+
 describe('the report line', () => {
     beforeEach(() => {
-        beginJsonRun({ command: 'qseow create-sheet-thumbnails', toolVersion: '6.0.0', now: T0 });
+        beginJsonRun({
+            command: 'qseow create-sheet-thumbnails',
+            toolVersion: '6.0.0',
+            now: T0,
+            write: discard,
+        });
     });
 
     test('is exactly one line of JSON, newline-terminated, never pretty-printed', () => {
@@ -128,6 +149,8 @@ describe('the report line', () => {
         expect(doc).toMatchObject({
             type: 'run.done',
             schemaVersion: RUN_REPORT_SCHEMA_VERSION,
+            // When the line was written, as on every progress line (issue #1257).
+            time: '2026-12-15T10:05:00.000Z',
             tool: 'butler-sheet-icons',
             toolVersion: '6.0.0',
             command: 'qseow create-sheet-thumbnails',
@@ -193,8 +216,14 @@ describe('the document', () => {
                 sheetsUpdated: 1,
                 durationMs: 4200,
                 sheets: [
-                    { n: 1, title: 'Overview', action: 'update', reason: null },
-                    { n: 2, title: 'Drafts', action: 'skip', reason: 'exclude-sheet-tag' },
+                    { n: 1, id: 'sheet-o', title: 'Overview', action: 'update', reason: null },
+                    {
+                        n: 2,
+                        id: 'sheet-d',
+                        title: 'Drafts',
+                        action: 'skip',
+                        reason: 'exclude-sheet-tag',
+                    },
                 ],
             },
             {
@@ -416,7 +445,7 @@ describe('secrets never reach the document', () => {
 
 describe('noteJsonRunError', () => {
     test('keeps the first error: the cause, not its consequences', () => {
-        beginJsonRun({ command: 'qseow create-sheet-thumbnails', now: T0 });
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', now: T0, write: discard });
         noteJsonRunError(new Error('first'));
         noteJsonRunError(new Error('second'));
         const out = capture();
@@ -429,7 +458,7 @@ describe('noteJsonRunError', () => {
 
 describe('the outcome a caller did not grade', () => {
     const emitted = (exitCode, report = null) => {
-        beginJsonRun({ command: 'qseow create-sheet-thumbnails', now: T0 });
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', now: T0, write: discard });
         if (report) {
             noteJsonRunReport(report);
         }
@@ -455,5 +484,217 @@ describe('the outcome a caller did not grade', () => {
         markInterrupted('SIGINT');
 
         expect(emitted(130)).toBe('interrupted');
+    });
+});
+
+describe('progress lines (issue #1257)', () => {
+    let out;
+
+    beforeEach(() => {
+        out = capture();
+        beginJsonRun({
+            command: 'qseow create-sheet-thumbnails',
+            toolVersion: '6.0.0',
+            now: T0,
+            write: out.write,
+        });
+    });
+
+    const parsed = () => out.lines().map((line) => JSON.parse(line));
+
+    test('every line is one compact JSON object with its type, the schema version and the time', () => {
+        const report = twoAppReport();
+        emitRunStart(report, ['app-1', 'app-2']);
+        emitAppStart('app-1', { n: 1, total: 2 });
+        emitAppDone(report.apps[0]);
+
+        expect(out.text().endsWith('\n')).toBe(true);
+        expect(out.text()).not.toMatch(/\n\s/);
+        const types = Object.values(PROGRESS_TYPES);
+        for (const line of parsed()) {
+            expect(types).toContain(line.type);
+            expect(line.schemaVersion).toBe(RUN_REPORT_SCHEMA_VERSION);
+            expect(line.time).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+        }
+        // The report's own building wrote app.open twice and sheet.done twice.
+        expect(parsed().map((line) => line.type)).toEqual([
+            'app.open',
+            'sheet.done',
+            'sheet.done',
+            'app.open',
+            'run.start',
+            'app.start',
+            'app.done',
+        ]);
+    });
+
+    test('run.start states the selection as run.done does, and the apps in run order', () => {
+        const report = twoAppReport();
+        emitRunStart(report, ['app-1', 'app-2']);
+        const doc = buildRunReportDocument({
+            command: report.command,
+            dryRun: false,
+            toolVersion: '6.0.0',
+            startedAt: T0,
+            report,
+            error: null,
+            outcome: 'partial',
+            exitCode: 2,
+            now: T1,
+        });
+
+        const [start] = parsed().filter((line) => line.type === 'run.start');
+        expect(start).toMatchObject({
+            tool: 'butler-sheet-icons',
+            toolVersion: '6.0.0',
+            command: 'qseow create-sheet-thumbnails',
+            dryRun: false,
+            appIds: ['app-1', 'app-2'],
+        });
+        expect(start.selection).toEqual(doc.selection);
+    });
+
+    test('app.start and app.open say where the run is and what the app holds', () => {
+        const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: false });
+        emitAppStart('app-1', { n: 1, total: 3 });
+        addAppToReport(report, { id: 'app-1', name: 'Sales', sheetCount: 4 });
+
+        expect(parsed()).toMatchObject([
+            { type: 'app.start', appId: 'app-1', n: 1, total: 3 },
+            { type: 'app.open', appId: 'app-1', name: 'Sales', sheetCount: 4 },
+        ]);
+    });
+
+    test('sheet.done is the report row with the app beside it, the sheet id as sheetId', () => {
+        const report = twoAppReport();
+        const doc = buildRunReportDocument({
+            command: report.command,
+            dryRun: false,
+            toolVersion: null,
+            startedAt: T0,
+            report,
+            error: null,
+            outcome: 'partial',
+            exitCode: 2,
+            now: T1,
+        });
+
+        const sheetLines = parsed()
+            .filter((line) => line.type === 'sheet.done')
+            // eslint-disable-next-line no-unused-vars
+            .map(({ type, schemaVersion, time, ...rest }) => rest);
+        expect(sheetLines).toEqual(
+            doc.apps[0].sheets.map(({ id, ...sheet }) => ({
+                appId: 'app-1',
+                sheetId: id,
+                ...sheet,
+            }))
+        );
+    });
+
+    test('app.done is the report app without its sheets, so the two cannot disagree', () => {
+        const report = twoAppReport();
+        out = capture();
+        beginJsonRun({ command: report.command, now: T0, write: out.write });
+        report.apps.forEach(emitAppDone);
+        const doc = buildRunReportDocument({
+            command: report.command,
+            dryRun: false,
+            toolVersion: null,
+            startedAt: T0,
+            report,
+            error: null,
+            outcome: 'partial',
+            exitCode: 2,
+            now: T1,
+        });
+
+        expect(
+            parsed()
+                // eslint-disable-next-line no-unused-vars
+                .map(({ type, schemaVersion, time, ...rest }) => rest)
+        ).toEqual(
+            // eslint-disable-next-line no-unused-vars
+            doc.apps.map(({ id, sheets, ...app }) => ({ appId: id, ...app }))
+        );
+        expect(parsed().map((line) => line.outcome)).toEqual(['success', 'failed']);
+    });
+
+    test('an app the loop marked interrupted says so on its app.done', () => {
+        const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: false });
+        const entry = addAppToReport(report, { id: 'app-1', name: 'Sales', sheetCount: 1 });
+        entry.interrupted = true;
+
+        emitAppDone(entry);
+
+        expect(parsed().at(-1)).toMatchObject({ type: 'app.done', outcome: 'interrupted' });
+    });
+
+    test('a credential pattern in a title or an app name is redacted on these lines too', () => {
+        const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: false });
+        const entry = addAppToReport(report, {
+            id: 'app-1',
+            name: 'token=TOKEN456',
+            sheetCount: 1,
+        });
+        recordSheetDecision(entry, { n: 1, title: 'apikey: SECRETKEY123', action: 'update' });
+        emitAppDone(entry);
+
+        expect(out.lines()).toHaveLength(3);
+        expect(out.text()).not.toContain('TOKEN456');
+        expect(out.text()).not.toContain('SECRETKEY123');
+    });
+
+    test('nothing follows the report, not even a line from code still unwinding', () => {
+        emitJsonRunReportOnce({ exitCode: 130, outcome: 'interrupted', now: T1 });
+        emitAppStart('app-2', { n: 2, total: 2 });
+        emitSheetDone({ id: 'app-1' }, { n: 1, title: 'Late', action: 'update' });
+
+        expect(parsed().map((line) => line.type)).toEqual(['run.done']);
+    });
+
+    test('a line that cannot be built is dropped, and said once on stderr, not once per line', () => {
+        const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        try {
+            // A BigInt is what JSON.stringify refuses.
+            emitAppOpen({ id: 'app-1', name: 1n, sheetCount: 1 });
+            emitAppOpen({ id: 'app-2', name: 2n, sheetCount: 1 });
+
+            expect(out.lines()).toHaveLength(0);
+            expect(stderr).toHaveBeenCalledTimes(1);
+            expect(String(stderr.mock.calls[0][0])).toContain(
+                'could not build a JSON progress line'
+            );
+        } finally {
+            stderr.mockRestore();
+        }
+    });
+
+    test('a line that cannot be written is dropped quietly, and the run goes on', () => {
+        beginJsonRun({
+            command: 'qseow create-sheet-thumbnails',
+            write: () => {
+                throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+            },
+        });
+
+        expect(() => emitAppStart('app-1', { n: 1, total: 1 })).not.toThrow();
+        expect(() => emitAppOpen({ id: 'app-1', name: 'Sales', sheetCount: 1 })).not.toThrow();
+    });
+});
+
+describe('progress outside a JSON run', () => {
+    test('writes nothing, so a text run keeps its stdout', () => {
+        const write = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        try {
+            const report = twoAppReport();
+            emitRunStart(report, ['app-1']);
+            emitAppStart('app-1', { n: 1, total: 1 });
+            emitAppDone(report.apps[0]);
+
+            expect(write).not.toHaveBeenCalled();
+        } finally {
+            write.mockRestore();
+        }
     });
 });

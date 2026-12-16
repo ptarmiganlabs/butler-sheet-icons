@@ -91,8 +91,8 @@ describe('qseowPlanApp', () => {
         await qseowPlanApp('app-1', { ...OPTIONS, blurSheetTag: 'confidential' }, report);
 
         expect(report.apps[0].sheets).toEqual([
-            { n: 1, title: 'Sheet a', action: 'update', reason: null },
-            { n: 2, title: 'Sheet b', action: 'blur', reason: '--blur-sheet-tag' },
+            { n: 1, id: 'a', title: 'Sheet a', action: 'update', reason: null },
+            { n: 2, id: 'b', title: 'Sheet b', action: 'blur', reason: '--blur-sheet-tag' },
         ]);
     });
 
@@ -110,7 +110,7 @@ describe('qseowPlanApp', () => {
         );
 
         expect(report.apps[0].sheets).toEqual([
-            { n: 1, title: 'Sheet a', action: 'skip', reason: '--exclude-sheet-tag' },
+            { n: 1, id: 'a', title: 'Sheet a', action: 'skip', reason: '--exclude-sheet-tag' },
         ]);
     });
 });

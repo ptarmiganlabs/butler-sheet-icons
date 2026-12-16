@@ -291,6 +291,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                                     if (appEntry) {
                                         recordPlannedSheet(appEntry, {
                                             n: iSheetNum,
+                                            id: engineSheetId,
                                             title: sheet.qMeta.title,
                                             excludeSheet,
                                             excludeReason,
@@ -407,6 +408,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                                     if (appEntry) {
                                         recordPlannedSheet(appEntry, {
                                             n: iSheetNum,
+                                            id: engineSheetId,
                                             title: sheet.qMeta.title,
                                             excludeSheet,
                                             excludeReason,
