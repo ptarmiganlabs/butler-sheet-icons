@@ -668,3 +668,91 @@ describe('the exit is flushed, never bare (issue #1107)', () => {
         endInterruptibleRun();
     });
 });
+
+describe('a stop that cannot unwind (issue #1275)', () => {
+    // An uncaught broken pipe handed to the run can abort the callback the run was waiting on.
+    // Nothing then resumes `runCommand`'s `finally`, the watchdog is unref'd, and without this
+    // the process would exit 0 with no report once the event loop empties.
+    afterEach(() => {
+        endInterruptibleRun();
+    });
+
+    test('listens for the event loop emptying, once however often it is installed', () => {
+        install();
+        install();
+
+        expect(target.listenerCount('beforeExit')).toBe(1);
+    });
+
+    test('exits with the stop code, the verdict and the report when the run never finished', async () => {
+        const { beginJsonRun, resetJsonRun } = await import('../run-report-json.js');
+        const written = [];
+        beginJsonRun({
+            command: 'qseow create-sheet-thumbnails',
+            write: (text) => written.push(text),
+        });
+        try {
+            beginInterruptibleRun();
+            install({ currentExitCode: () => undefined });
+            requestStopFromClosedOutput();
+            expect(exit).not.toHaveBeenCalled();
+
+            target.emit('beforeExit', 0);
+
+            expect(exit).toHaveBeenCalledWith(141);
+            expect(loggedText()).toContain('its shutdown could not finish');
+            expect(emitRunVerdictOnce).toHaveBeenCalled();
+            expect(JSON.parse(written.join('').trim())).toMatchObject({
+                type: 'run.done',
+                outcome: 'interrupted',
+                exitCode: 141,
+                interrupted: { signal: null, source: 'output' },
+            });
+        } finally {
+            resetJsonRun();
+        }
+    });
+
+    test('acts once: the loop emptying again while the exit drains changes nothing', () => {
+        beginInterruptibleRun();
+        install({ currentExitCode: () => undefined });
+        requestStopFromClosedOutput();
+
+        target.emit('beforeExit', 0);
+        target.emit('beforeExit', 0);
+
+        expect(flushAndExit).toHaveBeenCalledTimes(1);
+        expect(
+            logger.warn.mock.calls.filter(([line]) => line.includes('could not finish'))
+        ).toHaveLength(1);
+    });
+
+    test('the same for a signal: SIGTERM exits 143', () => {
+        beginInterruptibleRun();
+        install({ currentExitCode: () => undefined });
+        target.emit('SIGTERM');
+
+        target.emit('beforeExit', 0);
+
+        expect(exit).toHaveBeenCalledWith(143);
+    });
+
+    test('a run that unwound has set the code already, and is left to exit by itself', () => {
+        beginInterruptibleRun();
+        install({ currentExitCode: () => 141 });
+        requestStopFromClosedOutput();
+
+        target.emit('beforeExit', 141);
+
+        expect(exit).not.toHaveBeenCalled();
+        expect(loggedText()).not.toContain('could not finish');
+    });
+
+    test('without a stop, the event loop emptying is an ordinary end', () => {
+        install({ currentExitCode: () => undefined });
+
+        target.emit('beforeExit', 0);
+
+        expect(exit).not.toHaveBeenCalled();
+    });
+});

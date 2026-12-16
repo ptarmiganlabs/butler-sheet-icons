@@ -54,6 +54,13 @@
  *     nobody at a keyboard to send a second, so the second-signal escape does
  *     not cover the container case. {@link INTERRUPT_EXIT_WATCHDOG_MS} bounds
  *     it instead.
+ *   - **A stop that cannot unwind exits anyway** (issue #1275). The watchdog is
+ *     `unref`'d, so if nothing is left to finish the run - an uncaught broken
+ *     pipe handed to the run can abort the very callback the run was waiting
+ *     on - the event loop empties and Node would exit 0 with no report. A
+ *     `beforeExit` listener exits the way the watchdog would instead, with the
+ *     stop's code and the report. A run that did unwind has set that code
+ *     already, and is left to exit by itself.
  *   - **A signal outside a run exits at once.** The wizard, `browser install`
  *     and `doctor` have no report to render and nothing registered to unwind,
  *     so there is nothing to wait for. `runOverAppsWithReport` is the only
@@ -457,6 +464,8 @@ const removeInstalledListeners = () => {
  *     written to when it is a TTY. Defaults to `process.stdout`.
  * @param {Function} [options.flushAndExit] - Drain-then-exit helper. Defaults to the real
  *     {@link flushAndExit}; injected by tests that assert on the exit code directly.
+ * @param {() => number|string|undefined} [options.currentExitCode] - Reads the exit code the
+ *     process would end with. Defaults to `process.exitCode`; injected by tests.
  *
  * @returns {void}
  */
@@ -475,6 +484,7 @@ export const installSignalHandlers = ({
     watchdogMs = INTERRUPT_EXIT_WATCHDOG_MS,
     stdout = process.stdout,
     flushAndExit: flush = flushAndExit,
+    currentExitCode = () => process.exitCode,
 } = {}) => {
     removeInstalledListeners();
 
@@ -509,6 +519,37 @@ export const installSignalHandlers = ({
             // A target that cannot take a listener leaves the default
             // behaviour in place, which is what happened before this existed.
         }
+    }
+
+    /**
+     * Exits a stop that could not unwind, when the event loop has emptied under it (issue
+     * #1275). A run that unwound has set the stop's exit code in `runCommand`'s `finally` and
+     * written its report, and is left to exit by itself.
+     *
+     * Once only: the report and the flush are asynchronous, and `beforeExit` fires again each
+     * time the loop empties until the exit lands.
+     *
+     * @returns {void}
+     */
+    const beforeExit = () => {
+        if (exiting || !isInterrupted() || currentExitCode() === interruptExitCode()) {
+            return;
+        }
+
+        logQuietly(
+            deps.logger,
+            'warn',
+            'The run was stopped, but its shutdown could not finish. Exiting now - the report below covers what had been recorded by this point.'
+        );
+        emitVerdictQuietly();
+        exitOnce(deps);
+    };
+
+    try {
+        target.on('beforeExit', beforeExit);
+        installedListeners.push({ emitter: target, event: 'beforeExit', listener: beforeExit });
+    } catch {
+        // As for the signals: without it, the watchdog still bounds a shutdown that stalls.
     }
 };
 

@@ -555,6 +555,29 @@ describe('a log closed during a run stops it cleanly, on every platform (issue #
         },
         TEST_TIMEOUT_MS
     );
+
+    test(
+        'a broken pipe that leaves the run unable to unwind still exits 141, with the report',
+        async () => {
+            // The uncaught EPIPE aborts the callback app-b was waiting on, so the run never
+            // reaches its `finally`. Without the safety net the event loop empties and the
+            // process exits 0 with no report - a stopped run a scheduler would read as success.
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c'), {
+                env: { BSI_FAKE_UNCAUGHT_EPIPE_APPS: 'app-b' },
+            });
+
+            expect(result.code).toBe(141);
+            expect(theLines(result).at(-1)).toMatchObject({
+                type: 'run.done',
+                outcome: 'interrupted',
+                exitCode: 141,
+                interrupted: { signal: null, source: 'output' },
+            });
+            expect(theLines(result).some((line) => line.appId === 'app-c')).toBe(false);
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
 });
 
 describePosix('a log closed during a run stops it cleanly (issue #1275)', () => {
