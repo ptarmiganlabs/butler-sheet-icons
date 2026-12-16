@@ -10,6 +10,7 @@ import {
     MAX_PENDING_CHARS,
 } from '../stdin-stop.js';
 import { buildStopOnStdinOption, isStopOnStdinOption } from '../../commands/helpers.js';
+import { markInterrupted, resetInterruptState } from '../interrupt.js';
 
 // `--stop-on-stdin` (issue #1258): the line reader, its release, and the command-line checks.
 // The whole path, from a parent's `stop` to exit 143 and the report, is in run-contract.test.js,
@@ -37,6 +38,7 @@ beforeEach(() => {
 afterEach(() => {
     releaseStdinStop();
     setStdinStopTarget(null);
+    resetInterruptState();
 });
 
 describe('what counts as a stop', () => {
@@ -151,6 +153,18 @@ describe('other lines', () => {
         expect(onStop).toHaveBeenCalledTimes(1);
     });
 
+    test('a line over the cap is not a stop when it arrives whole either', async () => {
+        // The same line as above, in one write: whether it counts must not depend on how the
+        // pipe happened to split it.
+        start();
+
+        stream.write(`${' '.repeat(MAX_PENDING_CHARS + 1)}stop\n`);
+        await settle();
+
+        expect(onStop).not.toHaveBeenCalled();
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+    });
+
     test('text up to the cap is kept, so a stop at its end still counts', async () => {
         start();
 
@@ -208,6 +222,40 @@ describe('standard input closing', () => {
         start();
 
         stream.end('hello\n');
+        await settle();
+
+        expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    test('after a signal is not a stop: one Ctrl-C reaching parent and run alike is one stop', async () => {
+        // A parent and Butler Sheet Icons in one terminal both get the Ctrl-C. When the parent
+        // dies of it first, its end of the pipe closes while the run is still shutting down.
+        start({ isStopped: undefined });
+        markInterrupted('SIGINT');
+
+        stream.end();
+        await settle();
+
+        expect(onStop).not.toHaveBeenCalled();
+    });
+
+    test('an explicit stop after a signal still counts: that is the second request', async () => {
+        start({ isStopped: () => true });
+
+        stream.write('stop\n');
+        await settle();
+
+        expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    test('a check that throws leaves a close counting as a stop', async () => {
+        start({
+            isStopped: () => {
+                throw new Error('unreadable');
+            },
+        });
+
+        stream.end();
         await settle();
 
         expect(onStop).toHaveBeenCalledTimes(1);

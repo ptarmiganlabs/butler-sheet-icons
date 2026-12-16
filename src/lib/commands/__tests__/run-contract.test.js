@@ -1003,6 +1003,46 @@ describe('a stop on standard input, on every platform (issue #1258)', () => {
     );
 });
 
+// Signals are POSIX behaviour, as above.
+describePosix('a signal, then standard input closing (issue #1258)', () => {
+    test(
+        "SIGTERM, then the parent's pipe closes: one graceful stop, with the signal's code",
+        async () => {
+            const result = await runCli(
+                json('--appid', 'app-a', 'app-b', 'app-c', '--stop-on-stdin'),
+                {
+                    // The app takes a second to unwind, as a browser close does, so the close
+                    // lands while the run is still shutting down from the signal.
+                    env: { BSI_FAKE_SLOW_APPS: 'app-b', BSI_FAKE_SHUTDOWN_DELAY_MS: '1000' },
+                    stdin: 'pipe',
+                    drive: (child, stderrSoFar) => {
+                        when(stderrSoFar, 'FAKE-APP-START app-b', child, () => {
+                            child.kill('SIGTERM');
+                            // The close after the signal has been taken, as when a parent dies of
+                            // the same Ctrl-C. (A close that lands first is the first stop, and the
+                            // signal then the second: that exits at once, by design.)
+                            when(stderrSoFar, 'FAKE-APP-UNWINDING app-b', child, () =>
+                                child.stdin.end()
+                            );
+                        });
+                    },
+                }
+            );
+
+            expect(result.code).toBe(143);
+            expect(result.stderr).not.toContain('Exiting immediately');
+            const lines = theLines(result);
+            expect(lines.at(-1)).toMatchObject({
+                outcome: 'interrupted',
+                interrupted: { signal: 'SIGTERM', source: 'signal' },
+            });
+            // The graceful path: the app in flight got its app.done before the report.
+            expect(lines.at(-2)).toMatchObject({ type: 'app.done', appId: 'app-b' });
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
 describe('the Qlik Cloud twin (issue #1090)', () => {
     test(
         'one app of two failed: exit 2, outcome partial',

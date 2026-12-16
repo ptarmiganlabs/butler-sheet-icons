@@ -17,9 +17,13 @@
  *   started it has gone: its end of the pipe closes with it.
  * - **A second `stop`** exits at once, as a second Ctrl-C does.
  *
- * Standard input closing *after* a stop changes nothing. A parent that writes `stop` and then
- * closes the pipe - which is what Python's `communicate()` does, or `echo stop |` - asked for one
- * graceful stop, not for an immediate exit.
+ * Standard input closing *after* a stop changes nothing - after a `stop`, or after a signal. A
+ * parent that writes `stop` and then closes the pipe - which is what Python's `communicate()`
+ * does, or `echo stop |` - asked for one graceful stop, not for an immediate exit. And a Ctrl-C at
+ * a terminal reaches the parent and Butler Sheet Icons alike: when the parent dies of it first,
+ * its end of the pipe closes while the run is still shutting down from the same Ctrl-C.
+ *
+ * A line longer than {@link MAX_PENDING_CHARS} is never a stop, however the pipe splits it.
  *
  * ## Released when the run ends
  *
@@ -47,6 +51,7 @@
  */
 
 import { logger as defaultLogger } from '../../globals.js';
+import { isInterrupted } from './interrupt.js';
 
 /** The line that stops a run. */
 export const STOP_LINE = 'stop';
@@ -108,6 +113,21 @@ const warnQuietly = (logger, message) => {
 };
 
 /**
+ * Whether the run is already being stopped, never throwing.
+ *
+ * @param {() => boolean} isStopped - The check.
+ *
+ * @returns {boolean} The check's answer, or false if it throws: a close is then a stop.
+ */
+const safeIsStopped = (isStopped) => {
+    try {
+        return isStopped() === true;
+    } catch {
+        return false;
+    }
+};
+
+/**
  * A listener that does nothing: kept on the stream for its `error` event once the reader is
  * released, so a late error is not an uncaught one.
  *
@@ -125,6 +145,8 @@ const ignore = () => {};
  *     default (see {@link setStdinStopTarget}), which stops the run the first time and exits the
  *     second.
  * @param {object} [options.logger] - Where the warning about other lines goes.
+ * @param {() => boolean} [options.isStopped] - Whether the run is already being stopped, by a
+ *     signal or an earlier `stop`. A close then changes nothing. `isInterrupted` by default.
  *
  * @returns {boolean} False if a reader is already running.
  */
@@ -132,6 +154,7 @@ export const startStdinStop = ({
     stream = process.stdin,
     onStop = stopThroughTarget,
     logger = defaultLogger,
+    isStopped = isInterrupted,
 } = {}) => {
     if (reader !== null) {
         return false;
@@ -156,6 +179,13 @@ export const startStdinStop = ({
     };
 
     const takeLine = (line) => {
+        // The same cap as for a line still arriving, so whether a long line counts does not
+        // depend on how the pipe happened to split it.
+        if (line.length > MAX_PENDING_CHARS) {
+            ignoreLine();
+            return;
+        }
+
         // `trim()` also removes a byte-order mark and a Windows line's `\r`.
         const word = line.trim().toLowerCase();
         if (word === '') {
@@ -209,7 +239,9 @@ export const startStdinStop = ({
             takeLine(last);
         }
 
-        if (!stopRequested) {
+        // Not when the run is already being stopped, by a signal or by a `stop`: one request, one
+        // graceful stop. Only an explicit second `stop` line exits at once.
+        if (!stopRequested && !safeIsStopped(isStopped)) {
             stopRequested = true;
             onStop();
         }
