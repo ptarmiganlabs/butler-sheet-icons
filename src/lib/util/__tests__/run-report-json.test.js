@@ -671,6 +671,28 @@ describe('progress lines (issue #1257)', () => {
         }
     });
 
+    test('an entry that cannot even be read is dropped too, never thrown into the run loop', () => {
+        // The emitters run in the loop's `finally` blocks: a throw there would replace the app's
+        // own error.
+        const unreadable = {
+            get id() {
+                throw new Error('unreadable entry');
+            },
+        };
+        const stderr = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        try {
+            expect(() => emitAppDone(unreadable)).not.toThrow();
+            expect(() => emitAppOpen(unreadable)).not.toThrow();
+            expect(() => emitSheetDone(unreadable, { n: 1, title: 'Sheet' })).not.toThrow();
+
+            expect(out.lines()).toHaveLength(0);
+            expect(stderr).toHaveBeenCalledTimes(1);
+            expect(String(stderr.mock.calls[0][0])).toContain('unreadable entry');
+        } finally {
+            stderr.mockRestore();
+        }
+    });
+
     test('a line that cannot be written is dropped quietly, and the run goes on', () => {
         beginJsonRun({
             command: 'qseow create-sheet-thumbnails',
@@ -697,6 +719,19 @@ describe('progress outside a JSON run', () => {
         } finally {
             write.mockRestore();
         }
+    });
+
+    test('builds nothing either, so a text run cannot be broken by a line it never writes', () => {
+        const unreadable = {
+            get id() {
+                throw new Error('unreadable entry');
+            },
+        };
+
+        expect(() => emitAppDone(unreadable)).not.toThrow();
+        expect(() => emitAppOpen(unreadable)).not.toThrow();
+        expect(() => emitSheetDone(unreadable, { n: 1, title: 'Sheet' })).not.toThrow();
+        expect(() => emitRunStart(unreadable, ['app-1'])).not.toThrow();
     });
 });
 

@@ -522,18 +522,23 @@ export const noteJsonStdoutClosed = () => {
  * carry nothing the report would not. Nothing is written once the report is out (`emitted`) or
  * the reader has gone (`stdoutClosed`).
  *
- * @param {object} line - The line, `type` first.
+ * The line is built here, inside the guard, not by the caller: the emitters run in the run loop's
+ * `finally` blocks, where a throw would replace the app's own error, and in every text run, which
+ * has no use for the line at all.
+ *
+ * @param {() => object} buildLine - Builds the line, `type` first. Called only when the line is
+ *     to be written.
  *
  * @returns {boolean} True if the line was written.
  */
-const writeJsonLine = (line) => {
+const writeJsonLine = (buildLine) => {
     if (!jsonRun || jsonRun.emitted || jsonRun.stdoutClosed) {
         return false;
     }
 
     let text;
     try {
-        text = `${JSON.stringify(redactStrings(redactValue(line)))}\n`;
+        text = `${JSON.stringify(redactStrings(redactValue(buildLine())))}\n`;
     } catch (err) {
         // Said once: a defect that breaks one line usually breaks them all, and one warning per
         // sheet would bury the log.
@@ -556,24 +561,22 @@ const writeJsonLine = (line) => {
 };
 
 /**
- * Write a progress line (issue #1257). A no-op unless a JSON run is in progress.
+ * Write a progress line (issue #1257). A no-op unless a JSON run is in progress, and never
+ * throwing: the fields are built only then, inside {@link writeJsonLine}'s guard.
  *
  * @param {string} type - A word from {@link PROGRESS_TYPES}.
- * @param {object} fields - What the line says besides its type, version and time.
+ * @param {() => object} buildFields - Builds what the line says besides its type, version and
+ *     time.
  *
  * @returns {void}
  */
-const emitProgress = (type, fields) => {
-    if (!jsonRun) {
-        return;
-    }
-
-    writeJsonLine({
+const emitProgress = (type, buildFields) => {
+    writeJsonLine(() => ({
         type,
         schemaVersion: RUN_REPORT_SCHEMA_VERSION,
         time: isoTime(Date.now()),
-        ...fields,
-    });
+        ...buildFields(),
+    }));
 };
 
 /**
@@ -587,14 +590,14 @@ const emitProgress = (type, fields) => {
  * @returns {void}
  */
 export const emitRunStart = (report, appIds) => {
-    emitProgress(PROGRESS_TYPES.RUN_START, {
+    emitProgress(PROGRESS_TYPES.RUN_START, () => ({
         tool: TOOL_NAME,
         toolVersion: jsonRun?.toolVersion ?? null,
         command: report.command,
         dryRun: report.dryRun,
         selection: selectionDocument(report.selection),
         appIds: [...appIds],
-    });
+    }));
 };
 
 /**
@@ -607,11 +610,11 @@ export const emitRunStart = (report, appIds) => {
  * @returns {void}
  */
 export const emitAppStart = (appId, position) => {
-    emitProgress(PROGRESS_TYPES.APP_START, {
+    emitProgress(PROGRESS_TYPES.APP_START, () => ({
         appId,
         n: position?.n ?? null,
         total: position?.total ?? null,
-    });
+    }));
 };
 
 /**
@@ -622,11 +625,11 @@ export const emitAppStart = (appId, position) => {
  * @returns {void}
  */
 export const emitAppOpen = (entry) => {
-    emitProgress(PROGRESS_TYPES.APP_OPEN, {
+    emitProgress(PROGRESS_TYPES.APP_OPEN, () => ({
         appId: entry.id,
         name: entry.name ?? null,
         sheetCount: entry.sheetCount ?? null,
-    });
+    }));
 };
 
 /**
@@ -640,8 +643,10 @@ export const emitAppOpen = (entry) => {
  * @returns {void}
  */
 export const emitSheetDone = (appEntry, row) => {
-    const { id, ...sheet } = sheetDocument(row);
-    emitProgress(PROGRESS_TYPES.SHEET_DONE, { appId: appEntry.id, sheetId: id, ...sheet });
+    emitProgress(PROGRESS_TYPES.SHEET_DONE, () => {
+        const { id, ...sheet } = sheetDocument(row);
+        return { appId: appEntry.id, sheetId: id, ...sheet };
+    });
 };
 
 /**
@@ -656,8 +661,13 @@ export const emitSheetDone = (appEntry, row) => {
  * @returns {void}
  */
 export const emitAppDone = (entry) => {
-    const { id, ...app } = appSummaryDocument(entry, { interrupted: false, inFlightAppId: null });
-    emitProgress(PROGRESS_TYPES.APP_DONE, { appId: id, ...app });
+    emitProgress(PROGRESS_TYPES.APP_DONE, () => {
+        const { id, ...app } = appSummaryDocument(entry, {
+            interrupted: false,
+            inFlightAppId: null,
+        });
+        return { appId: id, ...app };
+    });
 };
 
 /**
