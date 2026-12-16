@@ -56,8 +56,8 @@
  * in issue #1090, and deliberately so: an interrupted run has no outcome to
  * grade. It did not succeed, it did not fail, it was stopped - and a scheduler
  * that sees 130 knows a human pressed Ctrl-C, which is the one thing the graded
- * codes cannot express. `fatal-handlers.js` already sets the precedent with
- * `BROKEN_PIPE_EXIT_CODE = 141` (128 + SIGPIPE).
+ * codes cannot express. A closed output stream follows the same rule with 141
+ * (128 + SIGPIPE): see {@link CLOSED_OUTPUT_EXIT_CODE}.
  *
  * Exit codes are a versioned public interface under issue #1101, so these two
  * numbers cannot change without a major release.
@@ -72,14 +72,26 @@ export const INTERRUPT_EXIT_CODES = Object.freeze({
 const DEFAULT_INTERRUPT_EXIT_CODE = 130;
 
 /**
- * What stopped the run: a signal, or a stop requested on standard input with `--stop-on-stdin`
- * (issue #1258). The second exists for Windows, where a parent process cannot send a signal:
- * Node's `subprocess.kill()` there ends the process outright, whatever signal it names.
+ * What stopped the run: a signal; a stop requested on standard input with `--stop-on-stdin`
+ * (issue #1258), which exists for Windows, where a parent process cannot send a signal - Node's
+ * `subprocess.kill()` there ends the process outright, whatever signal it names; or the program
+ * reading the run's log closing it (issue #1275), which `fatal-handlers.js` hands over.
  */
 export const INTERRUPT_SOURCES = Object.freeze({
     SIGNAL: 'signal',
     STDIN: 'stdin',
+    OUTPUT: 'output',
 });
+
+/**
+ * The exit code for a run stopped because its output was closed by the program reading it: 141,
+ * 128 + `SIGPIPE` (13), the status a shell reports for any other tool killed by a closed pipe.
+ *
+ * Non-zero on purpose. A closed pipe usually cuts a run short, and the exit code tells a
+ * scheduler whether the run did its job (issue #1019). The one number for both ways a closed
+ * output ends a process: at once, outside a run, and after a clean stop, inside one (issue #1275).
+ */
+export const CLOSED_OUTPUT_EXIT_CODE = 141;
 
 /**
  * The exit code for a stop requested on standard input: SIGTERM's 143, set here rather than
@@ -190,11 +202,15 @@ export const interruptSource = () => interruptingSource;
  * The exit code for what interrupted the run.
  *
  * @returns {number} 130 for SIGINT, 143 for SIGTERM, 129 for SIGHUP, 143 for a stop on standard
- *     input, 130 for anything else.
+ *     input, 141 for a closed output, 130 for anything else.
  */
 export const interruptExitCode = () => {
     if (interruptingSource === INTERRUPT_SOURCES.STDIN) {
         return STDIN_STOP_EXIT_CODE;
+    }
+
+    if (interruptingSource === INTERRUPT_SOURCES.OUTPUT) {
+        return CLOSED_OUTPUT_EXIT_CODE;
     }
 
     return INTERRUPT_EXIT_CODES[interruptingSignal] ?? DEFAULT_INTERRUPT_EXIT_CODE;

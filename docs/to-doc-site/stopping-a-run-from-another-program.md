@@ -130,6 +130,10 @@ To try it by hand from a Linux or macOS shell, send a `stop` after 20 seconds an
 (sleep 20; echo stop; sleep 60) | butler-sheet-icons qseow create-sheet-thumbnails <your usual options> --stop-on-stdin
 ```
 
+### If your program goes away
+
+If your program crashes or is killed, its end of the pipe closes, and the run stops cleanly with `143`, as if it had written `stop`. You do not need the option for that to happen when your program reads the run's log through a pipe: when the log's reader goes away, the run stops the same clean way, and exits with `141`. It closes the browser and puts back any app owner it changed, and it ends a session it started with `--login-method session`. If your program holds both pipes, the run stops for whichever close it notices first. Standard input closing is noticed at once, but a closed log only when the run next writes a line. So the exit code can be either `143` or `141`. Treat both as "stopped because my program went away". With `--outputformat json`, the report says which of the two stopped it.
+
 ### Where it cannot be used
 
 - **At a terminal.** Ctrl-C already works there, so the run refuses `--stop-on-stdin` with an error rather than read what you type.
@@ -164,6 +168,12 @@ A signal:
 "interrupted": { "signal": "SIGTERM", "source": "signal" }
 ```
 
+The log closed by the program reading it:
+
+```json
+"interrupted": { "signal": null, "source": "output" }
+```
+
 ---
 
 ## Changes elsewhere on the same page
@@ -177,3 +187,9 @@ A signal:
     | Stopped with SIGTERM, or with `stop` on standard input | `143`     |
 
 3. **Exit codes, the `143` paragraph.** Add at its end: "A run stopped with [`--stop-on-stdin`](#stop-on-stdin) exits `143` too, so a program that stops runs gets the same answer on Windows as it gets from SIGTERM on Linux."
+
+4. **Exit codes, the table.** Add a row after the SIGHUP row (issue #1275):
+
+    | How the run ended                                     | Exit code |
+    | ----------------------------------------------------- | --------- |
+    | Stopped because the program reading its log closed it | `141`     |

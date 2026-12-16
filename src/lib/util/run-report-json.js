@@ -56,7 +56,9 @@ import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
  * way out with no report is a command line Commander refused before any of this ran: exit code 1
  * with an empty stdout means that, and only that. A reader that has gone away gets nothing either,
  * but then there is no one left to read it: the run goes on without stdout and exits with its own
- * code (see {@link noteJsonStdoutClosed}), where a text run exits with 141.
+ * code (see {@link noteJsonStdoutClosed}), where a text run exits with 141. A closed stderr - the
+ * log - is a stop like a signal: the run unwinds, this report says `source: "output"`, and the
+ * process exits 141; if the report was already out, it keeps the report's code (issue #1275).
  *
  * ## State
  *
@@ -163,6 +165,14 @@ export const beginJsonRun = ({
  * @returns {boolean} True under `--outputformat json`.
  */
 export const isJsonRun = () => jsonRun !== null;
+
+/**
+ * Whether this JSON run's report is out: written, or given up on because stdout had closed. From
+ * then on the run has said how it ended, and the process exits with the code the report states.
+ *
+ * @returns {boolean} True once {@link emitJsonRunReportOnce} has run in a JSON run.
+ */
+export const isJsonRunReportOut = () => jsonRun?.emitted === true;
 
 /**
  * Hand the run report to the JSON output. A no-op unless a JSON run is in progress.

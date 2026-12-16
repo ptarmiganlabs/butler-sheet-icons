@@ -10,6 +10,11 @@
  * - `BSI_FAKE_APP_DELAY_MS`: how long every app takes, so a test can act while the run is going.
  * - `BSI_FAKE_SHUTDOWN_DELAY_MS`: how long a slow app takes to unwind once interrupted, as a real
  *   browser close does, so a test can act while the run is shutting down (issue #1258).
+ * - `BSI_FAKE_LOG_EVERY_MS`: how often a slow app writes a log line while it works, as a real app
+ *   logs per sheet, so a log stream closed mid-app is noticed mid-app (issue #1275).
+ * - `BSI_FAKE_UNCAUGHT_EPIPE_APPS`: app ids whose work waits on a callback that throws an uncaught
+ *   `EPIPE` before it can settle that wait, so the app never finishes and nothing is left to keep
+ *   the process alive (issue #1275, a Copilot review case).
  *
  * Every app writes `FAKE-APP-START <id>` to stderr as it starts, so a test knows when to signal,
  * and `FAKE-APP-END <id>` when it is done, failed or not.
@@ -19,6 +24,7 @@
  */
 import { addAppToReport, recordAppOutcome, recordPlannedSheet } from '../../../util/run-report.js';
 import { isInterrupted } from '../../../util/interrupt.js';
+import { logger } from '../../../../globals.js';
 
 const listFrom = (name) =>
     (process.env[name] ?? '')
@@ -56,11 +62,29 @@ const fakeSheet = (appId) => ({
 export const fakeProcessApp = async (appId, report) => {
     process.stderr.write(`FAKE-APP-START ${appId}\n`);
     try {
+        if (listFrom('BSI_FAKE_UNCAUGHT_EPIPE_APPS').includes(appId)) {
+            await waitOnACallbackThatThrows();
+        }
+
         await fakeAppWork(appId, report);
     } finally {
         process.stderr.write(`FAKE-APP-END ${appId}\n`);
     }
 };
+
+/**
+ * A wait that never ends: the timer callback that would settle it throws an uncaught `EPIPE`
+ * first, as a write that bypasses the stream objects can. Once the timer has fired, nothing in
+ * it keeps the process alive.
+ *
+ * @returns {Promise<void>} Never settles.
+ */
+const waitOnACallbackThatThrows = () =>
+    new Promise(() => {
+        setTimeout(() => {
+            throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE', syscall: 'write' });
+        }, 50);
+    });
 
 /**
  * The work {@link fakeProcessApp} stands in for.
@@ -82,7 +106,14 @@ const fakeAppWork = async (appId, report) => {
 
     if (listFrom('BSI_FAKE_SLOW_APPS').includes(appId)) {
         const until = Date.now() + 20000;
+        const logEveryMs = Number(process.env.BSI_FAKE_LOG_EVERY_MS ?? 0);
+        let nextLogAt = Date.now() + logEveryMs;
         while (!isInterrupted() && Date.now() < until) {
+            if (logEveryMs > 0 && Date.now() >= nextLogAt) {
+                logger.info(`Fake app ${appId}: still capturing sheets`);
+                nextLogAt = Date.now() + logEveryMs;
+            }
+
             await sleep(25);
         }
 

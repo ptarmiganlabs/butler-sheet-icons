@@ -5,6 +5,7 @@ import {
     PROGRESS_TYPES,
     beginJsonRun,
     isJsonRun,
+    isJsonRunReportOut,
     noteJsonRunReport,
     noteJsonRunError,
     noteJsonStdoutClosed,
@@ -104,6 +105,49 @@ describe('outside a JSON run', () => {
         expect(() => noteJsonRunReport(twoAppReport())).not.toThrow();
         expect(() => noteJsonRunError(new Error('x'))).not.toThrow();
         expect(isJsonRun()).toBe(false);
+    });
+
+    test('no report is ever out (issue #1275)', () => {
+        expect(isJsonRunReportOut()).toBe(false);
+    });
+});
+
+describe('whether the report is out (issue #1275)', () => {
+    test('not while the run goes on, and from the moment it is written', () => {
+        const out = capture();
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: out.write });
+
+        expect(isJsonRunReportOut()).toBe(false);
+        emitJsonRunReportOnce({ exitCode: 0 });
+
+        expect(isJsonRunReportOut()).toBe(true);
+    });
+
+    test('also when it was given up on because stdout had closed: nothing more goes out', () => {
+        const stderrWrite = jest.spyOn(process.stderr, 'write').mockImplementation(() => true);
+        try {
+            beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: discard });
+            noteJsonStdoutClosed();
+            emitJsonRunReportOnce({ exitCode: 0 });
+
+            expect(isJsonRunReportOut()).toBe(true);
+        } finally {
+            stderrWrite.mockRestore();
+        }
+    });
+
+    test('a closed output is the source the report names', () => {
+        const out = capture();
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: out.write });
+        markInterrupted(null, INTERRUPT_SOURCES.OUTPUT);
+
+        emitJsonRunReportOnce({ exitCode: 141, outcome: 'interrupted' });
+
+        expect(JSON.parse(out.text())).toMatchObject({
+            outcome: 'interrupted',
+            exitCode: 141,
+            interrupted: { signal: null, source: 'output' },
+        });
     });
 });
 

@@ -4,6 +4,7 @@ import {
     INTERRUPT_EXIT_CODES,
     INTERRUPT_SOURCES,
     STDIN_STOP_EXIT_CODE,
+    CLOSED_OUTPUT_EXIT_CODE,
     markInterrupted,
     isInterrupted,
     interruptSignal,
@@ -118,6 +119,38 @@ describe('interrupt state', () => {
 
             expect(isInterrupted()).toBe(false);
             expect(interruptSource()).toBeNull();
+        });
+    });
+
+    describe('a closed output (issue #1275)', () => {
+        test('interrupts, with no signal, and aborts the shared controller', () => {
+            const signal = interruptAbortSignal();
+
+            expect(markInterrupted(null, INTERRUPT_SOURCES.OUTPUT)).toBe(true);
+
+            expect(interruptSignal()).toBeNull();
+            expect(interruptSource()).toBe('output');
+            expect(signal.aborted).toBe(true);
+        });
+
+        test("exits 141, a closed pipe's code, not the default 130", () => {
+            expect(CLOSED_OUTPUT_EXIT_CODE).toBe(141);
+
+            markInterrupted(null, INTERRUPT_SOURCES.OUTPUT);
+
+            expect(interruptExitCode()).toBe(141);
+        });
+
+        test('whatever stopped the run first keeps its code', () => {
+            markInterrupted('SIGTERM');
+            expect(markInterrupted(null, INTERRUPT_SOURCES.OUTPUT)).toBe(false);
+            expect(interruptExitCode()).toBe(143);
+
+            resetInterruptState();
+
+            markInterrupted(null, INTERRUPT_SOURCES.OUTPUT);
+            expect(markInterrupted(null, INTERRUPT_SOURCES.STDIN)).toBe(false);
+            expect(interruptExitCode()).toBe(141);
         });
     });
 

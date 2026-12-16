@@ -493,13 +493,195 @@ describePosix('a reader that goes away early (issues #1019 and #1257)', () => {
     );
 
     test(
-        'JSON output: closing stderr, where the log goes, still exits with 141',
+        'JSON output: closing stderr at once - the report is written, and states the exit code',
         async () => {
+            // One fast fake app. When the closed pipe is noticed depends on the platform: during
+            // start-up where pipe writes are synchronous (Linux), after the run where they are not
+            // (macOS). Before the report, the run stops and reports 141; after it, the run keeps
+            // the code its report already states (issue #1275). Never a report that says one
+            // thing and an exit code that says another.
             const result = await runCli(json('--appid', 'app-a'), {
                 drive: (child) => child.stderr.destroy(),
             });
 
+            expect([0, 141]).toContain(result.code);
+            expect(theReport(result)).toMatchObject(
+                result.code === 141
+                    ? {
+                          type: 'run.done',
+                          outcome: 'interrupted',
+                          exitCode: 141,
+                          interrupted: { signal: null, source: 'output' },
+                      }
+                    : { type: 'run.done', outcome: 'success', exitCode: 0 }
+            );
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+// Closing the parent's end of a pipe is the same POSIX convention as the block above.
+describe('a log closed during a run stops it cleanly, on every platform (issue #1275)', () => {
+    // No signal in it, so Windows runs it too: a closed pipe there may surface as another code, or
+    // only at the next write, and the run must still stop cleanly and write its report.
+    test(
+        'JSON output: stderr closed mid-app - the app unwinds, the report is written, exit 141',
+        async () => {
+            // A parent that reads the log through a pipe and dies. The app's next log line finds
+            // the pipe closed; before #1275 the process exited there, with no report.
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c'), {
+                env: { BSI_FAKE_SLOW_APPS: 'app-b', BSI_FAKE_LOG_EVERY_MS: '50' },
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-b', child, () => child.stderr.destroy());
+                },
+            });
+
             expect(result.code).toBe(141);
+            const lines = theLines(result);
+            expect(lines.at(-1)).toMatchObject({
+                type: 'run.done',
+                outcome: 'interrupted',
+                exitCode: 141,
+                interrupted: { signal: null, source: 'output' },
+            });
+            expect(lines.at(-2)).toMatchObject({
+                type: 'app.done',
+                appId: 'app-b',
+                outcome: 'interrupted',
+            });
+            expect(lines.some((line) => line.appId === 'app-c')).toBe(false);
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'a broken pipe that leaves the run unable to unwind still exits 141, with the report',
+        async () => {
+            // The uncaught EPIPE aborts the callback app-b was waiting on, so the run never
+            // reaches its `finally`. Without the safety net the event loop empties and the
+            // process exits 0 with no report - a stopped run a scheduler would read as success.
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c'), {
+                env: { BSI_FAKE_UNCAUGHT_EPIPE_APPS: 'app-b' },
+            });
+
+            expect(result.code).toBe(141);
+            expect(theLines(result).at(-1)).toMatchObject({
+                type: 'run.done',
+                outcome: 'interrupted',
+                exitCode: 141,
+                interrupted: { signal: null, source: 'output' },
+            });
+            expect(theLines(result).some((line) => line.appId === 'app-c')).toBe(false);
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+describePosix('a log closed during a run stops it cleanly (issue #1275)', () => {
+    test(
+        'text output: stdout, where the log goes, closed mid-app - the app unwinds, exit 141',
+        async () => {
+            const result = await runCli([...QSEOW_CREATE, '--appid', 'app-a', 'app-b', 'app-c'], {
+                env: {
+                    BSI_FAKE_SLOW_APPS: 'app-b',
+                    BSI_FAKE_LOG_EVERY_MS: '50',
+                    BSI_FAKE_SHUTDOWN_DELAY_MS: '200',
+                },
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-b', child, () => child.stdout.destroy());
+                },
+            });
+
+            expect(result.code).toBe(141);
+            // Unwound, rather than cut off at the next log line: the browser close, the owner
+            // restore and the sign-out are on this path.
+            expect(result.stderr).toContain('FAKE-APP-UNWINDING app-b');
+            expect(result.stderr).not.toContain('FAKE-APP-START app-c');
+            expect(result.stderr).not.toContain('FATAL');
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'text output: stderr closed, the log on stdout says why and ends with the verdict',
+        async () => {
+            // In a text run the log goes to stdout, so it is left on: whoever reads stdout still
+            // learns why the run stopped.
+            const result = await runCli([...QSEOW_CREATE, '--appid', 'app-a', 'app-b'], {
+                env: { BSI_FAKE_APP_DELAY_MS: '300' },
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-a', child, () => child.stderr.destroy());
+                },
+            });
+
+            expect(result.code).toBe(141);
+            expect(result.stdout).toContain(
+                "This run's output was closed by the program reading it. Stopping the run"
+            );
+            expect(result.stdout).toContain('RESULT  INTERRUPTED');
+            expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'SIGTERM, then the log closes while the run unwinds: one clean stop, the signal keeps its code',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', 'app-c'), {
+                env: { BSI_FAKE_SLOW_APPS: 'app-b', BSI_FAKE_SHUTDOWN_DELAY_MS: '1000' },
+                drive: (child, stderrSoFar) => {
+                    when(stderrSoFar, 'FAKE-APP-START app-b', child, () => {
+                        child.kill('SIGTERM');
+                        when(stderrSoFar, 'FAKE-APP-UNWINDING app-b', child, () =>
+                            child.stderr.destroy()
+                        );
+                    });
+                },
+            });
+
+            expect(result.code).toBe(143);
+            const lines = theLines(result);
+            expect(lines.at(-1)).toMatchObject({
+                outcome: 'interrupted',
+                exitCode: 143,
+                interrupted: { signal: 'SIGTERM', source: 'signal' },
+            });
+            expect(lines.at(-2)).toMatchObject({ type: 'app.done', appId: 'app-b' });
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
+        'the parent dies: stdin and stderr close together, and the run still stops cleanly',
+        async () => {
+            // Which close the run notices first decides the code - 143 for standard input, 141 for
+            // the log - and the report names that one. Either way it is a clean stop with a report.
+            const result = await runCli(
+                json('--appid', 'app-a', 'app-b', 'app-c', '--stop-on-stdin'),
+                {
+                    env: { BSI_FAKE_SLOW_APPS: 'app-b', BSI_FAKE_LOG_EVERY_MS: '50' },
+                    stdin: 'pipe',
+                    drive: (child, stderrSoFar) => {
+                        when(stderrSoFar, 'FAKE-APP-START app-b', child, () => {
+                            child.stdin.end();
+                            child.stderr.destroy();
+                        });
+                    },
+                }
+            );
+
+            expect([141, 143]).toContain(result.code);
+            const lines = theLines(result);
+            expect(lines.at(-1)).toMatchObject({
+                outcome: 'interrupted',
+                exitCode: result.code,
+                interrupted: { source: result.code === 141 ? 'output' : 'stdin' },
+            });
+            expect(lines.at(-2)).toMatchObject({ type: 'app.done', appId: 'app-b' });
             expect(crashDumped(result)).toBe(false);
         },
         TEST_TIMEOUT_MS
