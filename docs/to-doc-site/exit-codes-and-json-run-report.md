@@ -306,7 +306,13 @@ What a `sheet.done` line means depends on the run:
 
 A sheet that could not be done gets no `sheet.done` line; its app's `app.done` then has the outcome `failed`, and the log says why. An app that could not be opened gets `app.start` and `app.done`, with no `app.open` between them.
 
-A run that is stopped with Ctrl-C, `docker stop`, a `stop` on standard input, or by its log being closed finishes the app it is on with an `app.done` whose outcome is `interrupted`, then writes the report. A second Ctrl-C or `stop` stops the run at once, and the `app.done` of the app it was on can then be missing. The report is written in every case, and it is always the last line. A run that stops before its apps are chosen, for example because it cannot reach the server, writes the report alone.
+A run that is stopped with Ctrl-C, `docker stop`, a `stop` on standard input, or by its log being closed finishes the app it is on with an `app.done` whose outcome is `interrupted`, then writes the report. That `app.done` can be missing, so a script should not wait for it once a run has been stopped. It is missing when:
+
+- a second Ctrl-C or `stop` stops the run at once;
+- the app is still winding down eight seconds after the stop, and the run exits without waiting longer. The log then says `Shutdown did not finish within 8s`;
+- the run cannot finish winding down at all. The log then says `The run was stopped, but its shutdown could not finish`.
+
+The report is written in every case, and it is always the last line. A run that stops before its apps are chosen, for example because it cannot reach the server, writes the report alone.
 
 To follow a run from a script, filter on `type`. For example, to print each app's outcome as it finishes:
 
