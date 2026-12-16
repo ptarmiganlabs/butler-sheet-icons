@@ -4,10 +4,20 @@ import { EventEmitter } from 'node:events';
 import {
     installFatalHandlers,
     resetFatalHandlerState,
+    stopRunForClosedOutput,
+    silenceConsoleLogOn,
     FATAL_EXIT_WATCHDOG_MS,
     BROKEN_PIPE_EXIT_CODE,
 } from '../fatal-handlers.js';
-import { beginJsonRun, resetJsonRun } from '../run-report-json.js';
+import { beginJsonRun, emitJsonRunReportOnce, resetJsonRun } from '../run-report-json.js';
+import {
+    CLOSED_OUTPUT_EXIT_CODE,
+    beginInterruptibleRun,
+    endInterruptibleRun,
+    hasInterruptibleWork,
+    markInterrupted,
+    resetInterruptState,
+} from '../interrupt.js';
 
 /**
  * Every test installs the handlers onto a throwaway emitter with an injected
@@ -895,7 +905,7 @@ describe('under --outputformat json, a closed stdout does not end the run (issue
         expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
     });
 
-    test('a broken stderr, where the log goes, still exits with 141', async () => {
+    test('a broken stderr outside a run still exits with 141, at once', async () => {
         const onJsonStdoutClosed = jest.fn(() => true);
         install({ jsonStdout: stdout, onJsonStdoutClosed });
 
@@ -940,5 +950,336 @@ describe('under --outputformat json, a closed stdout does not end the run (issue
         } finally {
             stderrWrite.mockRestore();
         }
+    });
+});
+
+describe('inside a run, a closed output stops it cleanly (issue #1275)', () => {
+    test('is one exit code with the clean stop, the 141 a closed pipe has always had', () => {
+        expect(BROKEN_PIPE_EXIT_CODE).toBe(CLOSED_OUTPUT_EXIT_CODE);
+        expect(BROKEN_PIPE_EXIT_CODE).toBe(141);
+    });
+
+    test('a broken stderr is handed to the run, which exits by itself', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        const onClosedOutput = jest.fn(() => true);
+        install({ writeCrashDump, onClosedOutput });
+
+        stderr.emit('error', brokenPipeError());
+        await flush();
+
+        expect(onClosedOutput).toHaveBeenCalledWith(stderr);
+        expect(exit).not.toHaveBeenCalled();
+        expect(writeCrashDump).not.toHaveBeenCalled();
+    });
+
+    test("so is a broken stdout the JSON run does not take - a text run's log", async () => {
+        const onJsonStdoutClosed = jest.fn(() => false);
+        const onClosedOutput = jest.fn(() => true);
+        install({ jsonStdout: stdout, onJsonStdoutClosed, onClosedOutput });
+
+        stdout.emit('error', brokenPipeError('ENOTCONN'));
+        await flush();
+
+        expect(onJsonStdoutClosed).toHaveBeenCalledTimes(1);
+        expect(onClosedOutput).toHaveBeenCalledWith(stdout);
+        expect(exit).not.toHaveBeenCalled();
+    });
+
+    test("a JSON run's stdout goes to the JSON run, never to the run's stop", async () => {
+        const onClosedOutput = jest.fn(() => true);
+        install({ jsonStdout: stdout, onJsonStdoutClosed: () => true, onClosedOutput });
+
+        stdout.emit('error', brokenPipeError());
+        await flush();
+
+        expect(onClosedOutput).not.toHaveBeenCalled();
+        expect(exit).not.toHaveBeenCalled();
+    });
+
+    test('with no run to take it, the process exits 141 at once', async () => {
+        install({ onClosedOutput: () => false });
+
+        stderr.emit('error', brokenPipeError());
+        await flush();
+
+        expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+    });
+
+    test('a handler that throws leaves the exit reachable', async () => {
+        install({
+            onClosedOutput: () => {
+                throw new Error('broken handler');
+            },
+        });
+
+        stderr.emit('error', brokenPipeError());
+        await flush();
+
+        expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+    });
+
+    test('an error that is not a broken pipe is still a crash, not a stop', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        const onClosedOutput = jest.fn(() => true);
+        install({ writeCrashDump, onClosedOutput });
+
+        const err = Object.assign(new Error('write ENOSPC'), { code: 'ENOSPC', syscall: 'write' });
+        stderr.emit('error', err);
+        await flush();
+
+        expect(onClosedOutput).not.toHaveBeenCalled();
+        expect(writeCrashDump).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(1);
+    });
+
+    test('not while a crash dump is being written: that path owns the exit', async () => {
+        let releaseDump;
+        const writeCrashDump = jest.fn(
+            () =>
+                new Promise((resolve) => {
+                    releaseDump = resolve;
+                })
+        );
+        const onClosedOutput = jest.fn(() => true);
+        install({ writeCrashDump, onClosedOutput });
+
+        target.emit('uncaughtException', new Error('the real failure'));
+        await flush();
+        stderr.emit('error', brokenPipeError());
+        await flush();
+
+        expect(onClosedOutput).not.toHaveBeenCalled();
+
+        releaseDump();
+        await flush();
+        expect(exit).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(1);
+    });
+});
+
+describe('the uncaughtException backstop, inside a run (issue #1275)', () => {
+    afterEach(() => {
+        resetInterruptState();
+    });
+
+    test('hands its broken pipe to the run too, naming no stream', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        const onClosedOutput = jest.fn(() => true);
+        install({ writeCrashDump, onClosedOutput });
+
+        target.emit('uncaughtException', brokenPipeError());
+        await flush();
+
+        expect(onClosedOutput).toHaveBeenCalledWith(undefined);
+        expect(exit).not.toHaveBeenCalled();
+        expect(writeCrashDump).not.toHaveBeenCalled();
+    });
+
+    test('with no run to take it, exits 141 at once, as before', async () => {
+        install({ onClosedOutput: () => false });
+
+        target.emit('uncaughtException', brokenPipeError('ERR_STREAM_DESTROYED'));
+        await flush();
+
+        expect(exit).toHaveBeenCalledWith(BROKEN_PIPE_EXIT_CODE);
+    });
+
+    test('a rejection is never handed over: it is still a crash', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        const onClosedOutput = jest.fn(() => true);
+        install({ writeCrashDump, onClosedOutput });
+
+        target.emit('unhandledRejection', brokenPipeError());
+        await flush();
+
+        expect(onClosedOutput).not.toHaveBeenCalled();
+        expect(writeCrashDump).toHaveBeenCalledTimes(1);
+        expect(exit).toHaveBeenCalledWith(1);
+    });
+
+    test('nor a code only the stream listener takes: ECONNRESET keeps its crash dump', async () => {
+        const writeCrashDump = jest.fn().mockResolvedValue(undefined);
+        const onClosedOutput = jest.fn(() => true);
+        install({ writeCrashDump, onClosedOutput });
+
+        target.emit('uncaughtException', brokenPipeError('ECONNRESET'));
+        await flush();
+
+        expect(onClosedOutput).not.toHaveBeenCalled();
+        expect(writeCrashDump).toHaveBeenCalledTimes(1);
+    });
+
+    test('the real stop, once a run is stopping, keeps the shutdown going', async () => {
+        // The trap the issue names: a later broken pipe must not force-exit a shutdown under way.
+        install({
+            onClosedOutput: (stream) => stopRunForClosedOutput(stream, { requestStop: () => true }),
+        });
+        markInterrupted('SIGTERM');
+
+        target.emit('uncaughtException', brokenPipeError());
+        await flush();
+
+        expect(exit).not.toHaveBeenCalled();
+    });
+});
+
+describe('stopRunForClosedOutput (issue #1275)', () => {
+    const stream = { name: 'the closed stream' };
+    let requestStop;
+    let silenceLogOn;
+
+    beforeEach(() => {
+        requestStop = jest.fn(() => true);
+        silenceLogOn = jest.fn();
+    });
+
+    afterEach(() => {
+        while (hasInterruptibleWork()) {
+            endInterruptibleRun();
+        }
+        resetInterruptState();
+        resetJsonRun();
+    });
+
+    const stop = () => stopRunForClosedOutput(stream, { requestStop, silenceLogOn });
+
+    test('outside a run, and no JSON run: not taken, so the caller exits 141 at once', () => {
+        expect(stop()).toBe(false);
+
+        expect(requestStop).not.toHaveBeenCalled();
+        expect(silenceLogOn).not.toHaveBeenCalled();
+    });
+
+    test('during a run: stopped through the signal path, then the log silenced', () => {
+        beginInterruptibleRun();
+
+        expect(stop()).toBe(true);
+
+        expect(requestStop).toHaveBeenCalledTimes(1);
+        expect(silenceLogOn).toHaveBeenCalledWith(stream);
+        // After: the stop restores the terminal, and with it a console the live view silenced.
+        expect(requestStop.mock.invocationCallOrder[0]).toBeLessThan(
+            silenceLogOn.mock.invocationCallOrder[0]
+        );
+    });
+
+    test('a JSON run still starting up is stopped too, so its report is written', () => {
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: () => {} });
+
+        expect(stop()).toBe(true);
+
+        expect(requestStop).toHaveBeenCalledTimes(1);
+    });
+
+    test('a run already stopping is handed the close as well, and carries on', () => {
+        markInterrupted('SIGTERM');
+
+        expect(stop()).toBe(true);
+
+        expect(requestStop).toHaveBeenCalledTimes(1);
+    });
+
+    test('a JSON run whose report is out is left alone: it keeps the code the report states', () => {
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: () => {} });
+        beginInterruptibleRun();
+        emitJsonRunReportOnce({ exitCode: 0 });
+
+        expect(stop()).toBe(true);
+
+        expect(requestStop).not.toHaveBeenCalled();
+        expect(silenceLogOn).toHaveBeenCalledWith(stream);
+    });
+
+    test('no handlers to stop through: not taken', () => {
+        beginInterruptibleRun();
+        requestStop.mockReturnValue(false);
+
+        expect(stop()).toBe(false);
+
+        expect(silenceLogOn).not.toHaveBeenCalled();
+    });
+
+    test('a stop that throws: not taken, so the exit stays reachable', () => {
+        beginInterruptibleRun();
+        requestStop.mockImplementation(() => {
+            throw new Error('broken stop');
+        });
+
+        expect(stop()).toBe(false);
+    });
+
+    test('a silencing that throws does not undo the stop', () => {
+        beginInterruptibleRun();
+        silenceLogOn.mockImplementation(() => {
+            throw new Error('broken transport');
+        });
+
+        expect(stop()).toBe(true);
+    });
+});
+
+describe('silenceConsoleLogOn (issue #1275)', () => {
+    const loggerWith = (...transports) => ({ transports });
+
+    test('a log on stderr is silenced when stderr closes', () => {
+        const transport = { name: 'console', stderrLevels: { info: true } };
+
+        silenceConsoleLogOn(process.stderr, loggerWith(transport));
+
+        expect(transport.silent).toBe(true);
+    });
+
+    test('but not when stdout closes: nobody lost the log', () => {
+        const transport = { name: 'console', stderrLevels: { info: true } };
+
+        silenceConsoleLogOn(process.stdout, loggerWith(transport));
+
+        expect(transport.silent).toBeUndefined();
+    });
+
+    test('a log on stdout is silenced when stdout closes', () => {
+        const transport = { name: 'console', stderrLevels: {} };
+
+        silenceConsoleLogOn(process.stdout, loggerWith(transport));
+
+        expect(transport.silent).toBe(true);
+    });
+
+    test('and left on when only stderr closes: someone may still read the verdict', () => {
+        const transport = { name: 'console', stderrLevels: {} };
+
+        silenceConsoleLogOn(process.stderr, loggerWith(transport));
+
+        expect(transport.silent).toBeUndefined();
+    });
+
+    test('only the console transport is touched', () => {
+        const file = { name: 'file', stderrLevels: {} };
+
+        expect(() => silenceConsoleLogOn(process.stdout, loggerWith(file))).not.toThrow();
+        expect(file.silent).toBeUndefined();
+    });
+});
+
+describe('stopRunForClosedOutput, once the report is out (issue #1275)', () => {
+    afterEach(() => {
+        resetJsonRun();
+    });
+
+    test('a silencing that throws still leaves the report its code', () => {
+        beginJsonRun({ command: 'qseow create-sheet-thumbnails', write: () => {} });
+        emitJsonRunReportOnce({ exitCode: 0 });
+
+        const taken = stopRunForClosedOutput(
+            { name: 'the closed stream' },
+            {
+                requestStop: jest.fn(() => true),
+                silenceLogOn: () => {
+                    throw new Error('broken transport');
+                },
+            }
+        );
+
+        expect(taken).toBe(true);
     });
 });

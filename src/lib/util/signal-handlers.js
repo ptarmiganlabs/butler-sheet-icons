@@ -81,6 +81,16 @@
  * hands that to {@link requestStopFromStdin}, which is the signal listener with
  * no signal: the first stop shuts the run down gracefully, a second one exits
  * at once, and the log lines say standard input rather than a signal name.
+ *
+ * ## So does a closed output, inside a run (issue #1275)
+ *
+ * When the program reading a run's log closes it - a parent that died, a pipe
+ * to `head` - `fatal-handlers.js` used to exit 141 at the next log line, with
+ * nothing unwound: no browser closed, no app owner restored, no sign-out, and
+ * no JSON report. It now hands the close to {@link requestStopFromClosedOutput},
+ * which stops the run the way the first Ctrl-C does and exits 141 at the end.
+ * Unlike a signal or a `stop`, a close is never a second request: each later
+ * write to the dead stream reports the same close again.
  */
 
 import { logger as defaultLogger } from '../../globals.js';
@@ -316,18 +326,33 @@ const armWatchdog = (deps) => {
  * @returns {{received: string, second: string, again: string}} How the first and second stop
  *     are announced, and how to send the second.
  */
-const stopWords = (signal, source) =>
-    source === INTERRUPT_SOURCES.STDIN
-        ? {
-              received: 'Stop requested on standard input',
-              second: 'Second stop requested on standard input',
-              again: 'write stop again',
-          }
-        : {
-              received: `${signal} received`,
-              second: `Second ${signal} received`,
-              again: 'press Ctrl-C again',
-          };
+const stopWords = (signal, source) => {
+    if (source === INTERRUPT_SOURCES.STDIN) {
+        return {
+            received: 'Stop requested on standard input',
+            second: 'Second stop requested on standard input',
+            again: 'write stop again',
+        };
+    }
+
+    // Seen only where the log goes somewhere other than the stream that closed: a log file, or
+    // stdout in a text run whose stderr was closed. Never a second request, so `second` is unused.
+    if (source === INTERRUPT_SOURCES.OUTPUT) {
+        return {
+            received: "This run's output was closed by the program reading it",
+            // Never logged today: a later close is not a second request (see
+            // requestStopFromClosedOutput). Kept so every source has all three words.
+            second: "This run's output was closed again",
+            again: 'press Ctrl-C',
+        };
+    }
+
+    return {
+        received: `${signal} received`,
+        second: `Second ${signal} received`,
+        again: 'press Ctrl-C again',
+    };
+};
 
 /**
  * Handles the second (or later) signal or stop: exit now, without waiting for anything.
@@ -505,6 +530,32 @@ export const requestStopFromStdin = () => {
         handleForceExit(null, deps, INTERRUPT_SOURCES.STDIN);
     } else {
         handleFirstSignal(null, deps, INTERRUPT_SOURCES.STDIN);
+    }
+
+    return true;
+};
+
+/**
+ * The program reading the run's output closed it (issue #1275): stop the run the way the first
+ * `SIGINT` does - stop starting work, close the browser, restore what was changed, sign out,
+ * report what was done - and exit with 141 (see `CLOSED_OUTPUT_EXIT_CODE`). Outside a run that
+ * means at once; under `--outputformat json` the report is written first, either way.
+ *
+ * Never a second request. Every later write to the closed stream reports the same close again, so
+ * a run already being stopped - by this, a signal or a `stop` - carries on stopping, and keeps the
+ * exit code of whatever stopped it first.
+ *
+ * @returns {boolean} True when the run is being stopped, now or already; false when no handlers
+ *     are installed, so the caller must end the process itself.
+ */
+export const requestStopFromClosedOutput = () => {
+    const deps = installedDeps;
+    if (deps === null) {
+        return false;
+    }
+
+    if (!isInterrupted()) {
+        handleFirstSignal(null, deps, INTERRUPT_SOURCES.OUTPUT);
     }
 
     return true;

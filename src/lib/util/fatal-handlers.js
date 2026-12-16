@@ -77,18 +77,44 @@
  * a socket, which reports the reader leaving as `ENOTCONN` or `ECONNRESET`. The
  * narrow one stays narrow because `ECONNRESET` is also what a Qlik Sense server
  * dropping a connection looks like, and that must keep its crash dump.
+ *
+ * ## Inside a run, a closed output stops the run cleanly (issue #1275)
+ *
+ * Exiting at once is right for `browser list-available | head`: there is
+ * nothing to unwind. Inside a run it skipped everything a stop is supposed to
+ * do. The browser was not closed, an app whose owner `--change-app-owner` had
+ * changed kept that owner, the Qlik Sense session was not ended, and under
+ * `--outputformat json` no report was written - the one stop that left all of
+ * that undone, while Ctrl-C, SIGTERM and a stdin `stop` all took the clean
+ * path. A parent program that dies takes its end of the log pipe with it, so
+ * this is an ordinary way for a run to end.
+ *
+ * So a broken pipe caught at a stream, while a run is in progress or in any
+ * JSON run, is handed to that clean path ({@link stopRunForClosedOutput}):
+ * the console log is silenced if it was the stream that closed, the run stops
+ * the way the first Ctrl-C stops it, and it exits 141 at the end, after the
+ * JSON report. The `uncaughtException` backstop hands its broken pipe to the
+ * same path, but silences nothing: it is guessing which stream broke, and the
+ * stream's own listener silences the right one at its next write. The exit
+ * code stays non-zero either way, so a misattributed socket failure still
+ * fails a scheduled task. Once a stop is under way, a later broken pipe from
+ * either path no longer cuts the shutdown short.
  */
 
 import { logger as defaultLogger } from '../../globals.js';
 import { writeCrashDump as defaultWriteCrashDump } from './crash-dump.js';
-import { restoreLiveTerminal } from './run-live.js';
+import { findConsoleTransport, restoreLiveTerminal } from './run-live.js';
 import { flushAndExit as defaultFlushAndExit } from './flush-exit.js';
 import {
     emitJsonRunReportOnce,
+    isJsonRun,
+    isJsonRunReportOut,
     noteJsonRunError,
     noteJsonStdoutClosed,
 } from './run-report-json.js';
 import { RUN_OUTCOMES } from './run-outcome.js';
+import { CLOSED_OUTPUT_EXIT_CODE, hasInterruptibleWork, isInterrupted } from './interrupt.js';
+import { requestStopFromClosedOutput } from './signal-handlers.js';
 
 /**
  * The JSON run report's crash half (issue #1090): a run under `--outputformat json` still ends
@@ -131,9 +157,11 @@ export const FATAL_EXIT_WATCHDOG_MS = 10000;
  *
  * Not used for stdout under `--outputformat json`: there the run finishes and
  * exits with its own code (issue #1257; see `onOutputStreamError` in
- * {@link installFatalHandlers}).
+ * {@link installFatalHandlers}). Inside a run, it is the code the run exits
+ * with after stopping cleanly (issue #1275), which is why it lives in
+ * `interrupt.js` as `CLOSED_OUTPUT_EXIT_CODE`.
  */
-export const BROKEN_PIPE_EXIT_CODE = 141;
+export const BROKEN_PIPE_EXIT_CODE = CLOSED_OUTPUT_EXIT_CODE;
 
 /**
  * Error codes that mean the reader went away, for an error that arrived on one
@@ -316,8 +344,95 @@ function armWatchdog(deps) {
 }
 
 /**
- * Ends the run because there is nowhere left to write: quietly, and without a
- * crash dump.
+ * Silences the console log when the stream that closed is the one it writes to, so the rest of a
+ * stopping run does not keep writing into a pipe nobody reads.
+ *
+ * Only that stream. In a text run whose stderr closed, the log still goes to stdout, where someone
+ * may be reading the verdict. Winston's Console transport writes a level to stderr when its
+ * `stderrLevels` names it - every level once `sendConsoleLogToStderr()` has run, none before.
+ *
+ * @param {import('node:stream').Writable} stream - The stream whose reader went away.
+ * @param {object} [logger] - The logger whose console transport is silenced. The global logger.
+ *
+ * @returns {void}
+ */
+export const silenceConsoleLogOn = (stream, logger = defaultLogger) => {
+    const transport = findConsoleTransport(logger);
+    if (!transport) {
+        return;
+    }
+
+    const logStream = transport.stderrLevels?.info === true ? process.stderr : process.stdout;
+    if (stream === logStream) {
+        transport.silent = true;
+    }
+};
+
+/**
+ * Hands a closed output to the run, when there is a run to stop cleanly (issue #1275).
+ *
+ * Outside a run there is nothing to unwind and, unless it is a JSON run, no report to write -
+ * `browser list-available | head`, `doctor`, the wizard - so the caller exits 141 at once, as
+ * issue #1019 set out. Otherwise the run is stopped through the signal path, which exits 141 when
+ * it is done, and a run already stopping carries on as it was.
+ *
+ * A JSON run whose report is already out is left alone: it has said on stdout how it ended, and a
+ * log closed after that must not make the process exit with a code the report does not state.
+ * In a text run the log is the output, so losing its reader still means 141 (issue #1019).
+ *
+ * Never throws: the caller's fallback is to exit, which must stay reachable.
+ *
+ * @param {import('node:stream').Writable} stream - The stream whose reader went away.
+ * @param {object} [deps] - Overrides for tests.
+ * @param {() => boolean} [deps.requestStop] - Stops the run; true when it is being stopped.
+ *     Defaults to {@link requestStopFromClosedOutput}.
+ * @param {(stream: import('node:stream').Writable) => void} [deps.silenceLogOn] - Silences the
+ *     console log if it writes to `stream`. Defaults to {@link silenceConsoleLogOn}.
+ *
+ * @returns {boolean} True when the run took the close over and will exit by itself.
+ */
+export const stopRunForClosedOutput = (
+    stream,
+    { requestStop = requestStopFromClosedOutput, silenceLogOn = silenceConsoleLogOn } = {}
+) => {
+    try {
+        if (isJsonRunReportOut()) {
+            // Taken whatever the silencing does: exiting 141 here would contradict the report.
+            try {
+                silenceLogOn(stream);
+            } catch {
+                // Noise into a closed pipe at worst.
+            }
+            return true;
+        }
+
+        if (!isInterrupted() && !hasInterruptibleWork() && !isJsonRun()) {
+            return false;
+        }
+
+        if (requestStop() !== true) {
+            return false;
+        }
+    } catch {
+        return false;
+    }
+
+    // After the stop, not before: stopping restores the terminal, and with it a console transport
+    // the live run view had silenced. The one line the stop logs on the way may still reach the
+    // closed stream; a write to a destroyed stream is dropped without a further error.
+    try {
+        silenceLogOn(stream);
+    } catch {
+        // The run is stopping either way. A log that stays on is only noise into a closed pipe.
+    }
+
+    return true;
+};
+
+/**
+ * Ends the process at once because there is nowhere left to write: quietly,
+ * and without a crash dump. Outside a run, where there is nothing to stop
+ * cleanly; inside one, {@link stopRunForClosedOutput} takes the close instead.
  *
  * Nothing is logged. The stream a message would go to is the one that just
  * closed, so the line would either vanish or raise the same error again.
@@ -369,6 +484,11 @@ function handleFatal(err, source, deps) {
     // from `uncaughtException`, and only as a backstop to the stream listeners
     // below — see the header for why a rejection never qualifies.
     if (source === 'uncaughtException' && isBrokenPipeError(err, BACKSTOP_BROKEN_PIPE_CODES)) {
+        // No stream to name, so none is silenced (issue #1275).
+        if (deps.takenByRun(undefined)) {
+            return;
+        }
+
         handleBrokenOutputPipe(deps);
         return;
     }
@@ -492,6 +612,10 @@ function registerListener(emitter, event, listener) {
  * @param {() => boolean} [options.onJsonStdoutClosed] - Told when `jsonStdout` reports a broken
  *   pipe; returns true when a JSON run takes it over and keeps going. Defaults to the real
  *   {@link noteJsonStdoutClosed}.
+ * @param {(stream: import('node:stream').Writable|undefined) => boolean} [options.onClosedOutput] -
+ *   Told when any other watched stream reports a broken pipe, or when the `uncaughtException`
+ *   backstop catches one (with no stream); returns true when a run takes it over, stops cleanly,
+ *   and exits by itself. Defaults to {@link stopRunForClosedOutput}.
  *
  * @returns {void}
  */
@@ -503,6 +627,7 @@ export function installFatalHandlers({
     flushAndExit = defaultFlushAndExit,
     jsonStdout = process.stdout,
     onJsonStdoutClosed = noteJsonStdoutClosed,
+    onClosedOutput = stopRunForClosedOutput,
     /**
      * Default exit function: terminate the process with the given code.
      *
@@ -517,6 +642,23 @@ export function installFatalHandlers({
 } = {}) {
     removeInstalledListeners();
 
+    /**
+     * Whether the run takes a closed output over, never throwing: the exit that follows a false
+     * must stay reachable whatever an injected handler does.
+     *
+     * @param {import('node:stream').Writable|undefined} stream - The stream whose reader went
+     *   away, or undefined when the `uncaughtException` backstop cannot tell which.
+     *
+     * @returns {boolean} True when the run will stop cleanly and exit by itself.
+     */
+    const takenByRun = (stream) => {
+        try {
+            return onClosedOutput(stream) === true;
+        } catch {
+            return false;
+        }
+    };
+
     const deps = {
         logger,
         writeCrashDump,
@@ -525,6 +667,7 @@ export function installFatalHandlers({
         restoreTerminal,
         emitJsonReport,
         flushAndExit,
+        takenByRun,
     };
 
     /**
@@ -569,8 +712,12 @@ export function installFatalHandlers({
      * that disconnects - is no reason to stop halfway through an app or to
      * skip signing out of Qlik Sense. The JSON run is told, stops writing to
      * stdout, and the run finishes with its own exit code. Each later write
-     * reports the same broken pipe again, and is told again, harmlessly. A
-     * broken stderr still exits with 141.
+     * reports the same broken pipe again, and is told again, harmlessly.
+     *
+     * Any other broken pipe - stderr, or stdout in a text run - is handed to the
+     * run (issue #1275), which stops cleanly and exits 141 when it is done. Only
+     * when there is no run to stop does the process exit 141 here, at once.
+     * Not while a crash is being handled: that path owns the exit.
      *
      * Matches the wider {@link STREAM_BROKEN_PIPE_CODES}, because the event
      * names the stream: whatever this error says, it is about output that can no
@@ -584,6 +731,10 @@ export function installFatalHandlers({
     const onOutputStreamError = (err, stream) => {
         if (isBrokenPipeError(err, STREAM_BROKEN_PIPE_CODES)) {
             if (stream === jsonStdout && onJsonStdoutClosed() === true) {
+                return;
+            }
+
+            if (!handlingFatal && deps.takenByRun(stream)) {
                 return;
             }
 
