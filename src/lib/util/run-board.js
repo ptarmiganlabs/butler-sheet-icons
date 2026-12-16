@@ -778,24 +778,24 @@ export const renderBoardVerdict = (report, ctx) => {
     const removal = isRemovalReport(report);
     const counts = verdictCounts(report);
 
+    // The dimmed "after 6m 12s" beside a verdict that did not finish cleanly.
+    const afterLabel = `after ${elapsed}`;
+    const afterElapsed = elapsed ? ` ${palette.dim(afterLabel)}` : '';
+
     const parts = [];
     if (facts.interrupted) {
         // Yellow, not red: the run was stopped, not broken, and the two ask
         // the operator for completely different things (issue #1107).
-        parts.push(
-            palette.yellow('INTERRUPTED') + (elapsed ? ` ${palette.dim(`after ${elapsed}`)}` : '')
-        );
+        parts.push(palette.yellow('INTERRUPTED') + afterElapsed);
     } else if (report.succeeded) {
         parts.push(palette.green(elapsed ? `done in ${elapsed}` : 'done'));
     } else if (report.partial) {
         // A run that exits 2 (issue #1268): some apps were processed, so not FAILED. Yellow, as
         // for an interrupted run - there is work left - and the red failed count beside it says
         // what went wrong.
-        parts.push(
-            palette.yellow('PARTIAL') + (elapsed ? ` ${palette.dim(`after ${elapsed}`)}` : '')
-        );
+        parts.push(palette.yellow('PARTIAL') + afterElapsed);
     } else {
-        parts.push(palette.red('FAILED') + (elapsed ? ` ${palette.dim(`after ${elapsed}`)}` : ''));
+        parts.push(palette.red('FAILED') + afterElapsed);
     }
     parts.push(`${facts.okApps} app(s) ok`);
     if (facts.failedApps > 0) {

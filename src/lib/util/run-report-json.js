@@ -143,7 +143,7 @@ export const noteJsonRunReport = (report) => {
  * @returns {void}
  */
 export const noteJsonRunError = (err) => {
-    if (jsonRun && jsonRun.error === null && err !== null && err !== undefined) {
+    if (jsonRun?.error === null && err !== null && err !== undefined) {
         jsonRun.error = err;
     }
 };

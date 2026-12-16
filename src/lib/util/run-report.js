@@ -1132,6 +1132,38 @@ export const emitRunVerdictOnce = () => {
 };
 
 /**
+ * The per-app callback of a dry run: plans one app, and marks it on the report when its planning
+ * broke or was abandoned by a signal, whatever rows it recorded before it stopped.
+ *
+ * @param {object} report - The run report.
+ * @param {Function} planApp - The platform planner, `(appId, report) => Promise`.
+ *
+ * @returns {Function} `(appId) => Promise`, for `runOverApps`.
+ */
+const planAppOnReport = (report, planApp) => async (appId) => {
+    markAppInFlight(report, appId);
+    try {
+        return await planApp(appId, report);
+    } catch (err) {
+        // A planner that failed after recording its rows would otherwise render as a clean,
+        // fully-planned app - on the mode whose report is the entire product.
+        //
+        // Same three-way split as the real-run callback in runOverAppsWithReport: an app abandoned
+        // by a signal is not one whose planning broke, and telling a dry run's reader to "fix the
+        // errors above" when the only event was their own Ctrl-C is the confusion this change
+        // exists to remove.
+        if (isInterrupted() && isAbortArtifact(err)) {
+            markAppInterrupted(report, appId);
+        } else {
+            markAppFailed(report, appId);
+        }
+        throw err;
+    } finally {
+        clearAppInFlight(report, appId);
+    }
+};
+
+/**
  * The report-carrying app loop every dry-run-capable worker shares: build the
  * report, record the selection and the plan, render the plan block, run the
  * loop against the planner or the processor, and render the verdict.
@@ -1281,30 +1313,7 @@ export const runOverAppsWithReport = async ({
                 emptySelectionHint,
             },
             dryRun
-                ? async (appId) => {
-                      markAppInFlight(report, appId);
-                      try {
-                          return await planApp(appId, report);
-                      } catch (err) {
-                          // A planner that failed after recording its rows would
-                          // otherwise render as a clean, fully-planned app - on
-                          // the mode whose report is the entire product.
-                          //
-                          // Same three-way split as the real-run twin below: an
-                          // app abandoned by a signal is not one whose planning
-                          // broke, and telling a dry run's reader to "fix the
-                          // errors above" when the only event was their own
-                          // Ctrl-C is the confusion this change exists to remove.
-                          if (isInterrupted() && isAbortArtifact(err)) {
-                              markAppInterrupted(report, appId);
-                          } else {
-                              markAppFailed(report, appId);
-                          }
-                          throw err;
-                      } finally {
-                          clearAppInFlight(report, appId);
-                      }
-                  }
+                ? planAppOnReport(report, planApp)
                 : async (appId, position) => {
                       const appStartedAt = Date.now();
                       // The loop's own position, not a re-count: one owner for
