@@ -7,8 +7,22 @@ jest.unstable_mockModule('enigma.js', () => ({
 }));
 
 const Get = jest.fn();
+
+// The repository's tags, for the --qliksensetag pre-flight (issue #1286). Its tag counts are
+// answered here rather than by `Get`, so `Get` still sees only the app lookup and the plan facts
+// the tests below are about. Every tag exists unless a test says otherwise.
+let missingTags = [];
+const tagCount = jest.fn(async (path) => {
+    const filter = decodeURIComponent(path.slice('tag/count?filter='.length));
+    // The filter is `(name eq '<escaped tag>')`; undo the escaping qrsFilterValue applies.
+    const name = filter
+        .slice("(name eq '".length, -"')".length)
+        .replace(/\\'/g, "'")
+        .replace(/\\\\/g, '\\');
+    return { statusCode: 200, body: { value: missingTags.includes(name) ? 0 : 1 } };
+});
 const qrsInteract = jest.fn(function QrsInteract() {
-    this.Get = Get;
+    this.Get = (path) => (String(path).startsWith('tag/count?') ? tagCount(path) : Get(path));
 });
 
 jest.unstable_mockModule('qrs-interact', () => ({ default: qrsInteract }));
@@ -51,7 +65,8 @@ const { logger } = await import('../../../globals.js');
 const { resultExitCode } = await import('../../util/run-outcome.js');
 const { qseowRemoveSheetIcons } = await import('../qseow-remove-sheet-icons.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
-const { beginJsonRun, resetJsonRun } = await import('../../util/run-report-json.js');
+const { beginJsonRun, emitJsonRunReportOnce, resetJsonRun } =
+    await import('../../util/run-report-json.js');
 
 const BASE_OPTIONS = {
     host: 'sense.example.com',
@@ -136,6 +151,7 @@ const wireEnigma = (sheets) => {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    missingTags = [];
     qseowVerifyCertificatesExist.mockResolvedValue(true);
     setupEnigmaConnection.mockReturnValue({ url: 'wss://sense.example.com' });
     // enigmaCreate carries no default, so a rejection set by one test would otherwise
@@ -195,6 +211,127 @@ describe('qseowRemoveSheetIcons', () => {
             });
 
             expect(enigmaCreate).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('the --qliksensetag pre-flight (issue #1286)', () => {
+        /**
+         * The app lookups `Get` was asked for.
+         *
+         * @returns {string[]} The `app/full` paths, in order.
+         */
+        const appLookups = () =>
+            Get.mock.calls.map((call) => String(call[0])).filter((p) => p.startsWith('app/full'));
+
+        test.each([
+            ['a real run', false],
+            ['a dry run', true],
+        ])(
+            '%s with --appid and a tag that does not exist is refused before any app',
+            async (_label, dryRun) => {
+                // The breaking case: before 6.0 this run cleared the icons of the --appid app and
+                // the tag silently added nothing.
+                missingTags = ['Montly'];
+                wireEnigma([makeSheet('sheet-1', 1)]);
+
+                expect(
+                    resultExitCode(
+                        await qseowRemoveSheetIcons({
+                            ...BASE_OPTIONS,
+                            appid: ['test-app-id'],
+                            qliksensetag: 'Montly',
+                            dryRun,
+                        })
+                    )
+                ).toBe(1);
+
+                expect(enigmaCreate).not.toHaveBeenCalled();
+                expect(appLookups()).toEqual([]);
+                const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
+                expect(errors).toContain(
+                    '--qliksensetag names a tag that does not exist in the Qlik Sense repository: "Montly"'
+                );
+                expect(errors).toContain('put it on the apps (Apps)');
+            }
+        );
+
+        test('reports the refusal in the JSON run report as not started, naming the tag', async () => {
+            missingTags = ['Montly'];
+            const lines = [];
+            beginJsonRun({
+                command: 'qseow remove-sheet-icons',
+                write: (text) => lines.push(text),
+            });
+
+            try {
+                expect(
+                    await qseowRemoveSheetIcons({ ...BASE_OPTIONS, qliksensetag: 'Montly' })
+                ).toBe(false);
+                expect(emitJsonRunReportOnce({ exitCode: 1 })).toBe(true);
+            } finally {
+                resetJsonRun();
+            }
+
+            expect(JSON.parse(lines.join(''))).toMatchObject({
+                type: 'run.done',
+                outcome: 'not-started',
+                exitCode: 1,
+                appsAttempted: 0,
+                error: {
+                    message:
+                        'App tag not found in the Qlik Sense repository: --qliksensetag "Montly"',
+                },
+            });
+        });
+
+        test('a tag with an apostrophe that exists is counted, then its apps looked up', async () => {
+            wireEnigma([makeSheet('sheet-1', 1)]);
+            // Only the app lookup answers with the app: a default answer would outlive this test.
+            Get.mockImplementation(async (path) =>
+                String(path).startsWith('app/full') ? { body: [{ id: 'app-b' }] } : undefined
+            );
+
+            expect(
+                resultExitCode(
+                    await qseowRemoveSheetIcons({
+                        ...BASE_OPTIONS,
+                        appid: '',
+                        qliksensetag: "Q1'25",
+                    })
+                )
+            ).toBe(0);
+
+            expect(tagCount.mock.calls.map((call) => decodeURIComponent(call[0]))).toEqual([
+                "tag/count?filter=(name eq 'Q1\\'25')",
+            ]);
+            expect(appLookups()).toHaveLength(1);
+            expect(setupEnigmaConnection.mock.calls.map((call) => call[0])).toEqual(['app-b']);
+            Get.mockReset();
+        });
+
+        test('checks nothing when no tag is given, or a blank one', async () => {
+            wireEnigma([makeSheet('sheet-1', 1)]);
+
+            await qseowRemoveSheetIcons({ ...BASE_OPTIONS, qliksensetag: '' });
+            await qseowRemoveSheetIcons({ ...BASE_OPTIONS, qliksensetag: '   ' });
+
+            expect(tagCount).not.toHaveBeenCalled();
+            expect(appLookups()).toEqual([]);
+            expect(enigmaCreate).toHaveBeenCalledTimes(2);
+        });
+
+        test('refuses the run when QRS cannot count the tag', async () => {
+            tagCount.mockResolvedValueOnce({ statusCode: 503, body: 'Service unavailable' });
+
+            expect(
+                resultExitCode(
+                    await qseowRemoveSheetIcons({ ...BASE_OPTIONS, qliksensetag: 'BSI' })
+                )
+            ).toBe(1);
+
+            expect(enigmaCreate).not.toHaveBeenCalled();
+            const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
+            expect(errors).toContain('Could not check that the tag "BSI" named by --qliksensetag');
         });
     });
 

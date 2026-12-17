@@ -11,6 +11,8 @@ import {
 } from '../util/sheet-list.js';
 import { clearSheetIcons, planSheetIconRemoval } from '../util/sheet-icon-removal.js';
 import { listAppsByTag } from './qseow-app-lookup.js';
+import { runQseowAppTagPreflight } from './qseow-preflight.js';
+import { isSupplied } from '../util/option-values.js';
 import { readQseowPlanFacts } from './qseow-tagged-sheets.js';
 import { toAppIdList } from '../util/app-ids.js';
 import { withEngineSession } from '../util/engine-session.js';
@@ -250,8 +252,8 @@ const planRemoveSheetIconsQSEoWApp = async (appId, options, report) => {
  *
  * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
  *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
- *     `false` when the run stopped before its first app - missing certificates, an unreachable
- *     server.
+ *     `false` when the run stopped before its first app - missing certificates, a
+ *     `--qliksensetag` that does not exist, an unreachable server.
  */
 export const qseowRemoveSheetIcons = async (options) => {
     try {
@@ -289,6 +291,12 @@ export const qseowRemoveSheetIcons = async (options) => {
             logger.verbose(`Certificate files found`);
         }
 
+        // The tag --qliksensetag selects apps by must exist (issue #1286). One that does not
+        // selects no apps: without --appid the run would stop with "No apps to process", and with
+        // --appid it would quietly clear the icons of the named apps only. Checked before the app
+        // list is read, on dry runs too. This command has no live view.
+        await runQseowAppTagPreflight(options, null);
+
         // Apps named directly. --appid is variadic, so this is a list.
         const namedAppIds = toAppIdList(options.appid);
         appIdsToProcess.push(...namedAppIds);
@@ -297,7 +305,9 @@ export const qseowRemoveSheetIcons = async (options) => {
         // way are all processed. The app loop dedupes, so an app that is both named by
         // --appid and carries the tag is still processed once.
         let taggedAppIds = [];
-        const useTag = Boolean(options.qliksensetag && options.qliksensetag.length > 0);
+        // The same rule the pre-flight applied: a blank --qliksensetag is no tag at all, neither
+        // looked up nor refused.
+        const useTag = isSupplied(options.qliksensetag);
         if (useTag) {
             // Get all apps matching the tag in --qliksensetag. listAppsByTag returns
             // { id, name } so a picker can label them; only the ids matter here.

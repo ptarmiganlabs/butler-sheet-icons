@@ -9,7 +9,8 @@ import { qseowProcessApp } from './qseow-process-app.js';
 import { qseowPlanApp } from './qseow-plan-app.js';
 import { listAppsByTag } from './qseow-app-lookup.js';
 import { readQseowPlanFacts } from './qseow-tagged-sheets.js';
-import { runQseowSheetTagPreflight } from './qseow-preflight.js';
+import { runQseowAppTagPreflight, runQseowSheetTagPreflight } from './qseow-preflight.js';
+import { isSupplied } from '../util/option-values.js';
 import { toAppIdList } from '../util/app-ids.js';
 import { QSEOW_SHEET_PARTS, QSEOW_SHEET_PART_LABELS } from './sheet-parts.js';
 import { logError } from '../util/log-error.js';
@@ -51,7 +52,8 @@ import { qseowAppOwners, resolveQseowOwnerTarget } from './qseow-app-owner.js';
  * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
  *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
  *     `false` when the run stopped before its first app - invalid options, missing certificates,
- *     no content library, an unreachable server.
+ *     no content library, a sheet tag or `--qliksensetag` that does not exist, an unreachable
+ *     server.
  */
 export const qseowCreateThumbnails = async (options) => {
     try {
@@ -146,6 +148,12 @@ export const qseowCreateThumbnails = async (options) => {
         // too: a dry run that passes and a real run that then refuses would be worse than none.
         await runQseowSheetTagPreflight(options, live);
 
+        // The tag --qliksensetag selects apps by must exist as well (issue #1286). One that does
+        // not selects no apps: without --appid the run would stop with "No apps to process", which
+        // reads like a tag nobody has put on an app yet, and with --appid it would quietly process
+        // only the named apps. Checked before the app list is read, on dry runs too.
+        await runQseowAppTagPreflight(options, live);
+
         // Apps named directly. --appid is variadic, so this is a list.
         const namedAppIds = toAppIdList(options.appid);
         appIdsToProcess.push(...namedAppIds);
@@ -155,7 +163,9 @@ export const qseowCreateThumbnails = async (options) => {
         // --appid and carries the tag is still processed once.
         live?.beginStep('app list');
         let taggedAppIds = [];
-        const useTag = Boolean(options.qliksensetag && options.qliksensetag.length > 0);
+        // The same rule the pre-flight applied: a blank --qliksensetag is no tag at all, neither
+        // looked up nor refused.
+        const useTag = isSupplied(options.qliksensetag);
         if (useTag) {
             // Get all apps matching the tag in --qliksensetag. listAppsByTag returns
             // { id, name } so a picker can label them; only the ids matter here.

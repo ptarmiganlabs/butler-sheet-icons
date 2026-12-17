@@ -37,7 +37,10 @@ const asApp = (app) => ({ id: app.id, name: app.name ?? app.id });
  * @param {object} options - QSEoW options, as passed to the command.
  * @param {string|string[]} options.qliksensetag - Tag(s) an app must carry to be included.
  *     Callers are expected to have checked this is non-empty; an empty list throws rather than
- *     quietly selecting nothing or everything.
+ *     quietly selecting nothing or everything. The two workers also check first that each tag
+ *     exists (`runQseowAppTagPreflight`, issue #1286), so for them an empty result means the tag
+ *     is on no app the API user can see. The wizard calls this without that check and reports an
+ *     empty result as a tag no app carries, which covers a tag that does not exist.
  * @param {string} options.host - Qlik Sense server hostname.
  * @param {number} options.qrsport - QRS port number.
  * @param {string} options.certfile - Path to the certificate file.
@@ -57,9 +60,9 @@ export const listAppsByTag = async (options) => {
     // (js/clear-text-logging). Not worth adding a fourth copy to earn a fourth alert.
     const filter = qrsFilterAnyOf('tags.name', options.qliksensetag);
 
-    // Logged unencoded: this line exists so an administrator can see why a tag matched nothing,
-    // and the percent-encoded form is least readable in exactly the case they are chasing - a
-    // tag containing punctuation.
+    // Logged unencoded: this line exists so an administrator can see why a tag that exists
+    // matched no app, and the percent-encoded form is least readable in exactly the case they are
+    // chasing - a tag containing punctuation.
     logger.debug(`GETAPPS 1: app/full?filter=${filter}`);
 
     // Through qrsGetList, so a QRS response that is not a list fails as itself rather than as
