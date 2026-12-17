@@ -97,6 +97,22 @@ const OPTIONS = {
  */
 const errorLog = () => logger.error.mock.calls.map((call) => String(call[0])).join('\n');
 
+/**
+ * A `qrs-interact` instance whose tag counts say every tag exists, and whose other calls go to
+ * `Get`.
+ *
+ * The --qliksensetag pre-flight (issue #1286) counts the tag before the app list is read. These
+ * tests are about the app lookup, so the count is answered apart and `Get` sees only the rest.
+ *
+ * @param {jest.Mock} Get - The mock `Get` for every call but the tag counts.
+ *
+ * @returns {{Get: Function}} The instance.
+ */
+const withEveryTag = (Get) => ({
+    Get: async (path) =>
+        String(path).startsWith('tag/count?') ? { statusCode: 200, body: { value: 1 } } : Get(path),
+});
+
 beforeEach(() => {
     jest.clearAllMocks();
 });
@@ -150,7 +166,7 @@ describe('qseowCreateThumbnails app loop', () => {
             statusCode: 200,
             body: [{ id: 'tagged-app' }, { id: 'app-1' }],
         });
-        qrsInteract.mockImplementation(() => ({ Get }));
+        qrsInteract.mockImplementation(() => withEveryTag(Get));
         runOverApps.mockResolvedValue(true);
 
         await qseowCreateThumbnails({ ...OPTIONS, appid: ['app-1', 'app-2'], qliksensetag: 'BSI' });
@@ -185,7 +201,7 @@ describe('qseowCreateThumbnails app loop', () => {
          */
         const wireQrs = () => {
             const Get = jest.fn().mockResolvedValue({ body: [] });
-            qrsInteract.mockImplementation(() => ({ Get }));
+            qrsInteract.mockImplementation(() => withEveryTag(Get));
             return Get;
         };
 

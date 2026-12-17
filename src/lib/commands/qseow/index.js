@@ -181,7 +181,7 @@ const buildQseowCommand = () => {
         .addOption(
             new Option(
                 '--qliksensetag <value>',
-                'Used to control which Sense apps should have their sheets updated with new icons. All apps with this tag will be updated.'
+                'Used to control which Sense apps should have their sheets updated with new icons. All apps with this tag will be updated. The run stops before its first app if a tag does not exist in the Qlik Sense repository.'
             )
                 .default('')
                 .env('BSI_QSEOW_CST_QLIKSENSE_TAG')

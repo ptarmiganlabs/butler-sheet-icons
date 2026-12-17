@@ -318,6 +318,55 @@ describe('exit codes and the report, QSEoW (issue #1090)', () => {
         TEST_TIMEOUT_MS
     );
 
+    test.each([
+        ['create-sheet-thumbnails', QSEOW_CREATE],
+        [
+            'remove-sheet-icons',
+            [
+                'qseow',
+                'remove-sheet-icons',
+                '--host',
+                'sense.example.invalid',
+                '--apiuserdir',
+                'INTERNAL',
+                '--apiuserid',
+                'sa_api',
+            ],
+        ],
+    ])(
+        '%s with --appid and a --qliksensetag that does not exist: exit 1, outcome not-started (issue #1286)',
+        async (_label, command) => {
+            // Before 6.0 this run processed the --appid app, and the tag silently added nothing.
+            const result = await runCli(
+                [
+                    ...command,
+                    '--appid',
+                    'app-a',
+                    '--qliksensetag',
+                    'Montly',
+                    '--outputformat',
+                    'json',
+                ],
+                { env: { BSI_FAKE_MISSING_TAGS: 'Montly' } }
+            );
+
+            expect(result.code).toBe(1);
+            expect(theReport(result)).toMatchObject({
+                outcome: 'not-started',
+                exitCode: 1,
+                appsAttempted: 0,
+                error: {
+                    message:
+                        'App tag not found in the Qlik Sense repository: --qliksensetag "Montly"',
+                },
+            });
+            expect(result.stderr).toContain(
+                '--qliksensetag names a tag that does not exist in the Qlik Sense repository: "Montly"'
+            );
+        },
+        TEST_TIMEOUT_MS
+    );
+
     test(
         'a dry run: progress and the report on stdout, marked as a dry run',
         async () => {

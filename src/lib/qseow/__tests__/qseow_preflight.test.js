@@ -1,7 +1,7 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
-// The sheet-tag pre-flight (issue #1099): every tag named by --blur-sheet-tag and
-// --exclude-sheet-tag must exist in the repository before any app is opened.
+// The tag pre-flight: every tag named by --blur-sheet-tag and --exclude-sheet-tag (issue #1099),
+// and by --qliksensetag (issue #1286), must exist in the repository before any app is opened.
 
 jest.unstable_mockModule('../../../globals.js', () => ({
     logger: {
@@ -17,11 +17,24 @@ jest.unstable_mockModule('../qseow-qrs.js', () => ({
     setupQseowQrsConnection: jest.fn().mockReturnValue({ hostname: 'sense.example.com' }),
 }));
 
+// Only the app lookup builds its own instance; the pre-flight is always handed one here.
+const lookupGet = jest.fn(async () => ({ statusCode: 200, body: [] }));
+jest.unstable_mockModule('qrs-interact', () => ({
+    default: jest.fn().mockImplementation(() => ({ Get: lookupGet })),
+}));
+
 const { logger } = await import('../../../globals.js');
 const { QseowError } = await import('../../util/errors.js');
-const { verifyQseowSheetTagsExist, namedSheetTags, runQseowSheetTagPreflight } =
-    await import('../qseow-preflight.js');
+const {
+    verifyQseowSheetTagsExist,
+    namedSheetTags,
+    runQseowSheetTagPreflight,
+    appSelectionTags,
+    verifyQseowAppTagsExist,
+    runQseowAppTagPreflight,
+} = await import('../qseow-preflight.js');
 const { getSheetsTaggedWith } = await import('../qseow-tagged-sheets.js');
+const { listAppsByTag } = await import('../qseow-app-lookup.js');
 
 /**
  * A fake `qrs-interact` instance over a repository holding the given tags.
@@ -435,5 +448,202 @@ describe('runQseowSheetTagPreflight', () => {
                 qrsInteractInstance: fakeQrs(['Secret']),
             })
         ).resolves.toBeUndefined();
+    });
+});
+
+describe('appSelectionTags', () => {
+    test('reads a bare string as one tag, and names a repeated tag once', () => {
+        expect(appSelectionTags({ qliksensetag: 'Monthly' })).toEqual(['Monthly']);
+        expect(appSelectionTags({ qliksensetag: ['Monthly', 'Monthly', 'BSI'] })).toEqual([
+            'Monthly',
+            'BSI',
+        ]);
+    });
+
+    test('reads absent, empty and blank values as no tag at all', () => {
+        // Blank as the wizard and the workers read it (isSupplied): the wizard passes a
+        // whitespace-only tag through as "none", so the run must not refuse one either.
+        expect(appSelectionTags({})).toEqual([]);
+        expect(appSelectionTags({ qliksensetag: '' })).toEqual([]);
+        expect(appSelectionTags({ qliksensetag: '   ' })).toEqual([]);
+        expect(appSelectionTags({ qliksensetag: [] })).toEqual([]);
+    });
+
+    test('checks every value of a list as the app lookup queries it, once a tag is named', () => {
+        // Commander gives this option as one string; a list comes only from a programmatic
+        // caller, and listAppsByTag queries each of its values, a blank one included.
+        expect(appSelectionTags({ qliksensetag: [' ', 'BSI'] })).toEqual([' ', 'BSI']);
+    });
+
+    test('keeps a tag as given, spaces inside and around it included', () => {
+        // The app lookup queries the value as given, so the check counts the same value.
+        expect(appSelectionTags({ qliksensetag: ' Nightly thumbnails ' })).toEqual([
+            ' Nightly thumbnails ',
+        ]);
+    });
+});
+
+describe('verifyQseowAppTagsExist', () => {
+    test('asks QRS nothing when --qliksensetag names no tag', async () => {
+        const qrs = fakeQrs([]);
+
+        await expect(
+            verifyQseowAppTagsExist({ qliksensetag: '   ' }, { qrsInteractInstance: qrs })
+        ).resolves.toEqual([]);
+        expect(qrs.Get).not.toHaveBeenCalled();
+    });
+
+    test('passes when the tag exists, and says so', async () => {
+        const qrs = fakeQrs(['Monthly']);
+
+        await expect(
+            verifyQseowAppTagsExist({ qliksensetag: 'Monthly' }, { qrsInteractInstance: qrs })
+        ).resolves.toEqual([{ option: '--qliksensetag', tags: ['Monthly'] }]);
+        expect(urlsAsked(qrs)).toEqual([
+            `tag/count?filter=${encodeURIComponent("(name eq 'Monthly')")}`,
+        ]);
+        expect(logged('info')).toContain(
+            '--qliksensetag: tag "Monthly" exists in the Qlik Sense repository'
+        );
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    test('refuses a tag that does not exist, naming the option and the tag', async () => {
+        const qrs = fakeQrs(['Monthly', 'BSI']);
+
+        const err = await rejectionOf(
+            verifyQseowAppTagsExist({ qliksensetag: 'Montly' }, { qrsInteractInstance: qrs })
+        );
+
+        expect(err).toBeInstanceOf(QseowError);
+        expect(err.message).toBe(
+            'App tag not found in the Qlik Sense repository: --qliksensetag "Montly"'
+        );
+        expect(logged('error')).toContain(
+            '--qliksensetag names a tag that does not exist in the Qlik Sense repository: "Montly". Without it the apps it should select would be left out of the run, so the run was not started.'
+        );
+        expect(logged('error')).toContain(
+            'Tags that exist in the Qlik Sense repository (2): "BSI", "Monthly".'
+        );
+        // Where an app tag goes in the QMC, not where a sheet tag goes.
+        expect(logged('error')).toContain(
+            'Check the spelling of the tag, or create it in the QMC (Tags) and put it on the apps (Apps). If the tag is there, check that the account named by --apiuserdir/--apiuserid may read it.'
+        );
+        expect(logged('error')).not.toContain('App objects');
+    });
+
+    test('checks a tag with an apostrophe, quoted as the app lookup quotes it', async () => {
+        const tag = "Q1'25 & O'Brien \\ #1";
+        const qrs = fakeQrs([tag]);
+
+        await expect(
+            verifyQseowAppTagsExist({ qliksensetag: tag }, { qrsInteractInstance: qrs })
+        ).resolves.toHaveLength(1);
+        await listAppsByTag({ qliksensetag: tag });
+
+        // The quoted tag literal, as it reaches QRS in each request.
+        const literal = (url) =>
+            decodeURIComponent(url.slice(url.indexOf('?filter=') + '?filter='.length)).match(
+                /name eq ('(?:[^'\\]|\\.)*')/
+            )[1];
+        expect(literal(urlsAsked(qrs)[0])).toBe(literal(lookupGet.mock.calls[0][0]));
+        expect(literal(urlsAsked(qrs)[0])).toBe("'Q1\\'25 & O\\'Brien \\\\ #1'");
+    });
+
+    test('refuses a missing tag with an apostrophe, naming it as given', async () => {
+        const qrs = fakeQrs(['Q1 25']);
+
+        const err = await rejectionOf(
+            verifyQseowAppTagsExist({ qliksensetag: "Q1'25" }, { qrsInteractInstance: qrs })
+        );
+
+        expect(err.message).toBe(
+            'App tag not found in the Qlik Sense repository: --qliksensetag "Q1\'25"'
+        );
+    });
+
+    test('checks every tag when several are given, and names each missing one', async () => {
+        const qrs = fakeQrs(['Monthly']);
+
+        const err = await rejectionOf(
+            verifyQseowAppTagsExist(
+                { qliksensetag: ['Monthly', 'Weekly', 'Daily'] },
+                { qrsInteractInstance: qrs }
+            )
+        );
+
+        expect(urlsAsked(qrs).filter((url) => url.startsWith('tag/count'))).toHaveLength(3);
+        expect(err.message).toBe(
+            'App tags not found in the Qlik Sense repository: --qliksensetag "Weekly", --qliksensetag "Daily"'
+        );
+        expect(logged('info')).toContain('--qliksensetag: tag "Monthly" exists');
+    });
+
+    test('refuses the run when QRS cannot answer, rather than assuming the tag exists', async () => {
+        const qrs = fakeQrs(['Monthly'], { countStatus: 403 });
+
+        const err = await rejectionOf(
+            verifyQseowAppTagsExist({ qliksensetag: 'Monthly' }, { qrsInteractInstance: qrs })
+        );
+
+        expect(err).toBeInstanceOf(QseowError);
+        expect(err.message).toContain(
+            'Could not check that the tag "Monthly" named by --qliksensetag exists in the Qlik Sense repository, so the run was not started'
+        );
+        expect(err.message).toContain('status 403');
+    });
+
+    test('checks nothing about sheet tags, which have their own check', async () => {
+        const qrs = fakeQrs(['Monthly']);
+
+        await verifyQseowAppTagsExist(
+            { qliksensetag: 'Monthly', blurSheetTag: ['Secrte'] },
+            { qrsInteractInstance: qrs }
+        );
+
+        expect(urlsAsked(qrs)).toEqual([
+            `tag/count?filter=${encodeURIComponent("(name eq 'Monthly')")}`,
+        ]);
+    });
+});
+
+describe('runQseowAppTagPreflight', () => {
+    test('shows no row and asks QRS nothing when no tag is named', async () => {
+        const qrs = fakeQrs(['Monthly']);
+        const live = fakeLive();
+
+        await runQseowAppTagPreflight({ qliksensetag: '' }, live, { qrsInteractInstance: qrs });
+
+        expect(live.calls).toEqual([]);
+        expect(qrs.Get).not.toHaveBeenCalled();
+    });
+
+    test('resolves its own row as done with the tag that was checked', async () => {
+        const live = fakeLive();
+
+        await runQseowAppTagPreflight({ qliksensetag: 'Monthly' }, live, {
+            qrsInteractInstance: fakeQrs(['Monthly']),
+        });
+
+        expect(live.calls).toEqual(['begin app tag', 'done app tag: --qliksensetag "Monthly"']);
+    });
+
+    test('resolves the row as failed before passing the refusal on', async () => {
+        const live = fakeLive();
+
+        await expect(
+            runQseowAppTagPreflight({ qliksensetag: 'Montly' }, live, {
+                qrsInteractInstance: fakeQrs(['Monthly']),
+            })
+        ).rejects.toThrow('--qliksensetag "Montly"');
+        expect(live.calls).toEqual(['begin app tag', 'failed app tag']);
+    });
+
+    test('runs the check without a live view', async () => {
+        await expect(
+            runQseowAppTagPreflight({ qliksensetag: 'Montly' }, null, {
+                qrsInteractInstance: fakeQrs(['Monthly']),
+            })
+        ).rejects.toThrow('App tag not found');
     });
 });

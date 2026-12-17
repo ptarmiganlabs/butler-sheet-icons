@@ -130,17 +130,22 @@ describe('qseow create sheet thumbnails - failure paths', () => {
     );
 
     /**
-     * A tag that matches no apps selects nothing. Reporting success for "the operator asked for
-     * apps and got none" is what `runOverApps` was changed to stop doing.
+     * A tag that does not exist in the repository refuses the run before the app list is read
+     * (issue #1286), rather than selecting nothing. Before that check, this case reached
+     * `runOverApps` as an empty selection, which it fails rather than reporting success for "the
+     * operator asked for apps and got none".
      */
     test(
-        'a tag matching no apps fails the run',
+        'a tag that does not exist refuses the run',
         async () => {
             const result = await qseowCreateThumbnails(
                 buildOptions({ appid: '', qliksensetag: 'no-such-tag-exists-here' })
             );
 
             expect(resultExitCode(result)).toBe(1);
+            // `false`, not a run outcome: the tag check stopped the run before its first app.
+            // The empty selection this test used to reach also exits 1, but as an outcome.
+            expect(result).toBe(false);
         },
         defaultTestTimeout
     );
