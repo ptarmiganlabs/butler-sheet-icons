@@ -15,7 +15,7 @@
  * "When a commit is authorised".
  *
  * The commands are read from the program the entry point builds, by starting it with a preload
- * that writes the command tree out in place of parsing (`../test-helpers/dump-cli-surface.mjs`).
+ * that writes the command tree out in place of parsing (`../test-helpers/dump-cli-surface.js`).
  * Not from the command builders: the entry point adds the root's `--version` and the top-level
  * commands itself, and a list of builders kept here would miss the next command it adds.
  *
@@ -45,7 +45,7 @@ const SRC_DIR = join(HERE, '..', '..', '..');
 const CLI = join(SRC_DIR, 'butler-sheet-icons.js');
 // A file URL, not a path: `--import` resolves its argument as a module specifier, and a Windows
 // path (`C:\\...`) would be read as a URL with the scheme `c:`.
-const DUMP_PRELOAD = pathToFileURL(join(HERE, '..', 'test-helpers', 'dump-cli-surface.mjs')).href;
+const DUMP_PRELOAD = pathToFileURL(join(HERE, '..', 'test-helpers', 'dump-cli-surface.js')).href;
 
 const SPAWN_TIMEOUT_MS = 30000;
 
