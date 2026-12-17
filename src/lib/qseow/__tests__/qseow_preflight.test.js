@@ -1,0 +1,354 @@
+import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+
+// The sheet-tag pre-flight (issue #1099): every tag named by --blur-sheet-tag and
+// --exclude-sheet-tag must exist in the repository before any app is opened.
+
+jest.unstable_mockModule('../../../globals.js', () => ({
+    logger: {
+        info: jest.fn(),
+        verbose: jest.fn(),
+        debug: jest.fn(),
+        error: jest.fn(),
+        warn: jest.fn(),
+    },
+}));
+
+jest.unstable_mockModule('../qseow-qrs.js', () => ({
+    setupQseowQrsConnection: jest.fn().mockReturnValue({ hostname: 'sense.example.com' }),
+}));
+
+const { logger } = await import('../../../globals.js');
+const { QseowError } = await import('../../util/errors.js');
+const { verifyQseowSheetTagsExist, namedSheetTags } = await import('../qseow-preflight.js');
+const { getSheetsTaggedWith } = await import('../qseow-tagged-sheets.js');
+
+/**
+ * A fake `qrs-interact` instance over a repository holding the given tags.
+ *
+ * `tag/count` answers by exact name, `tag` lists every tag. Either can be made to fail.
+ *
+ * @param {string[]} tagNames - The tags the repository holds.
+ * @param {object} [failures] - Which calls answer with an error status.
+ * @param {number} [failures.countStatus] - Status for every `tag/count` call.
+ * @param {number} [failures.listStatus] - Status for the `tag` list call.
+ *
+ * @returns {{Get: Function}} The fake.
+ */
+const fakeQrs = (tagNames, { countStatus, listStatus } = {}) => ({
+    Get: jest.fn(async (url) => {
+        if (url.startsWith('tag/count?filter=')) {
+            if (countStatus) {
+                return { statusCode: countStatus, body: 'Forbidden' };
+            }
+            const filter = decodeURIComponent(url.slice('tag/count?filter='.length));
+            // The filter is `(name eq '<escaped tag>')`; undo the escaping qrsFilterValue applies.
+            const name = filter
+                .slice("(name eq '".length, -"')".length)
+                .replace(/\\'/g, "'")
+                .replace(/\\\\/g, '\\');
+            return { statusCode: 200, body: { value: tagNames.includes(name) ? 1 : 0 } };
+        }
+        if (url === 'tag') {
+            if (listStatus) {
+                return { statusCode: listStatus, body: 'Server error' };
+            }
+            return { statusCode: 200, body: tagNames.map((name, i) => ({ id: `t${i}`, name })) };
+        }
+        throw new Error(`unexpected QRS call: ${url}`);
+    }),
+});
+
+/**
+ * The URLs the fake was asked for.
+ *
+ * @param {{Get: Function}} qrs - The fake.
+ *
+ * @returns {string[]} Every URL, in order.
+ */
+const urlsAsked = (qrs) => qrs.Get.mock.calls.map((call) => call[0]);
+
+/**
+ * Everything logged at the given level, joined for substring assertions.
+ *
+ * @param {string} level - Logger method name.
+ *
+ * @returns {string} The lines, newline separated.
+ */
+const logged = (level) => logger[level].mock.calls.map((call) => String(call[0])).join('\n');
+
+/**
+ * The error a call rejects with.
+ *
+ * @param {Promise<unknown>} promise - The call.
+ *
+ * @returns {Promise<Error>} What it threw.
+ */
+const rejectionOf = async (promise) => {
+    try {
+        await promise;
+    } catch (err) {
+        return err;
+    }
+    throw new Error('expected a rejection');
+};
+
+beforeEach(() => {
+    jest.clearAllMocks();
+});
+
+describe('namedSheetTags', () => {
+    test('lists each option that names a tag, blur first', () => {
+        expect(
+            namedSheetTags({ excludeSheetTag: ['Draft'], blurSheetTag: ['Secret', 'HR'] })
+        ).toEqual([
+            expect.objectContaining({ option: '--blur-sheet-tag', tags: ['Secret', 'HR'] }),
+            expect.objectContaining({ option: '--exclude-sheet-tag', tags: ['Draft'] }),
+        ]);
+    });
+
+    test('reads absent, empty and empty-from-environment values as no tags', () => {
+        expect(namedSheetTags({})).toEqual([]);
+        expect(namedSheetTags({ blurSheetTag: '', excludeSheetTag: [''] })).toEqual([]);
+        expect(namedSheetTags({ blurSheetTag: [] })).toEqual([]);
+    });
+
+    test('keeps a whitespace-only tag, which the per-app lookup would query', () => {
+        expect(namedSheetTags({ blurSheetTag: ' ' })).toEqual([
+            expect.objectContaining({ option: '--blur-sheet-tag', tags: [' '] }),
+        ]);
+    });
+
+    test('reads a bare string as one tag, and names a repeated tag once', () => {
+        expect(namedSheetTags({ blurSheetTag: 'Secret' })[0].tags).toEqual(['Secret']);
+        expect(namedSheetTags({ blurSheetTag: ['Secret', 'Secret'] })[0].tags).toEqual(['Secret']);
+    });
+});
+
+describe('verifyQseowSheetTagsExist', () => {
+    test('asks QRS nothing when neither option names a tag', async () => {
+        const qrs = fakeQrs([]);
+
+        await expect(
+            verifyQseowSheetTagsExist({ blurSheetTag: '' }, { qrsInteractInstance: qrs })
+        ).resolves.toEqual([]);
+        expect(qrs.Get).not.toHaveBeenCalled();
+    });
+
+    test('passes when every tag exists, and says so for each one', async () => {
+        const qrs = fakeQrs(['Secret', 'Draft']);
+
+        await expect(
+            verifyQseowSheetTagsExist(
+                { blurSheetTag: ['Secret'], excludeSheetTag: ['Draft'] },
+                { qrsInteractInstance: qrs }
+            )
+        ).resolves.toEqual([
+            { option: '--blur-sheet-tag', tags: ['Secret'] },
+            { option: '--exclude-sheet-tag', tags: ['Draft'] },
+        ]);
+        expect(logged('info')).toContain(
+            '--blur-sheet-tag: tag "Secret" exists in the Qlik Sense repository'
+        );
+        expect(logged('info')).toContain(
+            '--exclude-sheet-tag: tag "Draft" exists in the Qlik Sense repository'
+        );
+        expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    test('counts each tag by exact name through the tag count endpoint', async () => {
+        const qrs = fakeQrs(['Secret']);
+
+        await verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsInteractInstance: qrs });
+
+        expect(urlsAsked(qrs)).toEqual([
+            `tag/count?filter=${encodeURIComponent("(name eq 'Secret')")}`,
+        ]);
+    });
+
+    test('escapes a quote in a tag name, as the per-app lookup does', async () => {
+        const qrs = fakeQrs(["O'Brien's sheets"]);
+
+        await expect(
+            verifyQseowSheetTagsExist(
+                { blurSheetTag: ["O'Brien's sheets"] },
+                { qrsInteractInstance: qrs }
+            )
+        ).resolves.toHaveLength(1);
+        expect(urlsAsked(qrs)[0]).toBe(
+            `tag/count?filter=${encodeURIComponent("(name eq 'O\\'Brien\\'s sheets')")}`
+        );
+    });
+
+    test('escapes and encodes a tag with a quote, an ampersand and a hash', async () => {
+        const tag = "O'Brien & Co #1";
+        const qrs = fakeQrs([tag]);
+
+        await expect(
+            verifyQseowSheetTagsExist({ blurSheetTag: [tag] }, { qrsInteractInstance: qrs })
+        ).resolves.toHaveLength(1);
+
+        // The quote escaped for the QRS filter, then `&` and `#` encoded for the query string:
+        // left raw, `&` would end the filter and `#` would cut the URL there.
+        expect(urlsAsked(qrs)).toEqual([
+            "tag/count?filter=(name%20eq%20'O%5C'Brien%20%26%20Co%20%231')",
+        ]);
+    });
+
+    test('quotes a tag exactly as the per-app lookup of the sheets carrying it does', async () => {
+        const tag = "O'Brien & Co #1 \\ x";
+        const preflightQrs = fakeQrs([tag]);
+        const perAppQrs = { Get: jest.fn(async () => ({ statusCode: 200, body: [] })) };
+
+        await verifyQseowSheetTagsExist(
+            { blurSheetTag: [tag] },
+            { qrsInteractInstance: preflightQrs }
+        );
+        await getSheetsTaggedWith(perAppQrs, "objectType eq 'sheet'", [tag], '--blur-sheet-tag');
+
+        // The quoted tag literal, as it reaches QRS in each request.
+        const literal = (url) =>
+            decodeURIComponent(url.slice(url.indexOf('?filter=') + '?filter='.length)).match(
+                /name eq ('(?:[^'\\]|\\.)*')/
+            )[1];
+        expect(literal(urlsAsked(preflightQrs)[0])).toBe(literal(perAppQrs.Get.mock.calls[0][0]));
+        expect(literal(urlsAsked(preflightQrs)[0])).toBe("'O\\'Brien & Co #1 \\\\ x'");
+    });
+
+    test('refuses a blur tag that does not exist, naming it', async () => {
+        const qrs = fakeQrs(['Secret', 'Draft']);
+
+        const err = await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsInteractInstance: qrs })
+        );
+
+        expect(err).toBeInstanceOf(QseowError);
+        expect(err.message).toBe(
+            'Sheet tag not found in the Qlik Sense repository: --blur-sheet-tag "Secrte"'
+        );
+        expect(logged('error')).toContain(
+            '--blur-sheet-tag names a tag that does not exist in the Qlik Sense repository: "Secrte". Without it the sheets it should blur would get readable thumbnails, so the run was not started.'
+        );
+    });
+
+    test('lists the tags that do exist, so a misspelling is easy to spot', async () => {
+        const qrs = fakeQrs(['Secret', 'Draft', 'archive']);
+
+        await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsInteractInstance: qrs })
+        );
+
+        expect(logged('error')).toContain(
+            'Tags that exist in the Qlik Sense repository (3): "archive", "Draft", "Secret".'
+        );
+        expect(logged('error')).toContain('Check the spelling of the tag');
+    });
+
+    test('lists at most 25 tags, and says how many more there are', async () => {
+        const many = Array.from({ length: 30 }, (_, i) => `tag-${String(i).padStart(2, '0')}`);
+        const qrs = fakeQrs(many);
+
+        await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ['nope'] }, { qrsInteractInstance: qrs })
+        );
+
+        expect(logged('error')).toContain('(30): "tag-00",');
+        expect(logged('error')).toContain('"tag-24", and 5 more.');
+        expect(logged('error')).not.toContain('"tag-25"');
+    });
+
+    test('says so when the repository has no tags at all', async () => {
+        const qrs = fakeQrs([]);
+
+        await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsInteractInstance: qrs })
+        );
+
+        expect(logged('error')).toContain('The Qlik Sense repository has no tags at all.');
+    });
+
+    test('still refuses when the list of existing tags cannot be read', async () => {
+        const qrs = fakeQrs(['Secret'], { listStatus: 500 });
+
+        const err = await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsInteractInstance: qrs })
+        );
+
+        expect(err.message).toContain('--blur-sheet-tag "Secrte"');
+        expect(logged('error')).not.toContain('Tags that exist');
+        expect(logged('verbose')).toContain("Could not list the repository's tags");
+    });
+
+    test('refuses an exclude tag that does not exist, and names only that option', async () => {
+        const qrs = fakeQrs(['Secret']);
+
+        const err = await rejectionOf(
+            verifyQseowSheetTagsExist(
+                { blurSheetTag: ['Secret'], excludeSheetTag: ['Drfat'] },
+                { qrsInteractInstance: qrs }
+            )
+        );
+
+        expect(err.message).toBe(
+            'Sheet tag not found in the Qlik Sense repository: --exclude-sheet-tag "Drfat"'
+        );
+        expect(logged('error')).toContain(
+            'Without it the sheets it should exclude would get thumbnails'
+        );
+        expect(logged('error')).not.toContain('--blur-sheet-tag names');
+    });
+
+    test('names every missing tag in one refusal, each with its own option', async () => {
+        const qrs = fakeQrs(['Secret']);
+
+        const err = await rejectionOf(
+            verifyQseowSheetTagsExist(
+                { blurSheetTag: ['Secret', 'Hidden'], excludeSheetTag: ['Drfat'] },
+                { qrsInteractInstance: qrs }
+            )
+        );
+
+        expect(err.message).toBe(
+            'Sheet tags not found in the Qlik Sense repository: --blur-sheet-tag "Hidden", --exclude-sheet-tag "Drfat"'
+        );
+    });
+
+    test('checks a tag named by both options once for each, never as one lookup', async () => {
+        const qrs = fakeQrs(['Secret']);
+
+        await verifyQseowSheetTagsExist(
+            { blurSheetTag: ['Secret'], excludeSheetTag: ['Secret'] },
+            { qrsInteractInstance: qrs }
+        );
+
+        expect(urlsAsked(qrs)).toHaveLength(2);
+        expect(logged('info')).toContain('--blur-sheet-tag: tag "Secret" exists');
+        expect(logged('info')).toContain('--exclude-sheet-tag: tag "Secret" exists');
+    });
+
+    test('refuses a whitespace-only tag, which no sheet can carry', async () => {
+        const qrs = fakeQrs(['Secret']);
+
+        const err = await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ' ' }, { qrsInteractInstance: qrs })
+        );
+
+        expect(err.message).toContain('--blur-sheet-tag " "');
+    });
+
+    test('refuses the run when QRS cannot answer, rather than assuming the tag exists', async () => {
+        const qrs = fakeQrs(['Secret'], { countStatus: 403 });
+
+        const err = await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsInteractInstance: qrs })
+        );
+
+        expect(err).toBeInstanceOf(QseowError);
+        expect(err.message).toContain(
+            'Could not check that the tag "Secret" named by --blur-sheet-tag exists in the Qlik Sense repository, so the run was not started'
+        );
+        expect(err.message).toContain('status 403');
+        expect(err.cause).toBeInstanceOf(QseowError);
+        // A refusal that is about QRS, not about the tag, does not list tags.
+        expect(urlsAsked(qrs)).toHaveLength(1);
+    });
+});

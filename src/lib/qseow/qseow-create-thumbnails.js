@@ -9,6 +9,7 @@ import { qseowProcessApp } from './qseow-process-app.js';
 import { qseowPlanApp } from './qseow-plan-app.js';
 import { listAppsByTag } from './qseow-app-lookup.js';
 import { readQseowPlanFacts } from './qseow-tagged-sheets.js';
+import { namedSheetTags, verifyQseowSheetTagsExist } from './qseow-preflight.js';
 import { toAppIdList } from '../util/app-ids.js';
 import { QSEOW_SHEET_PARTS, QSEOW_SHEET_PART_LABELS } from './sheet-parts.js';
 import { logError } from '../util/log-error.js';
@@ -137,6 +138,28 @@ export const qseowCreateThumbnails = async (options) => {
         } else {
             live?.stepDone('content library', `"${options.contentlibrary}" exists`);
             logger.verbose(`Content library '${options.contentlibrary}' exists`);
+        }
+
+        // Every tag named by --blur-sheet-tag and --exclude-sheet-tag must exist before any app is
+        // opened (issue #1099). A misspelled blur tag matches no sheet in any app, and the run
+        // would publish readable thumbnails of the sheets it was meant to hide. Dry runs check
+        // too: a dry run that passes and a real run that then refuses would be worse than none.
+        if (namedSheetTags(options).length > 0) {
+            live?.beginStep('sheet tags');
+            let checkedTags;
+            try {
+                checkedTags = await verifyQseowSheetTagsExist(options);
+            } catch (err) {
+                live?.stepFailed('sheet tags');
+                throw err;
+            }
+            if (live) {
+                const detail = checkedTags.map(
+                    ({ option, tags }) =>
+                        `${option} ${tags.map((tag) => JSON.stringify(tag)).join(', ')}`
+                );
+                live.stepDone('sheet tags', detail.join(live.sep));
+            }
         }
 
         // Apps named directly. --appid is variadic, so this is a list.
