@@ -24,7 +24,7 @@ Every command reports its outcome in the process exit code:
 | --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `0`       | Everything the command was asked to do succeeded. For a run over apps: every app was processed.                                                                                                                                                                                                                                        |
 | `1`       | Nothing succeeded. The command line was refused, the run stopped before its first app, every app failed, or the run stopped itself to protect the apps that were left (see below).                                                                                                                                                     |
-| `2`       | Partly done: at least one app was processed, and at least one could not be.                                                                                                                                                                                                                                                            |
+| `2`       | Partly done: some of the work was done and some could not be. At least one app was processed, in full or in part, and at least one failed or was only partly done.                                                                                                                                                                     |
 | `130`     | The run was stopped with Ctrl-C (SIGINT). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                                                                                                         |
 | `143`     | The run was stopped with SIGTERM (`docker stop`, `kubectl delete pod`), or with a `stop` on standard input (`--stop-on-stdin`). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                   |
 | `129`     | The terminal was closed or the connection dropped (SIGHUP). See [Stopping a run](/guide/concepts/interrupting-a-run#exit-codes).                                                                                                                                                                                                       |
@@ -43,9 +43,20 @@ A stopped run always exits with `130`, `143` or `129`, or `141` when the program
 
 ### What exits with 2
 
-A run that processed at least one app and failed at least one. One bad app does not stop the others: every selected app is still attempted, and the log and the run card at the end say which apps failed and why. The run card's result reads `PARTIAL` for such a run, not `FAILED`.
+A run in which some of the work was done and some was not:
 
-An app counts as failed when any of its sheets could not be updated, or its icon could not be removed. The other sheets in that app are still attempted.
+- **Some apps were processed and some failed.** One bad app does not stop the others: every selected app is still attempted, and the log and the run card at the end say which apps failed and why.
+- **An app was only partly done.** One sheet that cannot be updated does not stop the others in its app either. When at least one sheet got its new thumbnail (or, for `remove-sheet-icons`, had its icon removed) and at least one could not, the app is **partly done**. A run whose only app was partly done exits `2` too.
+
+The run card's result reads `PARTIAL` for such a run, not `FAILED`, and counts the partly done apps on their own: `apps  3 ok, 1 partial, 0 failed`.
+
+What makes an app partly done, and what does not:
+
+- **Sheets you left out on purpose do not count.** A sheet skipped by `--exclude-sheet-number`, `--exclude-sheet-title`, `--exclude-sheet-tag` or `--exclude-sheet-status`, or one that had no icon to remove, was not a failure. An app whose other sheets all succeeded was processed.
+- **An app in which nothing was done failed.** If every sheet that was attempted failed, the app counts as failed, not partly done.
+- **Some failures stop the whole app, and it counts as failed** however many sheets were done before them: the connection to the Qlik Sense engine was lost, the thumbnails could not be uploaded, or no sheet could be matched to a thumbnail that was taken.
+
+The sheets that were done stay done: their new thumbnails are in place, and the run card counts them. Running the app again redoes every sheet in it, the ones that worked included, which does no harm.
 
 ### A dry run
 
@@ -56,7 +67,7 @@ An app counts as failed when any of its sheets could not be updated, or its icon
 ## Upgrading to 6.0.0 {#upgrading-to-6-0-0}
 
 ::: danger Action may be required: BSI 6.0.0
-A run in which **some** apps failed used to exit with `1`. From 6.0.0 it exits with `2`.
+A run in which **some** apps failed used to exit with `1`. From 6.0.0 it exits with `2`. So does a run in which an app was only partly done, even when it is the only app: a run over one app in which 11 of 12 sheets got their thumbnail used to exit `1`, and now exits `2`.
 :::
 
 **If your job treats any non-zero exit code as a failure, there is nothing to do.** That is how most schedulers, CI systems and Windows Task Scheduler behave by default, and it keeps working: `2` is non-zero.
@@ -265,12 +276,12 @@ The run's `outcome`:
 | `outcome`     | Meaning                                                 | Exit code             |
 | ------------- | ------------------------------------------------------- | --------------------- |
 | `success`     | Every app was processed.                                | `0`                   |
-| `partial`     | Some apps were processed and some failed.               | `2`                   |
+| `partial`     | Some of the work was done and some was not.             | `2`                   |
 | `failed`      | No app was processed, or the run stopped itself.        | `1`                   |
 | `not-started` | The run stopped before its first app. `error` says why. | `1`                   |
 | `interrupted` | The run was stopped, by a signal or by a `stop`.        | `130`, `143` or `129` |
 
-An app's `outcome` is `partial` when only some of its sheets were done. Butler Sheet Icons 6.0.0 does not report apps that way yet: an app with any sheet that could not be updated is reported as `failed`. The value is listed now so a program written today handles it when it does appear.
+An app's `outcome` is `partial` when at least one of its sheets was done and at least one could not be: see [What exits with 2](/reference/commands#what-exits-with-2) for exactly what counts. Its `sheetsUpdated` says how many sheets got their new thumbnail. To find the apps worth running again, take every app whose `outcome` is not `success`.
 
 ### Progress while the run goes {#progress-while-the-run-goes}
 
