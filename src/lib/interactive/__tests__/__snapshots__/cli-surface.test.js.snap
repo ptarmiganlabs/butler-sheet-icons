@@ -140,7 +140,7 @@ command browser uninstall-all
   option --browser-cache-dir <directory>
     env BSI_BROWSER_CACHE_DIR
   option --log-level, --loglevel <level>
-    env BS_BROWSER_UIA_LOG_LEVEL
+    env BSI_BROWSER_UIA_LOG_LEVEL
     default "info"
     choice debug
     choice error
