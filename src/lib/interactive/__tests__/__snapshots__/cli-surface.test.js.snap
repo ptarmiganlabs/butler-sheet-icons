@@ -1,7 +1,34 @@
 // Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
 
-exports[`the CLI surface (issue #1101) commands and their options 1`] = `
-"command browser check
+exports[`the CLI surface (issue #1101) environment variables read outside the options 1`] = `
+"BSI_ASCII_ONLY
+BSI_CRASH_DUMP_CREATE_JSON
+BSI_CRASH_DUMP_CREATE_TEXT
+BSI_CRASH_DUMP_DIR
+BSI_CRASH_DUMP_ENABLE
+BSI_CRASH_DUMP_MAX_PER_PROCESS
+BSI_LOG_TIMESTAMPS
+BSI_NO_INTERACTIVE
+BSI_OUTPUT"
+`;
+
+exports[`the CLI surface (issue #1101) exit codes 1`] = `
+"exit 0 RUN_EXIT_CODES.SUCCESS
+exit 1 EXPECTED_FAILURE_EXIT_CODE
+exit 1 RUN_EXIT_CODES.FAILED
+exit 2 RUN_EXIT_CODES.PARTIAL
+exit 129 INTERRUPT_EXIT_CODES.SIGHUP
+exit 130 INTERRUPT_EXIT_CODES.SIGINT
+exit 141 CLOSED_OUTPUT_EXIT_CODE
+exit 143 INTERRUPT_EXIT_CODES.SIGTERM
+exit 143 STDIN_STOP_EXIT_CODE"
+`;
+
+exports[`the CLI surface (issue #1101) the program and every command, with their arguments and options 1`] = `
+"program butler-sheet-icons
+  option -V, --version
+command browser
+command browser check
   option --browser <browser>
     env BSI_BROWSER_C_BROWSER
     default "chrome"
@@ -117,6 +144,7 @@ command browser uninstall-all
     choice silly
     choice verbose
     choice warn
+command doctor
 command doctor check
   option --allow-network [true|false]
     env BSI_DOCTOR_C_ALLOW_NETWORK
@@ -165,6 +193,7 @@ command doctor check
 command interactive
   option --self-test
     hidden
+command qscloud
 command qscloud create-sheet-thumbnails
   alias create-sheet-icons
   option --apikey <key>
@@ -343,6 +372,7 @@ command qscloud remove-sheet-icons
   option --tenanturl <url>
     env BSI_QSCLOUD_RSI_TENANTURL
     mandatory
+command qseow
 command qseow create-sheet-thumbnails
   alias create-sheet-icons
   option --apiuserdir <directory>
@@ -600,28 +630,4 @@ command qseow remove-sheet-icons
   option --stop-on-stdin [true|false]
     env BSI_QSEOW_RSI_STOP_ON_STDIN
     default false"
-`;
-
-exports[`the CLI surface (issue #1101) environment variables read outside the options 1`] = `
-"BSI_ASCII_ONLY
-BSI_CRASH_DUMP_CREATE_JSON
-BSI_CRASH_DUMP_CREATE_TEXT
-BSI_CRASH_DUMP_DIR
-BSI_CRASH_DUMP_ENABLE
-BSI_CRASH_DUMP_MAX_PER_PROCESS
-BSI_LOG_TIMESTAMPS
-BSI_NO_INTERACTIVE
-BSI_OUTPUT"
-`;
-
-exports[`the CLI surface (issue #1101) exit codes 1`] = `
-"exit 0 RUN_EXIT_CODES.SUCCESS
-exit 1 EXPECTED_FAILURE_EXIT_CODE
-exit 1 RUN_EXIT_CODES.FAILED
-exit 2 RUN_EXIT_CODES.PARTIAL
-exit 129 INTERRUPT_EXIT_CODES.SIGHUP
-exit 130 INTERRUPT_EXIT_CODES.SIGINT
-exit 141 CLOSED_OUTPUT_EXIT_CODE
-exit 143 INTERRUPT_EXIT_CODES.SIGTERM
-exit 143 STDIN_STOP_EXIT_CODE"
 `;

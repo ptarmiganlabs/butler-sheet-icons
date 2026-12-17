@@ -2,10 +2,11 @@
  * The CLI surface is Butler Sheet Icons' public API (issue #1101), pinned here so that it cannot
  * change by accident.
  *
- * What a user scripts against: the commands and their aliases, each option's flags, environment
- * variable, default, accepted values and whether it must be given, the environment variables read
- * outside the options, and the exit codes. Changing or removing any of it is a major release.
- * Output text, log wording, the `--imagedir` layout and the crash dump are not part of it.
+ * What a user scripts against: the program's own options (`--version`), the commands and their
+ * aliases, each command's positional arguments, each option's flags, environment variable, default,
+ * accepted values and whether it must be given, the environment variables read outside the
+ * options, and the exit codes. Changing or removing any of it is a major release. Output text, log
+ * wording, the `--imagedir` layout and the crash dump are not part of it.
  *
  * The snapshot does not stop a breaking change. It makes one impossible to ship without noticing:
  * the change fails this test until the snapshot is updated (`npm run jest --
@@ -13,17 +14,23 @@
  * for review. How to read that diff, and which commit type it calls for, is in AGENTS.md under
  * "When a commit is authorised".
  *
+ * The commands are read from the program the entry point builds, by starting it with a preload
+ * that writes the command tree out in place of parsing (`../test-helpers/dump-cli-surface.mjs`).
+ * Not from the command builders: the entry point adds the root's `--version` and the top-level
+ * commands itself, and a list of builders kept here would miss the next command it adds.
+ *
  * Every attribute is a line of its own, so the diff reads one change per line: a line only added
  * is usually a feature, a line removed or changed is usually breaking. Options, aliases and
- * accepted values are sorted, so declaring them in another order changes nothing here.
+ * accepted values are sorted, so declaring them in another order changes nothing here. Positional
+ * arguments are not: their order is part of the command line.
  */
-import { describe, test, expect } from '@jest/globals';
-import { readdirSync, readFileSync } from 'node:fs';
+import { describe, test, expect, beforeAll } from '@jest/globals';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { everyLeafCommand } from '../command-tree.js';
-import { buildInteractiveCommand } from '../interactive-command.js';
 import { RUN_EXIT_CODES } from '../../util/run-outcome.js';
 import {
     INTERRUPT_EXIT_CODES,
@@ -32,7 +39,14 @@ import {
 } from '../../util/interrupt.js';
 import { EXPECTED_FAILURE_EXIT_CODE } from '../../util/errors.js';
 
-const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SRC_DIR = join(HERE, '..', '..', '..');
+const CLI = join(SRC_DIR, 'butler-sheet-icons.js');
+// A file URL, not a path: `--import` resolves its argument as a module specifier, and a Windows
+// path (`C:\\...`) would be read as a URL with the scheme `c:`.
+const DUMP_PRELOAD = pathToFileURL(join(HERE, '..', 'test-helpers', 'dump-cli-surface.mjs')).href;
+
+const SPAWN_TIMEOUT_MS = 30000;
 
 /**
  * Environment variables Butler Sheet Icons reads outside the command options. Public, like an
@@ -77,6 +91,8 @@ const NOT_PUBLIC = Object.freeze({
     BSI_QSEOW_RSI: 'a prefix the option variables are built from',
 });
 
+const BSI_NAME = /\bBSI_[A-Z0-9_]+\b/g;
+
 /**
  * Orders two strings by code point. Not `localeCompare`, which follows the machine's locale: under
  * Danish, `--aa-x` sorts after `--z`, and the snapshot would fail on such a machine with no change
@@ -96,29 +112,111 @@ const byCodePoint = (a, b) => {
 };
 
 /**
- * Every command a user can run: the leaf commands the builders declare, and `interactive`, which
- * the entry point adds on its own.
- *
- * @returns {Array<{path: string, command: import('commander').Command}>} The commands, by path.
+ * @typedef {object} DumpedCommand
+ * @property {string} name - The command's name.
+ * @property {string[]} aliases - Its other names.
+ * @property {Array<{name: string, required: boolean, variadic: boolean}>} arguments - Its
+ *     positional arguments, in order.
+ * @property {object[]} options - Its options, with the Commander fields the surface is made of.
+ * @property {DumpedCommand[]} commands - Its child commands.
  */
-const everyCommand = () =>
-    [...everyLeafCommand(), { path: 'interactive', command: buildInteractiveCommand() }].sort(
-        (a, b) => byCodePoint(a.path, b.path)
-    );
+
+/**
+ * The program as the entry point builds it, read from a started CLI that writes its command tree
+ * out instead of parsing. In a fresh working folder, so no `.env` file is loaded, and with a
+ * near-empty environment, so the developer's own `BSI_*` settings cannot reach it.
+ *
+ * @returns {DumpedCommand} The root command, with everything under it.
+ *
+ * @throws {Error} When the CLI does not start, with what it wrote to stderr.
+ */
+const readProgram = () => {
+    const workDir = mkdtempSync(join(tmpdir(), 'bsi-cli-surface-'));
+
+    try {
+        const dumpFile = join(workDir, 'surface.json');
+        const result = spawnSync(process.execPath, ['--import', DUMP_PRELOAD, CLI], {
+            cwd: workDir,
+            env: {
+                PATH: process.env.PATH,
+                HOME: process.env.HOME,
+                // Windows needs its system root and profile for a Node process to start cleanly.
+                ...(process.platform === 'win32'
+                    ? {
+                          SystemRoot: process.env.SystemRoot,
+                          USERPROFILE: process.env.USERPROFILE,
+                          TEMP: process.env.TEMP,
+                          TMP: process.env.TMP,
+                      }
+                    : {}),
+                CLI_SURFACE_DUMP: dumpFile,
+            },
+            encoding: 'utf8',
+            timeout: SPAWN_TIMEOUT_MS,
+        });
+
+        if (result.status !== 0) {
+            throw new Error(
+                `The CLI did not start (exit ${result.status}, signal ${result.signal}): ${result.error ?? ''}${result.stderr}`
+            );
+        }
+
+        return JSON.parse(readFileSync(dumpFile, 'utf8'));
+    } finally {
+        rmSync(workDir, { recursive: true, force: true });
+    }
+};
+
+/**
+ * Every command in the program, the program itself first, each with the words a user types after
+ * the program's name to reach it.
+ *
+ * @param {DumpedCommand} program - The root command.
+ *
+ * @returns {Array<{path: string[], command: DumpedCommand}>} The commands, by path.
+ */
+const everyCommand = (program) => {
+    const commands = [];
+
+    const walk = (command, path) => {
+        commands.push({ path, command });
+
+        for (const child of command.commands) {
+            walk(child, [...path, child.name]);
+        }
+    };
+
+    walk(program, []);
+
+    return commands.sort((a, b) => byCodePoint(a.path.join(' '), b.path.join(' ')));
+};
 
 /**
  * The key an option is sorted on: its first long flag, or its flags when it has none.
  *
- * @param {import('commander').Option} option - The option.
+ * @param {object} option - The option, as dumped.
  *
  * @returns {string} The sort key.
  */
 const optionSortKey = (option) => option.long ?? option.flags;
 
 /**
+ * One positional argument as surface lines.
+ *
+ * @param {{name: string, required: boolean, variadic: boolean}} argument - The argument.
+ *
+ * @returns {string[]} The argument's lines, indented under its command.
+ */
+const argumentLines = (argument) => [
+    `  argument ${argument.name}`,
+    ...(argument.required ? ['    required'] : []),
+    ...(argument.variadic ? ['    variadic'] : []),
+];
+
+/**
  * One option as surface lines.
  *
- * @param {import('commander').Option} option - The option.
+ * @param {object} option - The option, as dumped.
  *
  * @returns {string[]} The option's lines, indented under its command.
  */
@@ -133,7 +231,7 @@ const optionLines = (option) => {
         lines.push(`    default ${JSON.stringify(option.defaultValue)}`);
     }
 
-    for (const choice of [...(option.argChoices ?? [])].sort()) {
+    for (const choice of [...(option.argChoices ?? [])].sort(byCodePoint)) {
         lines.push(`    choice ${choice}`);
     }
 
@@ -149,15 +247,18 @@ const optionLines = (option) => {
 };
 
 /**
- * The commands and their options as surface lines.
+ * The program and its commands as surface lines.
  *
- * @returns {string} One line per command, alias and option attribute.
+ * @param {DumpedCommand} program - The root command.
+ *
+ * @returns {string} One line per command, alias, argument and option attribute.
  */
-const describeCommands = () =>
-    everyCommand()
+const describeCommands = (program) =>
+    everyCommand(program)
         .flatMap(({ path, command }) => [
-            `command ${path}`,
-            ...[...command.aliases()].sort().map((alias) => `  alias ${alias}`),
+            path.length === 0 ? `program ${command.name}` : `command ${path.join(' ')}`,
+            ...[...command.aliases].sort(byCodePoint).map((alias) => `  alias ${alias}`),
+            ...command.arguments.flatMap(argumentLines),
             ...[...command.options]
                 .sort((a, b) => byCodePoint(optionSortKey(a), optionSortKey(b)))
                 .flatMap(optionLines),
@@ -205,17 +306,30 @@ const shippedSourceFiles = (dir) =>
     });
 
 /**
- * Every `BSI_` name the shipped code mentions, with a file each appears in.
+ * Every shipped source file, as written.
  *
- * @returns {Map<string, string>} Name to the first file it was found in, relative to `src/`.
+ * @returns {Array<{file: string, text: string}>} Each file, relative to `src/`.
  */
-const bsiNamesInSource = () => {
+const readShippedSources = () =>
+    shippedSourceFiles(SRC_DIR).map((path) => ({
+        file: path.slice(SRC_DIR.length + 1),
+        text: readFileSync(path, 'utf8'),
+    }));
+
+/**
+ * Every `BSI_` name the shipped files mention, comments included, with a file each appears in.
+ *
+ * @param {Array<{file: string, text: string}>} sources - The shipped files.
+ *
+ * @returns {Map<string, string>} Name to the first file it was found in.
+ */
+const bsiNamesMentioned = (sources) => {
     const names = new Map();
 
-    for (const file of shippedSourceFiles(SRC_DIR)) {
-        for (const [name] of readFileSync(file, 'utf8').matchAll(/\bBSI_[A-Z0-9_]+\b/g)) {
+    for (const { file, text } of sources) {
+        for (const [name] of text.matchAll(BSI_NAME)) {
             if (!names.has(name)) {
-                names.set(name, file.slice(SRC_DIR.length + 1));
+                names.set(name, file);
             }
         }
     }
@@ -226,22 +340,32 @@ const bsiNamesInSource = () => {
 /**
  * The environment variables the command options declare.
  *
+ * @param {DumpedCommand} program - The root command.
+ *
  * @returns {Set<string>} Their names.
  */
-const optionEnvNames = () =>
+const optionEnvNames = (program) =>
     new Set(
-        everyCommand().flatMap(({ command }) =>
+        everyCommand(program).flatMap(({ command }) =>
             command.options.map((option) => option.envVar).filter(Boolean)
         )
     );
 
+let program;
+let sources;
+
+beforeAll(() => {
+    program = readProgram();
+    sources = readShippedSources();
+}, SPAWN_TIMEOUT_MS * 2);
+
 describe('the CLI surface (issue #1101)', () => {
-    test('commands and their options', () => {
-        expect(describeCommands()).toMatchSnapshot();
+    test('the program and every command, with their arguments and options', () => {
+        expect(describeCommands(program)).toMatchSnapshot();
     });
 
     test('environment variables read outside the options', () => {
-        expect([...ENV_OUTSIDE_OPTIONS].sort().join('\n')).toMatchSnapshot();
+        expect([...ENV_OUTSIDE_OPTIONS].sort(byCodePoint).join('\n')).toMatchSnapshot();
     });
 
     test('exit codes', () => {
@@ -255,8 +379,8 @@ describe('every BSI_ name in the shipped code is accounted for', () => {
     // option's variable, a listed variable, or listed as not public - and this fails until
     // someone decides which.
     test('each is an option variable, a listed variable, or listed as not public', () => {
-        const declared = optionEnvNames();
-        const unsorted = [...bsiNamesInSource()]
+        const declared = optionEnvNames(program);
+        const unsorted = [...bsiNamesMentioned(sources)]
             .filter(
                 ([name]) =>
                     !declared.has(name) &&
@@ -269,7 +393,7 @@ describe('every BSI_ name in the shipped code is accounted for', () => {
     });
 
     test('nothing is listed that the code no longer mentions', () => {
-        const mentioned = bsiNamesInSource();
+        const mentioned = bsiNamesMentioned(sources);
         const stale = [...ENV_OUTSIDE_OPTIONS, ...Object.keys(NOT_PUBLIC)].filter(
             (name) => !mentioned.has(name)
         );
@@ -278,7 +402,7 @@ describe('every BSI_ name in the shipped code is accounted for', () => {
     });
 
     test('a variable an option declares is not also listed', () => {
-        const declared = optionEnvNames();
+        const declared = optionEnvNames(program);
 
         expect(ENV_OUTSIDE_OPTIONS.filter((name) => declared.has(name))).toEqual([]);
         expect(Object.keys(NOT_PUBLIC).filter((name) => declared.has(name))).toEqual([]);
