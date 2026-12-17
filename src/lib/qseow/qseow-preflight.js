@@ -84,8 +84,9 @@ const describeExistingTags = (names) => {
 
     const shown = names.slice(0, LISTED_TAG_LIMIT).map((name) => JSON.stringify(name));
     const more = names.length - shown.length;
+    const rest = more > 0 ? `, and ${more} more` : '';
 
-    return `Tags that exist in the Qlik Sense repository (${names.length}): ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}.`;
+    return `Tags that exist in the Qlik Sense repository (${names.length}): ${shown.join(', ')}${rest}.`;
 };
 
 /**
@@ -184,12 +185,56 @@ export const verifyQseowSheetTagsExist = async (options, { qrsInteractInstance }
     if (existing) {
         logger.error(existing);
     }
+    // QRS answers as the API user, so a tag its security rules hide counts as missing: the per-app
+    // lookup, asked as the same account, could not match it either.
     logger.error(
-        'Check the spelling of the tag, or create it in the QMC (Tags) and put it on the sheets (App objects).'
+        'Check the spelling of the tag, or create it in the QMC (Tags) and put it on the sheets (App objects). If the tag is there, check that the account named by --apiuserdir/--apiuserid may read it.'
     );
 
     const named = missing.map(({ option, tag }) => `${option} ${JSON.stringify(tag)}`).join(', ');
     throw new QseowError(
         `${missing.length === 1 ? 'Sheet tag' : 'Sheet tags'} not found in the Qlik Sense repository: ${named}`
     );
+};
+
+/**
+ * The label of the sheet-tag check's row in the live view.
+ */
+const SHEET_TAG_STEP = 'sheet tags';
+
+/**
+ * Runs the sheet-tag check as a step of a run's pre-flight, with its row in the live view.
+ *
+ * Does nothing when neither option names a tag, so a run without them shows no row. Otherwise
+ * the row is begun, then resolved as done with the checked tags, or as failed before the
+ * refusal is passed on, so a refused run never leaves the row animating.
+ *
+ * @param {object} options - The run's options bag.
+ * @param {object|null} live - The run's live view, or null on every other rung and on dry runs.
+ * @param {object} [deps] - Injection seam for tests, passed to {@link verifyQseowSheetTagsExist}.
+ *
+ * @returns {Promise<void>}
+ *
+ * @throws {QseowError} When a tag does not exist, or QRS could not answer.
+ */
+export const runQseowSheetTagPreflight = async (options, live, deps = {}) => {
+    if (namedSheetTags(options).length === 0) {
+        return;
+    }
+
+    live?.beginStep(SHEET_TAG_STEP);
+    let checked;
+    try {
+        checked = await verifyQseowSheetTagsExist(options, deps);
+    } catch (err) {
+        live?.stepFailed(SHEET_TAG_STEP);
+        throw err;
+    }
+
+    if (live) {
+        const detail = checked.map(
+            ({ option, tags }) => `${option} ${tags.map((tag) => JSON.stringify(tag)).join(', ')}`
+        );
+        live.stepDone(SHEET_TAG_STEP, detail.join(live.sep));
+    }
 };

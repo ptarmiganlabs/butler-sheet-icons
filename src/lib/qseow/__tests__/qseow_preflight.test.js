@@ -19,7 +19,8 @@ jest.unstable_mockModule('../qseow-qrs.js', () => ({
 
 const { logger } = await import('../../../globals.js');
 const { QseowError } = await import('../../util/errors.js');
-const { verifyQseowSheetTagsExist, namedSheetTags } = await import('../qseow-preflight.js');
+const { verifyQseowSheetTagsExist, namedSheetTags, runQseowSheetTagPreflight } =
+    await import('../qseow-preflight.js');
 const { getSheetsTaggedWith } = await import('../qseow-tagged-sheets.js');
 
 /**
@@ -241,6 +242,10 @@ describe('verifyQseowSheetTagsExist', () => {
             'Tags that exist in the Qlik Sense repository (3): "archive", "Draft", "Secret".'
         );
         expect(logged('error')).toContain('Check the spelling of the tag');
+        // A tag the API user's security rules hide counts as missing, so the hint says so.
+        expect(logged('error')).toContain(
+            'If the tag is there, check that the account named by --apiuserdir/--apiuserid may read it.'
+        );
     });
 
     test('lists at most 25 tags, and says how many more there are', async () => {
@@ -350,5 +355,85 @@ describe('verifyQseowSheetTagsExist', () => {
         expect(err.cause).toBeInstanceOf(QseowError);
         // A refusal that is about QRS, not about the tag, does not list tags.
         expect(urlsAsked(qrs)).toHaveLength(1);
+    });
+});
+
+/**
+ * A fake live view that records its calls.
+ *
+ * @returns {{sep: string, calls: string[], beginStep: Function, stepDone: Function, stepFailed: Function}}
+ *     The fake.
+ */
+const fakeLive = () => {
+    const calls = [];
+
+    return {
+        sep: ' · ',
+        calls,
+        beginStep: (label) => calls.push(`begin ${label}`),
+        stepDone: (label, detail) => calls.push(`done ${label}: ${detail}`),
+        stepFailed: (label) => calls.push(`failed ${label}`),
+    };
+};
+
+describe('runQseowSheetTagPreflight', () => {
+    test('shows no row and asks QRS nothing when neither option names a tag', async () => {
+        const qrs = fakeQrs(['Secret']);
+        const live = fakeLive();
+
+        await runQseowSheetTagPreflight({ blurSheetTag: [''] }, live, { qrsInteractInstance: qrs });
+
+        expect(live.calls).toEqual([]);
+        expect(qrs.Get).not.toHaveBeenCalled();
+    });
+
+    test('resolves the row as done with the tags that were checked', async () => {
+        const live = fakeLive();
+
+        await runQseowSheetTagPreflight(
+            { blurSheetTag: ['Secret'], excludeSheetTag: ['Draft', 'Old'] },
+            live,
+            { qrsInteractInstance: fakeQrs(['Secret', 'Draft', 'Old']) }
+        );
+
+        expect(live.calls).toEqual([
+            'begin sheet tags',
+            'done sheet tags: --blur-sheet-tag "Secret" · --exclude-sheet-tag "Draft", "Old"',
+        ]);
+    });
+
+    test('resolves the row as failed before passing the refusal on', async () => {
+        const live = fakeLive();
+
+        await expect(
+            runQseowSheetTagPreflight({ blurSheetTag: ['Secrte'] }, live, {
+                qrsInteractInstance: fakeQrs(['Secret']),
+            })
+        ).rejects.toThrow('--blur-sheet-tag "Secrte"');
+        expect(live.calls).toEqual(['begin sheet tags', 'failed sheet tags']);
+    });
+
+    test('resolves the row as failed when QRS cannot answer', async () => {
+        const live = fakeLive();
+
+        await expect(
+            runQseowSheetTagPreflight({ excludeSheetTag: ['Draft'] }, live, {
+                qrsInteractInstance: fakeQrs(['Draft'], { countStatus: 500 }),
+            })
+        ).rejects.toThrow('Could not check');
+        expect(live.calls).toEqual(['begin sheet tags', 'failed sheet tags']);
+    });
+
+    test('runs the check without a live view, as on a dry run', async () => {
+        await expect(
+            runQseowSheetTagPreflight({ blurSheetTag: ['Secrte'] }, null, {
+                qrsInteractInstance: fakeQrs(['Secret']),
+            })
+        ).rejects.toThrow('Sheet tag not found');
+        await expect(
+            runQseowSheetTagPreflight({ blurSheetTag: ['Secret'] }, null, {
+                qrsInteractInstance: fakeQrs(['Secret']),
+            })
+        ).resolves.toBeUndefined();
     });
 });
