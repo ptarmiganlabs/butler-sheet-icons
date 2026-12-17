@@ -37,7 +37,7 @@ A stopped run always exits with `130`, `143` or `129`, or `141` when the program
 ### What exits with 1
 
 - **A command line Butler Sheet Icons refuses**: a missing or misspelt option, or a value it does not accept. The reason is printed, and nothing else happens.
-- **A run that stops before its first app**: the server or tenant cannot be reached, the certificate files are missing, the content library does not exist, or the selection (`--appid`, `--qliksensetag`, `--collectionid`) matched no apps at all.
+- **A run that stops before its first app**: the server or tenant cannot be reached, the certificate files are missing, the content library does not exist, a `--blur-sheet-tag` or `--exclude-sheet-tag` names a tag that does not exist in the Qlik Sense repository (see [A blur tag must exist](/guide/concepts/sheet-blurring#a-blur-tag-must-exist)), or the selection (`--appid`, `--qliksensetag`, `--collectionid`) matched no apps at all.
 - **A run in which every app failed.**
 - **A run that stopped itself.** With `--change-app-owner`, if Butler Sheet Icons cannot give an app back to its original owner, it changes no further owners and stops. That exits `1` even when earlier apps were processed, because an app may have been left with the wrong owner and needs your attention.
 
