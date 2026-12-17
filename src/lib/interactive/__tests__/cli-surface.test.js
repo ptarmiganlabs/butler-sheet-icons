@@ -136,8 +136,9 @@ const byCodePoint = (a, b) => {
 
 /**
  * The program as the entry point builds it, read from a started CLI that writes its command tree
- * out instead of parsing. In a fresh working folder, so no `.env` file is loaded, and with a
- * near-empty environment, so the developer's own `BSI_*` settings cannot reach it.
+ * out instead of parsing. In a fresh working folder, which is also its home folder, so no `.env`
+ * file is loaded and nothing kept in the developer's own home can change a default. And with a
+ * near-empty environment, so the developer's own `BSI_*` settings cannot reach it either.
  *
  * @returns {DumpedCommand} The root command, with everything under it.
  *
@@ -152,12 +153,13 @@ const readProgram = () => {
             cwd: workDir,
             env: {
                 PATH: process.env.PATH,
-                HOME: process.env.HOME,
-                // Windows needs its system root and profile for a Node process to start cleanly.
+                HOME: workDir,
+                // Windows needs its system root for a Node process to start cleanly. Its profile
+                // folder is where it looks for home, so that is the work folder too.
                 ...(process.platform === 'win32'
                     ? {
                           SystemRoot: process.env.SystemRoot,
-                          USERPROFILE: process.env.USERPROFILE,
+                          USERPROFILE: workDir,
                           TEMP: process.env.TEMP,
                           TMP: process.env.TMP,
                       }
