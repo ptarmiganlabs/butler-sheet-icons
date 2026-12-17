@@ -107,6 +107,13 @@ describe('with --skip-login and credentials as well', () => {
             expect(() => check({ skipLogin: true, logonpwd: 'secret' })).toThrow('environment');
         });
 
+        // The source an operator who set nothing in their shell is least likely to think of.
+        test('names a .env file as a place to look as well (issue #1283)', () => {
+            expect(() => check({ skipLogin: true, logonpwd: 'secret' })).toThrow(
+                'Remove it - from the command line, the environment and any .env file - or drop --skip-login.'
+            );
+        });
+
         test('never prints the password it refused', () => {
             expect(() => check({ skipLogin: true, logonpwd: 'hunter2' })).not.toThrow('hunter2');
         });
@@ -123,7 +130,7 @@ describe('with --skip-login and credentials as well', () => {
 
             expect(() => cloudCheck(options)).toThrow(TestError);
             expect(() => cloudCheck(options)).toThrow(
-                'CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are set as well. Remove them - from the environment as well as the command line - or drop --skip-login.'
+                'CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are set as well. Remove them - from the command line, the environment and any .env file - or drop --skip-login.'
             );
         });
 
@@ -233,7 +240,7 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
 
             expect(error).toBeInstanceOf(TestError);
             expect(error.message).toBe(
-                `QSEOW: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them - from the environment as well as the command line.`
+                `QSEOW: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them, and remove the other from the command line, the environment and any .env file.`
             );
         }
     );
@@ -252,7 +259,7 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
         const error = failure({ loginMethod: 'session', ...ALL_QSEOW });
 
         expect(error.message).toBe(
-            'QSEOW: --login-method session signs the browser in without a password, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or use --login-method form.'
+            'QSEOW: --login-method session signs the browser in without a password, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the command line, the environment and any .env file - or use --login-method form.'
         );
         // The value is never echoed.
         expect(error.message).not.toContain('secret');
@@ -277,7 +284,7 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
 
             expect(error).toBeInstanceOf(TestError);
             expect(error.message).toBe(
-                'QSEOW: --login-method skip is set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or drop --login-method skip.'
+                'QSEOW: --login-method skip is set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the command line, the environment and any .env file - or drop --login-method skip.'
             );
             expect(error.message).not.toContain('--skip-login');
         });
@@ -286,7 +293,7 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
             const error = failure({ skipLogin: true, logonuserid: 'goran', logonpwd: 'secret' });
 
             expect(error.message).toBe(
-                'QSEOW: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are set as well. Remove them - from the environment as well as the command line - or drop --skip-login.'
+                'QSEOW: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are set as well. Remove them - from the command line, the environment and any .env file - or drop --skip-login.'
             );
             expect(error.message).not.toContain('--login-method');
         });
@@ -295,7 +302,7 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
             expect(
                 failure({ skipLogin: true, loginMethod: 'skip', logonpwd: 'secret' }).message
             ).toBe(
-                'QSEOW: --skip-login and --login-method skip are set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or drop --skip-login and --login-method skip.'
+                'QSEOW: --skip-login and --login-method skip are set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the command line, the environment and any .env file - or drop --skip-login and --login-method skip.'
             );
         });
 
