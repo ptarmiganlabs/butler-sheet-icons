@@ -25,6 +25,8 @@ const { runInteractive } = await import('../../../interactive/index.js');
 const { default: QlikSaas } = await import('../../../cloud/cloud-repo.js');
 const { scriptedRuntime } = await import('../../../interactive/test-helpers/scripted-runtime.js');
 const { runCommand } = await import('../../run-command.js');
+const { buildCloudCreateSheetThumbnailsCommand } = await import('../create-sheet-thumbnails.js');
+const { presetOptionsFrom, presetSourcesFrom } = await import('../../../interactive/launch.js');
 const { createRunOutcome } = await import('../../../util/run-outcome.js');
 const { labelForApp, labelForCollection } =
     await import('../create-sheet-thumbnails.interactive.js');
@@ -855,6 +857,116 @@ describe('--skip-login in the wizard', () => {
         expect(bag.skipLogin).toBe(true);
         expect(bag).not.toHaveProperty('logonuserid');
         expect(bag).not.toHaveProperty('logonpwd');
+    });
+
+    test('refuses a yes at the question while logon values are already set', async () => {
+        // Left in .env from earlier runs that signed in with a password, they are not questions,
+        // so a yes would hide nothing and still pass them to the run - which refuses them only
+        // after every other answer and the confirmation (issue #1198). Said where the decision is
+        // made instead, in the QSEoW wizard's words.
+        const supplied = { logonuserid: 'user@acme.com', logonpwd: 'pass word' };
+        const runtime = scriptedRuntime(baseAnswers({ skipLogin: [true, false], _review: 'run' }));
+
+        await runInteractive({
+            path: PATH,
+            presetOptions: supplied,
+            presetSources: { logonuserid: 'env', logonpwd: 'env' },
+            runtime,
+        });
+
+        expect(runtime.asked.filter((entry) => entry.key === 'skipLogin')).toHaveLength(2);
+        expect(runtime.output()).toContain(
+            '--logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are already set, on the command line or in the environment, and the run refuses logon credentials alongside --skip-login. Answer no, or remove them and start again.'
+        );
+        expect(runtime.output()).not.toContain('pass word');
+        expect(qscloudCreateThumbnails.mock.calls[0][0].skipLogin).toBe(false);
+    });
+
+    test('refuses it just the same for credentials typed on the command line', async () => {
+        // `bsi qscloud create-sheet-thumbnails --logonuserid ... --logonpwd ... -i`: parsed by the
+        // real command, and handed over the way launchInteractive hands it over. The action is
+        // replaced so that parsing does not start the wizard itself, and the command's variables
+        // are set aside so that a developer's own shell cannot add to what the parse supplies.
+        const command = buildCloudCreateSheetThumbnailsCommand().action(() => {});
+        const ownVariables = Object.keys(process.env).filter((name) =>
+            name.startsWith('BSI_QSCLOUD_CST_')
+        );
+        const setAside = Object.fromEntries(ownVariables.map((name) => [name, process.env[name]]));
+        ownVariables.forEach((name) => delete process.env[name]);
+        try {
+            command.parse(
+                [
+                    '--tenanturl',
+                    'acme.eu.qlikcloud.com',
+                    '--apikey',
+                    'a-real-key',
+                    '--logonuserid',
+                    'user@acme.com',
+                    '--logonpwd',
+                    'pass word',
+                ],
+                { from: 'user' }
+            );
+        } finally {
+            Object.assign(process.env, setAside);
+        }
+        const runtime = scriptedRuntime(baseAnswers({ skipLogin: [true, false], _review: 'run' }));
+
+        await runInteractive({
+            path: PATH,
+            command,
+            presetOptions: presetOptionsFrom(command),
+            presetSources: presetSourcesFrom(command),
+            runtime,
+        });
+
+        expect(presetSourcesFrom(command)).toMatchObject({ logonuserid: 'cli', logonpwd: 'cli' });
+        expect(runtime.asked.filter((entry) => entry.key === 'skipLogin')).toHaveLength(2);
+        expect(runtime.output()).toContain(
+            '--logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are already set'
+        );
+        expect(runtime.output()).not.toContain('pass word');
+        expect(qscloudCreateThumbnails.mock.calls[0][0].skipLogin).toBe(false);
+    });
+
+    test('checks a supplied --skip-login against supplied credentials before the first question', async () => {
+        // A .env that sets BSI_QSCLOUD_CST_SKIP_LOGIN=true beside the logon variables: nothing
+        // would ask the question, so the supplied value is checked up front, and the question is
+        // asked after all when the check refuses it.
+        const supplied = { skipLogin: true, logonuserid: 'user@acme.com', logonpwd: 'secret' };
+        const runtime = scriptedRuntime(baseAnswers({ skipLogin: false, _review: 'run' }));
+
+        await runInteractive({ path: PATH, presetOptions: supplied, runtime });
+
+        expect(runtime.asked[0].key).toBe('skipLogin');
+        expect(runtime.output()).toContain(
+            'the run refuses logon credentials alongside --skip-login'
+        );
+        expect(qscloudCreateThumbnails.mock.calls[0][0].skipLogin).toBe(false);
+    });
+
+    test('names only the credential that is set, in the singular', async () => {
+        const runtime = scriptedRuntime(baseAnswers({ skipLogin: [true, false] }));
+
+        await runInteractive({ path: PATH, presetOptions: { logonpwd: 'secret' }, runtime });
+
+        expect(runtime.output()).toContain(
+            '--logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) is already set, on the command line or in the environment'
+        );
+        expect(runtime.output()).toContain('remove it and start again');
+    });
+
+    test('a blank supplied value does not count as set', async () => {
+        // A bare BSI_QSCLOUD_CST_LOGON_PWD= line means unset, for the run as well.
+        const answers = baseAnswers({ skipLogin: true, _review: 'run' });
+        delete answers.logonuserid;
+        delete answers.logonpwd;
+        const runtime = scriptedRuntime(answers);
+
+        await runInteractive({ path: PATH, presetOptions: { logonpwd: '' }, runtime });
+
+        expect(runtime.asked.filter((entry) => entry.key === 'skipLogin')).toHaveLength(1);
+        expect(qscloudCreateThumbnails.mock.calls[0][0].skipLogin).toBe(true);
     });
 
     test('still requires a password when there is a login page', async () => {

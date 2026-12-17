@@ -107,7 +107,7 @@ const buildCloudCreateSheetThumbnailsCommand = () => {
             buildSkipLoginOption({
                 envVar: 'BSI_QSCLOUD_CST_SKIP_LOGIN',
                 description:
-                    'Skip QS login page, go directly to the tenant URL. Use this if you are automatically logged in to Qlik Sense.\nWith this set, --logonuserid and --logonpwd are not needed.',
+                    'Skip QS login page, go directly to the tenant URL. Use this if you are automatically logged in to Qlik Sense.\nWith this set, --logonuserid and --logonpwd must not be given.',
             })
         )
         // Not mandatory to Commander: they are required only without --skip-login, which a

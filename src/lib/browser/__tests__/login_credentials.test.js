@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { describe, test, expect } from '@jest/globals';
 
 import {
     checkLoginCredentials,
@@ -13,8 +13,6 @@ import {
 /** Stands in for QseowError / CloudError, so the tests can assert the platform class is used. */
 class TestError extends Error {}
 
-const logger = { warn: jest.fn() };
-
 /**
  * Runs the check with defaults for everything a test does not care about.
  *
@@ -26,18 +24,12 @@ const logger = { warn: jest.fn() };
 const check = (options, overrides = {}) =>
     checkLoginCredentials(options, {
         credentials: QSEOW_LOGON_CREDENTIALS,
-        onConflict: 'reject',
         logPrefix: 'QSEOW',
         ErrorClass: TestError,
-        logger,
         ...overrides,
     });
 
 const ALL_QSEOW = { logonuserdir: 'ACME', logonuserid: 'goran', logonpwd: 'secret' };
-
-beforeEach(() => {
-    logger.warn.mockClear();
-});
 
 describe('without --skip-login', () => {
     test('passes when every credential is given', () => {
@@ -88,9 +80,11 @@ describe('without --skip-login', () => {
 });
 
 describe('with --skip-login and no credentials', () => {
-    test.each(['reject', 'warn'])('passes quietly when %s is the conflict rule', (onConflict) => {
-        expect(() => check({ skipLogin: true }, { onConflict })).not.toThrow();
-        expect(logger.warn).not.toHaveBeenCalled();
+    test.each([
+        ['QSEoW', {}],
+        ['Cloud', { credentials: CLOUD_LOGON_CREDENTIALS, logPrefix: 'CLOUD' }],
+    ])('passes on %s', (_platform, overrides) => {
+        expect(() => check({ skipLogin: true }, overrides)).not.toThrow();
     });
 
     test('counts a blank credential as not given', () => {
@@ -118,37 +112,53 @@ describe('with --skip-login and credentials as well', () => {
         });
     });
 
-    describe("'warn' (Cloud)", () => {
-        const warnCheck = (options) =>
-            check(options, {
-                credentials: CLOUD_LOGON_CREDENTIALS,
-                onConflict: 'warn',
-                logPrefix: 'CLOUD',
-            });
+    // Cloud warned and dropped them until 6.0.0, because its --skip-login predated this check.
+    // It refuses them now, as QSEoW always has (issue #1198).
+    describe('Cloud', () => {
+        const cloudCheck = (options) =>
+            check(options, { credentials: CLOUD_LOGON_CREDENTIALS, logPrefix: 'CLOUD' });
 
-        test('carries on, saying the credentials are ignored', () => {
-            expect(() => warnCheck({ skipLogin: true, logonuserid: 'goran' })).not.toThrow();
-            expect(logger.warn).toHaveBeenCalledTimes(1);
-            expect(logger.warn.mock.calls[0][0]).toContain(
-                '--logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID)'
+        test('refuses the run, naming each credential and its variable', () => {
+            const options = { skipLogin: true, logonuserid: 'user@acme.com', logonpwd: 'secret' };
+
+            expect(() => cloudCheck(options)).toThrow(TestError);
+            expect(() => cloudCheck(options)).toThrow(
+                'CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are set as well. Remove them - from the environment as well as the command line - or drop --skip-login.'
             );
-            expect(logger.warn.mock.calls[0][0]).toContain('ignored');
         });
 
-        test('removes them, so nothing downstream can use them by accident', () => {
-            const options = { skipLogin: true, logonuserid: 'goran', logonpwd: 'secret' };
-
-            warnCheck(options);
-
-            expect(options).not.toHaveProperty('logonuserid');
-            expect(options).not.toHaveProperty('logonpwd');
-            expect(options.skipLogin).toBe(true);
+        test('names only the one that is set, in the singular', () => {
+            expect(() => cloudCheck({ skipLogin: true, logonpwd: 'secret' })).toThrow(
+                '--logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) is set as well. Remove it -'
+            );
         });
 
-        test('never prints the password it ignored', () => {
-            warnCheck({ skipLogin: true, logonpwd: 'hunter2' });
+        test('leaves the options as they were', () => {
+            const options = { skipLogin: true, logonuserid: 'user@acme.com', logonpwd: 'secret' };
 
-            expect(logger.warn.mock.calls[0][0]).not.toContain('hunter2');
+            expect(() => cloudCheck(options)).toThrow(TestError);
+            expect(options).toEqual({
+                skipLogin: true,
+                logonuserid: 'user@acme.com',
+                logonpwd: 'secret',
+            });
+        });
+
+        test.each(['hunter2', 'pass word with spaces', 'user@acme.com'])(
+            'never prints the value it refused (%j)',
+            (value) => {
+                const attempt = () =>
+                    cloudCheck({ skipLogin: true, logonuserid: value, logonpwd: value });
+
+                expect(attempt).toThrow('--logonpwd');
+                expect(attempt).not.toThrow(value);
+            }
+        );
+
+        test.each(['', '   '])('counts a blank value (%j) as not given', (blank) => {
+            expect(() =>
+                cloudCheck({ skipLogin: true, logonuserid: blank, logonpwd: blank })
+            ).not.toThrow();
         });
     });
 });
@@ -172,7 +182,7 @@ describe('the helpers the QSEoW wizard shares with the worker', () => {
 
 describe('checkQseowLoginMethod (issue #1259)', () => {
     const resolve = (options) =>
-        checkQseowLoginMethod(options, { logPrefix: 'QSEOW', ErrorClass: TestError, logger });
+        checkQseowLoginMethod(options, { logPrefix: 'QSEOW', ErrorClass: TestError });
     const failure = (options) => {
         try {
             resolve(options);

@@ -109,7 +109,7 @@ export const qseowCreateThumbnails = async (options) => {
         // is never used suggests the operator expects a different identity. --login-method is
         // settled here too (issue #1259): it and --skip-login must agree, and `session` takes no
         // password.
-        checkQseowLoginMethod(options, { logPrefix: 'QSEOW', ErrorClass: QseowError, logger });
+        checkQseowLoginMethod(options, { logPrefix: 'QSEOW', ErrorClass: QseowError });
 
         // Verify QSEoW certificates exist. The live rows here and below are
         // bound to these awaits - each resolves only when its real call has
