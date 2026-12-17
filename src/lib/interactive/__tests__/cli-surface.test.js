@@ -53,6 +53,13 @@ const SPAWN_TIMEOUT_MS = 30000;
  * Environment variables Butler Sheet Icons reads outside the command options. Public, like an
  * option's variable: a script or a container definition may set them. A name added here is
  * pinned in the snapshot from then on.
+ *
+ * Four are defined by other tools: `NO_COLOR` and `FORCE_COLOR` by the colour conventions, and the
+ * two `PUPPETEER_` ones by Puppeteer. They are public all the same, because Butler Sheet Icons
+ * honours them, the doc site tells admins to set them, and the Docker image sets
+ * `PUPPETEER_EXECUTABLE_PATH` (decided on #1101). The `BSI_` check below cannot notice when the
+ * code starts honouring another such variable, so add it here by hand once the docs tell admins
+ * to set it.
  */
 const ENV_OUTSIDE_OPTIONS = Object.freeze([
     'BSI_ASCII_ONLY',
@@ -64,6 +71,10 @@ const ENV_OUTSIDE_OPTIONS = Object.freeze([
     'BSI_LOG_TIMESTAMPS',
     'BSI_NO_INTERACTIVE',
     'BSI_OUTPUT',
+    'FORCE_COLOR',
+    'NO_COLOR',
+    'PUPPETEER_CACHE_DIR',
+    'PUPPETEER_EXECUTABLE_PATH',
 ]);
 
 /**
