@@ -280,9 +280,6 @@ by `create-sheet-thumbnails` when it reads. Seven prefixed names for one machine
 than the `PUPPETEER_CACHE_DIR` this is meant to supersede. `BSI_BROWSER_PAGE_TIMEOUT`, already shared
 by both thumbnail commands, is the precedent.
 
-Do not copy the `BS_BROWSER_UIA_LOG_LEVEL` typo in `uninstall-all.js:47` — it is the only environment
-variable in the repo not starting with `BSI_`, and it is a mistake, not a convention.
-
 ### 5.1 Executable-path precedence
 
 ```

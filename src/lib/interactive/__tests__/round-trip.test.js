@@ -28,9 +28,7 @@ beforeEach(() => {
     // default is, and the invariant would appear to fail - or worse, appear to
     // hold for the wrong reason.
     for (const key of Object.keys(process.env)) {
-        // The optional I is not a typo: `browser uninstall-all` reads
-        // BS_BROWSER_UIA_LOG_LEVEL, missing the I, which is issue #893.
-        if (/^BS_?I?_/.test(key) || /^BSI_/.test(key) || /^BS_/.test(key)) {
+        if (key.startsWith('BSI_')) {
             delete process.env[key];
         }
     }

@@ -419,6 +419,25 @@ describe('the CLI surface (issue #1101)', () => {
     });
 });
 
+describe('every option variable starts with BSI_ (issue #893)', () => {
+    // `browser uninstall-all` read BS_BROWSER_UIA_LOG_LEVEL, missing the I, until 6.0.0. The
+    // snapshot pinned that name as faithfully as every other, and the check below looks only for
+    // `BSI_` names, so neither noticed. This one does, for every command, the next one added
+    // included.
+    test('no option declares a variable outside the BSI_ prefix', () => {
+        const misnamed = everyCommand(program).flatMap(({ path, command }) =>
+            command.options
+                .filter((option) => option.envVar && !option.envVar.startsWith('BSI_'))
+                .map(
+                    (option) =>
+                        `${option.envVar} (${[program.name, ...path].join(' ')} ${optionSortKey(option)})`
+                )
+        );
+
+        expect(misnamed).toEqual([]);
+    });
+});
+
 describe('every BSI_ name in the shipped code is accounted for', () => {
     // The option walk sees only variables declared with `.env()`. One read straight from
     // `process.env` would escape the snapshot, so every name the code mentions has to be an

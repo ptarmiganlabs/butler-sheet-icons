@@ -36,7 +36,7 @@ const buildBrowserUninstallAllCommand = () => {
             new Option('--log-level, --loglevel <level>', 'Log level')
                 .choices(['error', 'warn', 'info', 'verbose', 'debug', 'silly'])
                 .default('info')
-                .env('BS_BROWSER_UIA_LOG_LEVEL')
+                .env('BSI_BROWSER_UIA_LOG_LEVEL')
         )
         .addOption(buildBrowserCacheDirOption());
 
