@@ -269,6 +269,118 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
         ).toBe('session');
     });
 
+    // Issue #1283: the refusal names the skipping option the operator gave. `--login-method skip`
+    // sets skipLogin as well, and "drop --skip-login" to someone who never gave it is no help.
+    describe('names the skipping option the way it was given (issue #1283)', () => {
+        test('--login-method skip alone is named, and --skip-login is not', () => {
+            const error = failure({ loginMethod: 'skip', logonpwd: 'secret' });
+
+            expect(error).toBeInstanceOf(TestError);
+            expect(error.message).toBe(
+                'QSEOW: --login-method skip is set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or drop --login-method skip.'
+            );
+            expect(error.message).not.toContain('--skip-login');
+        });
+
+        test('--skip-login alone is named, and --login-method is not', () => {
+            const error = failure({ skipLogin: true, logonuserid: 'goran', logonpwd: 'secret' });
+
+            expect(error.message).toBe(
+                'QSEOW: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are set as well. Remove them - from the environment as well as the command line - or drop --skip-login.'
+            );
+            expect(error.message).not.toContain('--login-method');
+        });
+
+        test('both, when both were given: dropping one alone would still skip the login page', () => {
+            expect(
+                failure({ skipLogin: true, loginMethod: 'skip', logonpwd: 'secret' }).message
+            ).toBe(
+                'QSEOW: --skip-login and --login-method skip are set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or drop --skip-login and --login-method skip.'
+            );
+        });
+
+        // A value padded with spaces, as a hand-edited .env or unit file can give it.
+        test('a --login-method of " skip " is named as --login-method skip', () => {
+            expect(failure({ loginMethod: ' skip ', logonpwd: 'secret' }).message).toContain(
+                'QSEOW: --login-method skip is set,'
+            );
+        });
+
+        test.each(['', '   '])(
+            'a blank credential (%j) with --login-method skip is not a credential',
+            (blank) => {
+                expect(
+                    resolve({
+                        loginMethod: 'skip',
+                        logonuserdir: blank,
+                        logonuserid: blank,
+                        logonpwd: blank,
+                    })
+                ).toBe('skip');
+            }
+        );
+
+        test.each([
+            'hunter2',
+            'pass word with spaces',
+            ' padded ',
+            "it's",
+            '"quoted"',
+            'ACME\\goran',
+            '--skip-login',
+        ])('never prints the value it refused (%j)', (value) => {
+            const error = failure({
+                loginMethod: 'skip',
+                logonuserdir: value,
+                logonuserid: value,
+                logonpwd: value,
+            });
+
+            expect(error.message).toContain(
+                '--logonuserdir (BSI_QSEOW_CST_LOGON_USER_DIR), --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are set as well'
+            );
+            // `--skip-login` as a value would be found in the text for a different reason: the
+            // option is not named in this message at all, so the value cannot be either.
+            expect(error.message).not.toContain(value.trim());
+        });
+
+        test('a run missing a credential is pointed at either option', () => {
+            expect(failure({ logonuserdir: 'ACME', logonuserid: 'goran' }).message).toBe(
+                'QSEOW: missing --logonpwd (BSI_QSEOW_CST_LOGON_PWD). These are typed into the Qlik Sense login page. Supply them, or use --skip-login or --login-method skip if the browser is signed in without a login page.'
+            );
+        });
+
+        // --skip-login with an explicit --login-method form is refused as a contradiction.
+        test('after an explicit --login-method form, only --login-method skip is offered', () => {
+            const message = failure({
+                loginMethod: 'form',
+                logonuserdir: 'ACME',
+                logonuserid: 'goran',
+            }).message;
+
+            expect(message).toContain(
+                'Supply them, or use --login-method skip if the browser is signed in without a login page.'
+            );
+            expect(message).not.toContain('--skip-login');
+        });
+
+        test('Qlik Sense Cloud has only --skip-login, and is pointed at that alone', () => {
+            const error = (() => {
+                try {
+                    check({}, { credentials: CLOUD_LOGON_CREDENTIALS, logPrefix: 'CLOUD' });
+                } catch (err) {
+                    return err;
+                }
+                throw new Error('expected checkLoginCredentials to throw');
+            })();
+
+            expect(error.message).toContain(
+                'Supply them, or use --skip-login if the browser is signed in without a login page.'
+            );
+            expect(error.message).not.toContain('--login-method');
+        });
+    });
+
     test('an unknown method from a programmatic caller is refused', () => {
         expect(failure({ loginMethod: 'ticket', ...ALL_QSEOW }).message).toContain(
             'is "ticket", which is not one of form, skip, session'
