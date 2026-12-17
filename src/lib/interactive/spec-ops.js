@@ -110,7 +110,7 @@ export const openingOn = (spec, supplied) =>
  * The credentials are not mandatory to Commander - they are required unless `--skip-login` is set,
  * which a declaration cannot express - so the derived question would treat them as optional. This
  * puts the rule back for the wizard: required when asked, and not asked at all with
- * `--skip-login`, where the worker would refuse them on QSEoW and ignore them on Cloud.
+ * `--skip-login`, where the worker would refuse them on both platforms.
  *
  * Both wizards use it, so the two platforms' logon questions cannot disagree about when they apply.
  *

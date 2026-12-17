@@ -39,6 +39,7 @@ jest.unstable_mockModule('../../util/redact-secrets.js', () => ({
 
 const { logger } = await import('../../../globals.js');
 const { qscloudCreateThumbnails } = await import('../cloud-create-thumbnails.js');
+const { qscloudTestConnection } = await import('../cloud-test-connection.js');
 
 const INVALID = 'Invalid --includesheetpart paramater';
 
@@ -141,5 +142,87 @@ describe('cloud-create-thumbnails.js — sheet tag options are unsupported on QS
         const warned = await warningsFor(overrides);
 
         expect(warned).not.toContain('not supported for Qlik Sense Cloud');
+    });
+});
+
+// Until 6.0.0 Cloud warned about logon credentials alongside --skip-login, dropped them and went
+// on. It refuses them now, before anything connects, as the QSEoW twin always has (issue #1198).
+describe('cloud-create-thumbnails.js — logon credentials alongside --skip-login', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    /**
+     * Runs the function with --skip-login and the given options.
+     *
+     * @param {object} overrides - Option values to add to a minimal valid set.
+     *
+     * @returns {Promise<{result: unknown, errors: string, warnings: string}>} What it returned,
+     *     and everything logged at error and warn level, each newline-joined.
+     */
+    async function runWithSkipLogin(overrides) {
+        const result = await qscloudCreateThumbnails(
+            {
+                includesheetpart: '1',
+                loglevel: 'info',
+                tenanturl: 'test.eu.qlikcloud.com',
+                apikey: 'test-key',
+                skipLogin: true,
+                ...overrides,
+            },
+            {}
+        );
+        const joined = (fn) => fn.mock.calls.map((call) => String(call[0])).join('\n');
+
+        return { result, errors: joined(logger.error), warnings: joined(logger.warn) };
+    }
+
+    test.each([
+        [
+            'both',
+            { logonuserid: 'user@acme.com', logonpwd: 'secret' },
+            ['--logonuserid', '--logonpwd'],
+        ],
+        ['the user only', { logonuserid: 'user@acme.com' }, ['--logonuserid']],
+        ['the password only', { logonpwd: 'secret' }, ['--logonpwd']],
+    ])('refuses the run before it connects, with %s set', async (_label, given, flags) => {
+        const { result, errors, warnings } = await runWithSkipLogin(given);
+
+        expect(result).toBe(false);
+        expect(qscloudTestConnection).not.toHaveBeenCalled();
+        expect(errors).toContain(
+            'CLOUD: --skip-login is set, so nothing is typed into a login page'
+        );
+        for (const flag of flags) {
+            expect(errors).toContain(flag);
+        }
+        expect(warnings).not.toContain('ignored');
+    });
+
+    test('refuses a dry run too', async () => {
+        const { result, errors } = await runWithSkipLogin({ dryRun: true, logonpwd: 'secret' });
+
+        expect(result).toBe(false);
+        expect(qscloudTestConnection).not.toHaveBeenCalled();
+        expect(errors).toContain('--logonpwd (BSI_QSCLOUD_CST_LOGON_PWD)');
+    });
+
+    test.each(['hunter2', 'pass word with spaces'])(
+        'never logs the password it refused (%j)',
+        async (password) => {
+            const { errors, warnings } = await runWithSkipLogin({ logonpwd: password });
+
+            expect(errors).toContain('--logonpwd');
+            expect(errors).not.toContain(password);
+            expect(warnings).not.toContain(password);
+        }
+    );
+
+    test('goes on to connect when the credentials are blank', async () => {
+        // A bare BSI_QSCLOUD_CST_LOGON_PWD= line means unset throughout this codebase.
+        const { errors } = await runWithSkipLogin({ logonuserid: '', logonpwd: '   ' });
+
+        expect(qscloudTestConnection).toHaveBeenCalledTimes(1);
+        expect(errors).not.toContain('--skip-login is set');
     });
 });
