@@ -269,9 +269,8 @@ const verifyTagsExist = async (kind, options, { qrsInteractInstance } = {}) => {
     );
 
     const named = missing.map(({ option, tag }) => `${option} ${JSON.stringify(tag)}`).join(', ');
-    throw new QseowError(
-        `${missing.length === 1 ? kind.noun : `${kind.noun}s`} not found in the Qlik Sense repository: ${named}`
-    );
+    const noun = missing.length === 1 ? kind.noun : kind.noun + 's';
+    throw new QseowError(`${noun} not found in the Qlik Sense repository: ${named}`);
 };
 
 /**
