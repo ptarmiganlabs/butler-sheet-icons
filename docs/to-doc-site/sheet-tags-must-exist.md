@@ -56,7 +56,7 @@ easy to spot:
 ```text
 --blur-sheet-tag names a tag that does not exist in the Qlik Sense repository: "Confidental". Without it the sheets it should blur would get readable thumbnails, so the run was not started.
 Tags that exist in the Qlik Sense repository (3): "Confidential", "Finance", "❌excludeSheetThumbnailUpdate".
-Check the spelling of the tag, or create it in the QMC (Tags) and put it on the sheets (App objects).
+Check the spelling of the tag, or create it in the QMC (Tags) and put it on the sheets (App objects). If the tag is there, check that the account named by --apiuserdir/--apiuserid may read it.
 ```
 
 At most 25 tags are listed. On a site with more, the line ends with how many were left out.
@@ -65,6 +65,11 @@ At most 25 tags are listed. On a site with more, the line ends with how many wer
 
 The check asks one question: does a tag with this name exist in the repository (**QMC > Tags**)?
 It does not ask whether a sheet in a particular app carries the tag.
+
+The repository is asked as the account named by `--apiuserdir` and `--apiuserid`. If Qlik Sense
+security rules keep that account from reading a tag, the tag counts as missing even though you
+can see it in the QMC, because Butler Sheet Icons could not find the sheets carrying it either.
+Let the account read the tag, or use an account that can.
 
 Tag names are compared the way Qlik Sense compares them, without regard to upper and lower case:
 `finance` finds a tag named `Finance`. That is also how Butler Sheet Icons finds the sheets
