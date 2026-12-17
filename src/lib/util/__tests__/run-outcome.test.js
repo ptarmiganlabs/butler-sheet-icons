@@ -7,6 +7,8 @@ import {
     createRunOutcome,
     isRunOutcome,
     gradeRun,
+    isSheetFailure,
+    markSheetFailure,
 } from '../run-outcome.js';
 import { markInterrupted, resetInterruptState } from '../interrupt.js';
 
@@ -156,5 +158,35 @@ describe('gradeRun', () => {
         }
 
         expect([...seen].sort()).toEqual([0, 1, 2]);
+    });
+});
+
+describe('markSheetFailure and isSheetFailure (issue #1096)', () => {
+    test('marks the error itself and returns it', () => {
+        const err = new Error('Failed to update 1 of 3 sheet(s) in app a');
+
+        expect(markSheetFailure(err, 1)).toBe(err);
+        expect(err.sheetsFailed).toBe(1);
+        expect(isSheetFailure(err)).toBe(true);
+    });
+
+    test('an unmarked error, or one marked with no failed sheet, is not a sheet failure', () => {
+        expect(isSheetFailure(new Error('Socket closed'))).toBe(false);
+        expect(isSheetFailure(markSheetFailure(new Error('x'), 0))).toBe(false);
+        expect(isSheetFailure(Object.assign(new Error('x'), { sheetsFailed: '2' }))).toBe(false);
+    });
+
+    test('survives a thrown non-error', () => {
+        expect(isSheetFailure(null)).toBe(false);
+        expect(isSheetFailure(undefined)).toBe(false);
+        expect(isSheetFailure('Failed to update 1 of 3 sheet(s)')).toBe(false);
+    });
+
+    test('reads the error only, never its cause', () => {
+        // Something that wraps a sheet failure went wrong around the sheets, so the app failed.
+        const inner = markSheetFailure(new Error('Failed to update 1 of 3 sheet(s)'), 1);
+        const outer = new Error('Failed to update sheet thumbnails in app a', { cause: inner });
+
+        expect(isSheetFailure(outer)).toBe(false);
     });
 });

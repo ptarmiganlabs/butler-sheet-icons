@@ -365,3 +365,95 @@ describe('runOverApps when a failure makes going on unsafe (issue #1209)', () =>
         expect(errorLog()).not.toContain('Stopping the run');
     });
 });
+
+describe('runOverApps with a partly-done app (issue #1096)', () => {
+    /**
+     * An error as the report's wrapper hands it on for a partly-done app.
+     *
+     * @param {string} message - The error's message.
+     *
+     * @returns {Error} The marked error.
+     */
+    const partialError = (message = 'Failed to update 1 of 12 sheet(s) in app b') =>
+        Object.assign(new Error(message), { sheetsFailed: 1, appPartial: true });
+
+    /**
+     * Joins everything logged at warn level, for substring assertions.
+     *
+     * @returns {string} All warn lines, newline separated.
+     */
+    const warnLog = () => logger.warn.mock.calls.map((call) => String(call[0])).join('\n');
+
+    test('counts it apart from a failure, and goes on to the next app', async () => {
+        const worker = jest.fn(async (appId) => {
+            if (appId === 'b') {
+                throw partialError();
+            }
+        });
+
+        const outcome = await runOverApps(['a', 'b', 'c'], CTX, worker);
+
+        expect(worker).toHaveBeenCalledTimes(3);
+        expect(outcome).toMatchObject({ attempted: 3, succeeded: 2, partial: 1, failed: 0 });
+        expect(exitCodeOf(outcome)).toBe(2);
+    });
+
+    test('says so at warn, with the reason, and logs no app failure', async () => {
+        await runOverApps(['a', 'b'], CTX, async (appId) => {
+            if (appId === 'b') {
+                throw partialError();
+            }
+        });
+
+        expect(warnLog()).toContain(
+            'TEST PREFIX: App b was only partly processed: Failed to update 1 of 12 sheet(s) in app b'
+        );
+        expect(warnLog()).toContain('Only partly processed 1 of 2 app(s)');
+        expect(errorLog()).not.toContain('Failed to process');
+    });
+
+    test('a run of one partly-done app exits 2, not 1', async () => {
+        const outcome = await runOverApps(['b'], CTX, async () => {
+            throw partialError();
+        });
+
+        expect(outcome).toMatchObject({ attempted: 1, succeeded: 0, partial: 1, failed: 0 });
+        expect(exitCodeOf(outcome)).toBe(2);
+    });
+
+    test('a partly-done app beside a failed one still exits 2', async () => {
+        const outcome = await runOverApps(['a', 'b'], CTX, async (appId) => {
+            throw appId === 'a' ? new Error('could not open the app') : partialError();
+        });
+
+        expect(outcome).toMatchObject({ partial: 1, failed: 1, succeeded: 0 });
+        expect(exitCodeOf(outcome)).toBe(2);
+    });
+
+    test('a sheet-failure mark alone is not enough: the report decides partial', async () => {
+        // Only the report can see whether any of the app's work landed. Without its verdict the
+        // loop must count the app as failed.
+        const outcome = await runOverApps(['a'], CTX, async () => {
+            throw Object.assign(new Error('Failed to update 2 of 2 sheet(s) in app a'), {
+                sheetsFailed: 2,
+            });
+        });
+
+        expect(outcome).toMatchObject({ partial: 0, failed: 1 });
+        expect(exitCodeOf(outcome)).toBe(1);
+    });
+
+    test('a partly-done app whose failure also stops the run counts as failed', async () => {
+        const worker = jest.fn(async () => {
+            throw Object.assign(partialError(), {
+                stopsRun: true,
+                stopReason: 'owner not restored',
+            });
+        });
+
+        const outcome = await runOverApps(['a', 'b'], CTX, worker);
+
+        expect(worker).toHaveBeenCalledTimes(1);
+        expect(outcome).toMatchObject({ partial: 0, failed: 1, stopped: true });
+    });
+});

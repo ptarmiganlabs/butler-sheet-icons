@@ -36,8 +36,10 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 
 const { runOverAppsWithReport } = await import('../run-report.js');
 const { getLoggingLevel, setLoggingLevel } = await import('../../../globals.js');
-const { emitRunVerdictOnce, addAppToReport } = await import('../run-report.js');
-const { gradeRun } = await import('../run-outcome.js');
+const { emitRunVerdictOnce, addAppToReport, recordAppOutcome, recordSheetDecision } =
+    await import('../run-report.js');
+const { gradeRun, markSheetFailure } = await import('../run-outcome.js');
+const { CLEAR_REASON } = await import('../sheet-decision-reasons.js');
 const { beginJsonRun, resetJsonRun } = await import('../run-report-json.js');
 
 /**
@@ -867,5 +869,211 @@ describe('runOverAppsWithReport - JSON progress lines (issue #1257)', () => {
         await runOverAppsWithReport(runArgs());
 
         expect(timeline.some((line) => line.startsWith('JSON'))).toBe(false);
+    });
+});
+
+describe('runOverAppsWithReport - a partly-done app (issue #1096)', () => {
+    /**
+     * A processor that opens the app, lands `updated` thumbnails and then throws.
+     *
+     * @param {object} spec - What the app does.
+     * @param {number} spec.updated - Sheets given a new thumbnail before the throw.
+     * @param {Error} spec.error - What it throws.
+     *
+     * @returns {Function} A processApp for `runArgs`.
+     */
+    const landsThenThrows =
+        ({ updated, error }) =>
+        async (appId, report) => {
+            const entry = addAppToReport(report, { id: appId, sheetCount: 12 });
+            recordAppOutcome(entry, {
+                sheetsUpdated: updated,
+                imagesDir: '/nonexistent',
+                imageFileNames: [],
+            });
+            throw error;
+        };
+
+    /**
+     * A per-sheet failure, marked as the processors' sheet loops mark it.
+     *
+     * @param {string} appId - The app.
+     *
+     * @returns {Error} The marked error.
+     */
+    const sheetFailure = (appId) =>
+        markSheetFailure(new QseowError(`Failed to update 1 of 12 sheet(s) in app ${appId}`), 1);
+
+    /**
+     * The JSON lines a run writes, collected.
+     *
+     * @returns {() => object[]} A getter for the lines written so far.
+     */
+    const jsonLines = () => {
+        const lines = [];
+        beginJsonRun({
+            command: 'qseow create-sheet-thumbnails',
+            write: (text) => {
+                for (const line of text.split('\n').filter(Boolean)) {
+                    lines.push(JSON.parse(line));
+                }
+            },
+        });
+        return () => lines;
+    };
+
+    afterEach(() => {
+        resetJsonRun();
+    });
+
+    test('11 of 12 sheets done is partial: the 11 are reported, and the run exits 2', async () => {
+        let seen;
+        const outcome = await runOverAppsWithReport(
+            runArgs({
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                processApp: async (appId, report) => {
+                    seen = report;
+                    return landsThenThrows({ updated: 11, error: sheetFailure(appId) })(
+                        appId,
+                        report
+                    );
+                },
+            })
+        );
+
+        expect(outcome).toMatchObject({ attempted: 1, partial: 1, failed: 0, succeeded: 0 });
+        expect(exitCodeOf(outcome)).toBe(2);
+        expect(seen.apps[0]).toMatchObject({ id: 'app-1', partial: true, sheetsUpdated: 11 });
+        expect(seen.apps[0].failed).toBe(false);
+    });
+
+    test('a run of only partly-done apps says PARTIAL, never ok', async () => {
+        await runOverAppsWithReport(
+            runArgs({
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                processApp: landsThenThrows({ updated: 3, error: sheetFailure('app-1') }),
+            })
+        );
+
+        const verdict = timeline.filter((line) => line.startsWith('LOG RESULT'));
+        expect(verdict).toEqual(['LOG RESULT  PARTIAL']);
+    });
+
+    test('a sheet failure with nothing landed is a failed app, exit 1', async () => {
+        const outcome = await runOverAppsWithReport(
+            runArgs({
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                processApp: landsThenThrows({ updated: 0, error: sheetFailure('app-1') }),
+            })
+        );
+
+        expect(outcome).toMatchObject({ partial: 0, failed: 1 });
+        expect(exitCodeOf(outcome)).toBe(1);
+    });
+
+    test('a lost session after sheets landed stays failed', async () => {
+        const outcome = await runOverAppsWithReport(
+            runArgs({
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                processApp: landsThenThrows({ updated: 5, error: new Error('Socket closed') }),
+            })
+        );
+
+        expect(outcome).toMatchObject({ partial: 0, failed: 1 });
+        expect(exitCodeOf(outcome)).toBe(1);
+    });
+
+    test('a failed app before it opens stays failed even with a sheet-failure mark', async () => {
+        const outcome = await runOverAppsWithReport(
+            runArgs({
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                processApp: async (appId) => {
+                    throw sheetFailure(appId);
+                },
+            })
+        );
+
+        expect(outcome).toMatchObject({ partial: 0, failed: 1 });
+    });
+
+    test('a removal with icons cleared and one sheet failed is partial; no-icon rows do not count', async () => {
+        const clears = (rows) => async (appId, report) => {
+            const entry = addAppToReport(report, { id: appId, sheetCount: rows.length + 1 });
+            rows.forEach((reason, i) =>
+                recordSheetDecision(entry, {
+                    n: i + 1,
+                    title: `s${i + 1}`,
+                    action: 'clear',
+                    reason,
+                })
+            );
+            throw markSheetFailure(
+                new QseowError(`Failed to remove icons for 1 of ${rows.length + 1} sheet(s)`),
+                1
+            );
+        };
+
+        const cleared = await runOverAppsWithReport(
+            runArgs({
+                command: 'qseow remove-sheet-icons',
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                processApp: clears([null, null]),
+            })
+        );
+        expect(cleared).toMatchObject({ partial: 1, failed: 0 });
+
+        const nothingToClear = await runOverAppsWithReport(
+            runArgs({
+                command: 'qseow remove-sheet-icons',
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                processApp: clears([CLEAR_REASON.NO_ICON, CLEAR_REASON.NO_ICON]),
+            })
+        );
+        expect(nothingToClear).toMatchObject({ partial: 0, failed: 1 });
+    });
+
+    test('the JSON report gives the app the outcome partial and counts it', async () => {
+        const lines = jsonLines();
+
+        await runOverAppsWithReport(
+            runArgs({
+                processApp: async (appId, report) => {
+                    if (appId === 'app-2') {
+                        return landsThenThrows({ updated: 11, error: sheetFailure(appId) })(
+                            appId,
+                            report
+                        );
+                    }
+                    addAppToReport(report, { id: appId, sheetCount: 1 });
+                    return undefined;
+                },
+            })
+        );
+
+        const done = lines().filter((line) => line.type === 'app.done');
+        expect(done.map((line) => [line.appId, line.outcome])).toEqual([
+            ['app-1', 'success'],
+            ['app-2', 'partial'],
+        ]);
+    });
+
+    test('a dry run never makes an app partial: an incomplete plan stays failed', async () => {
+        const outcome = await runOverAppsWithReport(
+            runArgs({
+                dryRun: true,
+                appIds: ['app-1'],
+                namedAppIds: ['app-1'],
+                planApp: landsThenThrows({ updated: 3, error: sheetFailure('app-1') }),
+            })
+        );
+
+        expect(outcome).toMatchObject({ partial: 0, failed: 1 });
     });
 });

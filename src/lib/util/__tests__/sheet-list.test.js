@@ -24,6 +24,7 @@ const {
     sheetHasNoObjects,
 } = await import('../sheet-list.js');
 const { markInterrupted, resetInterruptState } = await import('../interrupt.js');
+const { isSheetFailure } = await import('../run-outcome.js');
 const { isAbortArtifact } = await import('../abort-artifact.js');
 
 /**
@@ -831,5 +832,90 @@ describe('sheetHasNoObjects (#1248)', () => {
         ['no sheet at all', undefined, false],
     ])('%s -> %s', (_label, sheet, expected) => {
         expect(sheetHasNoObjects(sheet)).toBe(expected);
+    });
+});
+
+describe('assertAllProcessed marks only a per-sheet failure (issue #1096)', () => {
+    const CTX = {
+        logPrefix: 'TEST PREFIX',
+        appId: 'app-1',
+        action: 'update',
+        ErrorClass: class TestError extends Error {},
+    };
+
+    /**
+     * Calls the check and returns what it threw.
+     *
+     * @param {object} result - From `runOverSheets`.
+     *
+     * @returns {unknown} The thrown value, or undefined.
+     */
+    const thrownBy = (result) => {
+        try {
+            result.assertAllProcessed();
+        } catch (err) {
+            return err;
+        }
+        return undefined;
+    };
+
+    afterEach(() => {
+        resetInterruptState();
+    });
+
+    test('marks the error when some sheets failed on their own', async () => {
+        const result = await runOverSheets(
+            [sheet('a'), sheet('b'), sheet('c')],
+            CTX,
+            async (s, n) => {
+                if (n !== 2) throw new Error('sheet is read-only');
+            }
+        );
+
+        const err = thrownBy(result);
+
+        expect(err).toBeInstanceOf(CTX.ErrorClass);
+        expect(err.message).toBe('Failed to update 2 of 3 sheet(s) in app app-1');
+        expect(err.sheetsFailed).toBe(2);
+        expect(isSheetFailure(err)).toBe(true);
+    });
+
+    test('leaves a lost session unmarked, even after sheets failed before it', async () => {
+        const result = await runOverSheets(
+            [sheet('a'), sheet('b'), sheet('c')],
+            CTX,
+            async (s, n) => {
+                throw new Error(n === 1 ? 'sheet is read-only' : 'Socket closed');
+            }
+        );
+
+        const err = thrownBy(result);
+
+        expect(err.message).toBe('Socket closed');
+        expect(isSheetFailure(err)).toBe(false);
+    });
+
+    test('leaves the interrupt unmarked', async () => {
+        const result = await runOverSheets([sheet('a'), sheet('b')], CTX, async (s, n) => {
+            if (n === 1) markInterrupted('SIGINT');
+        });
+
+        const err = thrownBy(result);
+
+        expect(err.message).toMatch(/abandoned when the run was interrupted/);
+        expect(isSheetFailure(err)).toBe(false);
+    });
+
+    test('leaves "no sheet could be matched to a thumbnail" unmarked', async () => {
+        const result = await runOverSheets(
+            [sheet('a'), sheet('b')],
+            { ...CTX, requireAttempt: true },
+            async () => SHEET_SKIPPED
+        );
+
+        const err = thrownBy(result);
+
+        expect(err.message).toMatch(/No sheet in app app-1 could be matched/);
+        expect(isSheetFailure(err)).toBe(false);
     });
 });

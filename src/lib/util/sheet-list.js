@@ -8,6 +8,7 @@ import errorCodes from 'enigma.js/error-codes.js';
 import { logger } from '../../globals.js';
 import { getErrorCategory } from './error-categorizer.js';
 import { isInterrupted, interruptAbortSignal } from './interrupt.js';
+import { markSheetFailure } from './run-outcome.js';
 
 /**
  * The `qData` projection every caller needs: enough to place a sheet and see its thumbnail.
@@ -385,9 +386,14 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
                 throw sessionFailure;
             }
 
+            // Marked, so the report can tell an app whose other sheets were done from one in
+            // which nothing was (issue #1096). Still thrown: see markSheetFailure.
             if (failed > 0) {
-                throw new ErrorClass(
-                    `Failed to ${action} ${failed} of ${attempted} sheet(s) in app ${appId}`
+                throw markSheetFailure(
+                    new ErrorClass(
+                        `Failed to ${action} ${failed} of ${attempted} sheet(s) in app ${appId}`
+                    ),
+                    failed
                 );
             }
 
@@ -431,10 +437,10 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
  *
  * One helper for both platform twins - the wording and the derivation must
  * not drift between them. Call it BEFORE `assertAllProcessed()`: the line
- * states writes that have already been persisted, and when the app is about
- * to be failed over one bad sheet, the operator must still learn that the
- * other sheets were changed - those writes are irreversible whether or not
- * the app is counted as failed.
+ * states writes that have already been persisted, and when one bad sheet is
+ * about to make the app partly done (issue #1096), the operator must still
+ * learn that the other sheets were changed - those writes are irreversible
+ * whatever the app is counted as.
  *
  * @param {{changed: number, attempted: number, skipped: number}|undefined} sheetRun -
  *     The result from {@link runOverSheets}, or undefined when the app had no sheets.

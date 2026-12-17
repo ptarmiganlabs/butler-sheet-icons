@@ -63,10 +63,12 @@ export const RUN_OUTCOMES = Object.freeze({
 /**
  * The per-app outcome words.
  *
- * `partial` - some sheets got their thumbnail, some did not - is not produced yet: until issue
- * #1096 lands, an app with any failed sheet is reported as `failed`. It is listed from the start so
- * that #1096 adds a way to reach it rather than a new word, and the JSON schema version does not
- * have to change when it does.
+ * `partial` - at least one sheet's work landed and at least one sheet failed on its own (issue
+ * #1096). Sheets skipped on purpose (`--exclude-sheet-*`, no icon to clear) do not make an app
+ * partial. A lost session, an interrupt, or an app in which no sheet could be matched to a
+ * thumbnail is never partial, however many sheets were done before it: see
+ * {@link markSheetFailure}. It was listed from the start, before anything produced it, so the JSON
+ * schema version did not change when it arrived.
  */
 export const APP_OUTCOMES = Object.freeze({
     SUCCESS: 'success',
@@ -74,6 +76,45 @@ export const APP_OUTCOMES = Object.freeze({
     FAILED: 'failed',
     INTERRUPTED: 'interrupted',
 });
+
+/**
+ * Marks an error as one about individual sheets, not about the app: some sheets failed on
+ * their own, and the session, the run and the rest of the app were fine (issue #1096).
+ *
+ * Only this mark lets an app be reported `partial` rather than `failed`. It goes on the error
+ * that is thrown anyway, rather than replacing the throw with a returned value, so that a layer
+ * which does not know about partial apps still sees the app fail: a mistake can make a partial
+ * app read as failed, never as a success. The report decides partial from it, and only when the
+ * app's entry also shows that some sheet's work landed.
+ *
+ * A lost session, an interrupt and a run in which no sheet could be matched to a thumbnail are
+ * never marked. Each stops the app as a whole, however many sheets had succeeded before it.
+ *
+ * @param {Error} err - The error to mark.
+ * @param {number} failed - How many sheets failed.
+ *
+ * @returns {Error} The same error, marked.
+ */
+export const markSheetFailure = (err, failed) => {
+    err.sheetsFailed = failed;
+    return err;
+};
+
+/**
+ * Whether an error was marked by {@link markSheetFailure}: some sheets failed on their own.
+ *
+ * Read on the error itself, never down its cause chain. An error that wraps a sheet failure was
+ * raised by something that went wrong around the sheets, so it is the app that failed.
+ *
+ * @param {unknown} err - What an app's processor threw.
+ *
+ * @returns {boolean} True when the error is a per-sheet failure.
+ */
+export const isSheetFailure = (err) =>
+    err !== null &&
+    typeof err === 'object' &&
+    Number.isInteger(err.sheetsFailed) &&
+    err.sheetsFailed > 0;
 
 /**
  * Marks an object as a run outcome, so `runCommand` can tell one from the plain `true`/`false`
@@ -89,9 +130,8 @@ const RUN_OUTCOME_KIND = 'bsi-run-outcome';
  * @param {number} counts.attempted - Apps the loop started. Zero when the run stopped before its
  *     first app - an empty selection included.
  * @param {number} counts.failed - Started apps that failed.
- * @param {number} [counts.partial] - Started apps that were partly done. Always zero until issue
- *     #1096 makes per-app outcomes three-valued; graded here already so that change needs no
- *     second exit-code decision.
+ * @param {number} [counts.partial] - Started apps that were partly done (issue #1096): some
+ *     sheets' work landed and some sheets failed on their own.
  * @param {number} [counts.abandoned] - Started apps abandoned because the run was interrupted.
  * @param {boolean} [counts.stopped] - Whether the loop stopped itself because going on was unsafe
  *     (a failed owner restore under `--change-app-owner`, issue #1209).

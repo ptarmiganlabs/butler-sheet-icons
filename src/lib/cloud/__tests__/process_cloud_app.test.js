@@ -145,6 +145,7 @@ let resetInterruptState;
 let runOverAppsWithReport;
 let createRunReport;
 let resultExitCode;
+let isSheetFailure;
 let puppeteer;
 let enigma;
 let logger;
@@ -185,7 +186,7 @@ beforeAll(async () => {
     ({ IMAGE_TRANSFORM_CONTEXT_KEYS } = await import('../../extensions/apply.js'));
     ({ markInterrupted, resetInterruptState } = await import('../../util/interrupt.js'));
     ({ runOverAppsWithReport, createRunReport } = await import('../../util/run-report.js'));
-    ({ resultExitCode } = await import('../../util/run-outcome.js'));
+    ({ resultExitCode, isSheetFailure } = await import('../../util/run-outcome.js'));
 });
 
 describe('process-cloud-app.js — puppeteer launch and click options', () => {
@@ -1324,6 +1325,32 @@ describe('process-cloud-app.js — a sheet whose thumbnail cannot be produced', 
             'Failed to create a thumbnail for 1 of 2 sheet(s)'
         );
     });
+
+    test('a sheet that failed leaves the app partly done: marked, with the update recorded (issue #1096)', async () => {
+        const saasInstance = setupTwoSheets();
+        takeSheetScreenshot.mockImplementation(async (page, url, dir, appId, sheet) =>
+            sheet.qInfo.qId === 'sheet-a'
+                ? Promise.reject(new Error('Failed to create blurred image'))
+                : capturedFile(2)
+        );
+        qscloudUpdateSheetThumbnails.mockResolvedValue(1);
+        const report = createRunReport({
+            command: 'qscloud create-sheet-thumbnails',
+            dryRun: false,
+        });
+
+        const err = await processCloudApp('test-app-id', saasInstance, OPTIONS, report).catch(
+            (e) => e
+        );
+
+        // The same two facts as on QSEoW: thrown unwrapped and marked, and the update recorded
+        // on the entry before the throw.
+        expect(err.message).toBe(
+            'Failed to create a thumbnail for 1 of 2 sheet(s) in app test-app-id'
+        );
+        expect(isSheetFailure(err)).toBe(true);
+        expect(report.apps[0].sheetsUpdated).toBe(1);
+    });
 });
 
 describe('process-cloud-app.js — the image transform hook (#1158)', () => {
@@ -1734,6 +1761,46 @@ describe('process-cloud-app.js — an interrupt inside the sheet loop (#1210)', 
     afterEach(() => {
         resetInterruptState();
         takeSheetScreenshot.mockResolvedValue(capturedFile(1));
+    });
+
+    test('a sheet that failed before the interrupt leaves the app failed, not partly done (issue #1096)', async () => {
+        // The QSEoW twin's case: sheet 1 fails on its own, the signal arrives during sheet 2, and
+        // the app stops before the upload, so nothing landed.
+        const saasInstance = setupTwoSheets();
+        takeSheetScreenshot.mockImplementation(async (page, url, dir, appId, sheet, iSheetNum) => {
+            if (iSheetNum === 1) {
+                throw new Error('Screenshot failed: element has zero width');
+            }
+            markInterrupted('SIGINT');
+            throw new Error('Protocol error (Page.captureScreenshot): Target closed');
+        });
+        let seen;
+
+        const result = await runOverAppsWithReport({
+            command: 'qscloud create-sheet-thumbnails',
+            dryRun: false,
+            appIds: ['test-app-id'],
+            namedAppIds: ['test-app-id'],
+            selectorAppIds: [],
+            selector: null,
+            rung: 'plain',
+            plan: { writes: { kind: 'thumbnails', publishedAppCount: 0 } },
+            logPrefix: { plan: 'CLOUD PLAN APP', process: 'CLOUD PROCESS APP' },
+            emptySelectionHint: '',
+            planApp: jest.fn(),
+            processApp: (appId, report) => {
+                seen = report;
+                return processCloudApp(appId, saasInstance, OPTIONS, report);
+            },
+        });
+
+        expect(resultExitCode(result)).toBe(130);
+        expect(result).toMatchObject({ interrupted: true, failed: 1, partial: 0, abandoned: 0 });
+        expect(seen.apps[0]).toMatchObject({ failed: true, partial: false });
+        // Nothing was recorded as landed: the processor never reached recordAppOutcome.
+        expect(seen.apps[0].sheetsUpdated).toBeUndefined();
+        expect(qscloudUploadToApp).not.toHaveBeenCalled();
+        expect(qscloudUpdateSheetThumbnails).not.toHaveBeenCalled();
     });
 
     test.each([

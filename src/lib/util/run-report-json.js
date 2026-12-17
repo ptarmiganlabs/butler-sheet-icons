@@ -291,6 +291,13 @@ const appOutcome = (entry, { interrupted, inFlightAppId }) => {
         return APP_OUTCOMES.FAILED;
     }
 
+    // Set by the app loop when some sheets failed on their own and others' work landed (issue
+    // #1096). Before the interrupt check: an app that was partly done when a signal arrived was
+    // still partly done, and its failed sheets must not be filed as merely abandoned.
+    if (entry.partial) {
+        return APP_OUTCOMES.PARTIAL;
+    }
+
     // The second clause is the forced exit (a second signal or the watchdog) on a dry run, where
     // nothing stamped the app the loop was still inside: it did not finish, so it is not a success.
     if (entry.interrupted || (interrupted && entry.id === inFlightAppId)) {

@@ -36,7 +36,8 @@ import {
     endInterruptibleRun,
 } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
-import { createRunOutcome, gradeRun, RUN_OUTCOMES } from './run-outcome.js';
+import { createRunOutcome, gradeRun, isSheetFailure, RUN_OUTCOMES } from './run-outcome.js';
+import { CLEAR_REASON } from './sheet-decision-reasons.js';
 import {
     emitAppDone,
     emitAppOpen,
@@ -560,6 +561,52 @@ const markAppFailed = (report, appId) => {
 };
 
 /**
+ * Whether any of an app's work landed: a sheet given a new thumbnail, or an icon cleared.
+ *
+ * Read from what the shared recorders put on the entry - `recordAppOutcome` for thumbnails,
+ * `recordSheetDecision` for clears - so both platform twins answer it the same way. A `clear`
+ * row with the no-icon reason is a sheet that had nothing to clear, so it is not work done.
+ *
+ * @param {object|undefined} entry - The app's report entry, if it has one.
+ *
+ * @returns {boolean} True when at least one sheet's work landed.
+ */
+const appWorkLanded = (entry) =>
+    (entry?.sheetsUpdated ?? 0) > 0 ||
+    (entry?.sheets ?? []).some(
+        (sheet) => sheet.action === 'clear' && sheet.reason !== CLEAR_REASON.NO_ICON
+    );
+
+/**
+ * Decide whether a real run's failed app was only partly done, and mark it so (issue #1096).
+ *
+ * Partial takes both halves: the processor's error is a per-sheet failure
+ * (`isSheetFailure`), and some of the app's work landed. A per-sheet failure with nothing landed
+ * is an app in which nothing was accomplished, so it stays failed. Every other error - a lost
+ * session, a failed upload, no sheet matched to a thumbnail - stays failed too.
+ *
+ * The error is marked as well as the entry, because the app loop counts apps from the error and
+ * has no report to read. Not exported: like {@link markAppFailed}, this is the loop's job.
+ *
+ * @param {object} report - The report.
+ * @param {string} appId - The app whose processor threw.
+ * @param {unknown} err - What it threw.
+ *
+ * @returns {boolean} True when the app was marked partial; false when the caller must fail it.
+ */
+const markAppPartialIfSo = (report, appId, err) => {
+    const entry = report.apps.find((app) => app.id === appId);
+
+    if (!isSheetFailure(err) || !appWorkLanded(entry)) {
+        return false;
+    }
+
+    entry.partial = true;
+    err.appPartial = true;
+    return true;
+};
+
+/**
  * Mark the app that was in flight when the signal arrived (issue #1107).
  *
  * Not the same as failing it, and the distinction is the point. Shutdown works
@@ -708,6 +755,8 @@ const pushAppEntry = (report, { id, name, sheetCount }) => {
         sheets: [],
         mediaFilesToDelete: null,
         failed: false,
+        // Partly done (issue #1096): set by the loop, never by a processor.
+        partial: false,
         interrupted: false,
     };
     report.apps.push(entry);
@@ -1095,7 +1144,9 @@ const stampInterruptOutcome = (report, totalApps) => {
     // under --change-app-owner its owner changed (issue #1211).
     const inFlightAppId = report.inFlightAppId;
     const inFlightEntry = report.apps.find((app) => app.id === inFlightAppId);
-    if (inFlightAppId && !inFlightEntry?.failed) {
+    // A partly-done app is not stamped either (issue #1096): it is already decided, in the window
+    // between its catch and the loop clearing it as in flight.
+    if (inFlightAppId && !inFlightEntry?.failed && !inFlightEntry?.partial) {
         markAppInterrupted(report, inFlightAppId);
     }
 
@@ -1193,7 +1244,9 @@ const recordRunEnd = (report, result, totalApps) => {
     // The verdict block's own pass/fail, unchanged by issue #1090: every selected app
     // processed without a failure. The finer grading - some apps failed, or none did - is
     // `gradeRun`'s, from the counts the app loop returned.
-    report.succeeded = result.selected > 0 && result.failed === 0;
+    // A partly-done app is not a success (issue #1096). Both verdicts read `succeeded` before
+    // `partial`, so a run of only partial apps would otherwise print `ok` and exit 2.
+    report.succeeded = result.selected > 0 && result.failed === 0 && result.partial === 0;
     // From the same grading as the exit code, so a run that exits 2 is not headed FAILED
     // (issue #1268): the verdict says PARTIAL when some apps were processed and some were not.
     report.partial = gradeRun(result).outcome === RUN_OUTCOMES.PARTIAL;
@@ -1453,9 +1506,14 @@ export const runOverAppsWithReport = async ({
                           // Same test the app loop applies, so the report's
                           // classification and the loop's counts cannot
                           // disagree about one app.
+                          //
+                          // Partly done is the third answer (issue #1096): some
+                          // sheets failed on their own and the others' work
+                          // landed. Still thrown, marked, so the loop counts it
+                          // apart from a failure.
                           if (isInterrupted() && isAbortArtifact(err)) {
                               markAppInterrupted(report, appId);
-                          } else {
+                          } else if (!markAppPartialIfSo(report, appId, err)) {
                               markAppFailed(report, appId);
                           }
                           throw err;
