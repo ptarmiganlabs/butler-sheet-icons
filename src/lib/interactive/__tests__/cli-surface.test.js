@@ -30,6 +30,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import esbuild from 'esbuild';
 
 import { RUN_EXIT_CODES } from '../../util/run-outcome.js';
 import {
@@ -306,15 +307,22 @@ const shippedSourceFiles = (dir) =>
     });
 
 /**
- * Every shipped source file, as written.
+ * Every shipped source file, as written and with its comments taken out. esbuild drops the
+ * comments; a pattern of our own would mistake a `//` inside a string or a regular expression for
+ * one.
  *
- * @returns {Array<{file: string, text: string}>} Each file, relative to `src/`.
+ * @returns {Array<{file: string, text: string, code: string}>} Each file, relative to `src/`.
  */
 const readShippedSources = () =>
-    shippedSourceFiles(SRC_DIR).map((path) => ({
-        file: path.slice(SRC_DIR.length + 1),
-        text: readFileSync(path, 'utf8'),
-    }));
+    shippedSourceFiles(SRC_DIR).map((path) => {
+        const text = readFileSync(path, 'utf8');
+
+        return {
+            file: path.slice(SRC_DIR.length + 1),
+            text,
+            code: esbuild.transformSync(text, { loader: 'js', legalComments: 'none' }).code,
+        };
+    });
 
 /**
  * Every `BSI_` name the shipped files mention, comments included, with a file each appears in.
@@ -392,13 +400,21 @@ describe('every BSI_ name in the shipped code is accounted for', () => {
         expect(unsorted).toEqual([]);
     });
 
-    test('nothing is listed that the code no longer mentions', () => {
-        const mentioned = bsiNamesMentioned(sources);
-        const stale = [...ENV_OUTSIDE_OPTIONS, ...Object.keys(NOT_PUBLIC)].filter(
-            (name) => !mentioned.has(name)
-        );
+    // In the code, not only in a comment: these names are also explained in comments across
+    // several files, so a variable whose read was renamed or deleted would still be "mentioned",
+    // and its line would stay in the snapshot after the program stopped honouring it. This shows
+    // the name is still in the code; what setting it does is for each variable's own tests.
+    test('every listed variable is still in the code, not only in a comment', () => {
+        const code = sources.map((source) => source.code).join('\n');
+        const gone = ENV_OUTSIDE_OPTIONS.filter((name) => !new RegExp(`\\b${name}\\b`).test(code));
 
-        expect(stale).toEqual([]);
+        expect(gone).toEqual([]);
+    });
+
+    test('every name listed as not public is still mentioned', () => {
+        const mentioned = bsiNamesMentioned(sources);
+
+        expect(Object.keys(NOT_PUBLIC).filter((name) => !mentioned.has(name))).toEqual([]);
     });
 
     test('a variable an option declares is not also listed', () => {
