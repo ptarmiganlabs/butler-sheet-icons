@@ -2,7 +2,11 @@ import QlikSaas from '../../cloud/cloud-repo.js';
 import { qscloudTestConnection } from '../../cloud/cloud-test-connection.js';
 import { listCollections, listApps, listAppsByCollection } from '../../cloud/cloud-apps.js';
 import { qscloudCreateThumbnails } from '../../cloud/cloud-create-thumbnails.js';
-import { CLOUD_LOGON_CREDENTIALS } from '../../browser/login-credentials.js';
+import {
+    CLOUD_LOGON_CREDENTIALS,
+    suppliedCredentials,
+    describeCredentials,
+} from '../../browser/login-credentials.js';
 import {
     gate,
     gatedBy,
@@ -40,6 +44,47 @@ const CLOUD_LOGON_KEYS = CLOUD_LOGON_CREDENTIALS.map(({ key }) => key);
 
 /** Questions asked before anything else, in this order. */
 const CONNECTION_KEYS = ['tenanturl', 'apikey', 'skipLogin', ...CLOUD_LOGON_KEYS];
+
+/**
+ * Refuse a yes to the `--skip-login` question while logon credentials are already set (#1198).
+ *
+ * A yes hides the logon questions, but a logon value already supplied - on the command line, or
+ * left in `.env` from earlier runs that signed in with a password - is not a question and would
+ * still reach the run, which refuses it after every other answer has been given. Said here
+ * instead, where the decision is made. The same rule as the worker's, from the same helpers, and
+ * the same words as the QSEoW wizard's.
+ *
+ * @param {object} spec - Any connection question.
+ *
+ * @returns {object} The question, with the check added when it is `skipLogin`.
+ */
+const refusingSuppliedCredentials = (spec) => {
+    if (spec.key !== 'skipLogin') {
+        return spec;
+    }
+
+    // Kept, and run first: replacing a probe the question already carries would drop its check.
+    const { probe: checked } = spec;
+
+    return {
+        ...spec,
+        probe: async (ctx) => {
+            await checked?.(ctx);
+
+            if (ctx.answers.skipLogin !== true) {
+                return;
+            }
+
+            const supplied = suppliedCredentials(ctx.answers, CLOUD_LOGON_CREDENTIALS);
+
+            if (supplied.length > 0) {
+                throw new Error(
+                    `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set, on the command line or in the environment, and the run refuses logon credentials alongside --skip-login. Answer no, or remove ${supplied.length === 1 ? 'it' : 'them'} and start again.`
+                );
+            }
+        },
+    };
+};
 
 /** Options that only matter to someone who already knows they need them. */
 const ADVANCED_KEYS = [
@@ -129,6 +174,7 @@ export default {
                       }
                     : spec
             )
+            .map(refusingSuppliedCredentials)
             .map((spec) => askedUnlessSkipLogin(spec, CLOUD_LOGON_KEYS));
 
         const appSource = appSourceQuestion({
