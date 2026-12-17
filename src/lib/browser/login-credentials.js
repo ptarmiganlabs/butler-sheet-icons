@@ -72,27 +72,20 @@ export const describeCredentials = (credentials) =>
  * - **Without `--skip-login`** every credential is required, as it was when Commander enforced it.
  * - **With `--skip-login`** nothing is typed into a login page, so a credential is at best unused
  *   and at worst a sign the operator expects a different identity than the one the browser will
- *   sign in as. `onConflict` says which: `'reject'` stops the run, `'warn'` says so and removes the
- *   values from `options`, so nothing downstream can use them by accident. Cloud warns rather than
- *   rejects only because its `--skip-login` predates this check and accepted credentials alongside
- *   it; refusing them there is a breaking change, which needs a major release (#1101).
+ *   sign in as. Either way the run is refused. Both platforms refuse it: Qlik Sense Cloud warned
+ *   and dropped the values until 6.0.0, because its `--skip-login` predated this check (#1198).
  *
- * @param {object} options - Command options. Mutated only in `'warn'` mode, as described.
+ * @param {object} options - Command options. Read, never changed.
  * @param {object} params - Check parameters.
  * @param {LoginCredential[]} params.credentials - The platform's logon credentials.
- * @param {'reject'|'warn'} params.onConflict - What a credential alongside `--skip-login` does.
  * @param {string} params.logPrefix - Log prefix, e.g. `'QSEOW'`.
  * @param {Function} params.ErrorClass - Platform error class to throw.
- * @param {object} params.logger - Logger instance.
  *
  * @returns {void}
  *
  * @throws {Error} An instance of `ErrorClass` naming each offending flag and its variable.
  */
-export const checkLoginCredentials = (
-    options,
-    { credentials, onConflict, logPrefix, ErrorClass, logger }
-) => {
+export const checkLoginCredentials = (options, { credentials, logPrefix, ErrorClass }) => {
     if (options.skipLogin !== true) {
         const given = suppliedCredentials(options, credentials);
         const missing = credentials.filter((credential) => !given.includes(credential));
@@ -114,25 +107,12 @@ export const checkLoginCredentials = (
         return;
     }
 
-    const conflict =
+    throw new ErrorClass(
         `${logPrefix}: --skip-login is set, so nothing is typed into a login page, but ` +
-        `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} set as well.`;
-
-    if (onConflict === 'reject') {
-        throw new ErrorClass(
-            `${conflict} Remove ${supplied.length === 1 ? 'it' : 'them'} - from the environment ` +
-                'as well as the command line - or drop --skip-login.'
-        );
-    }
-
-    logger.warn(
-        `${conflict} ${supplied.length === 1 ? 'It is' : 'They are'} ignored. A future major ` +
-            'release will refuse this combination.'
+            `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} set as ` +
+            `well. Remove ${supplied.length === 1 ? 'it' : 'them'} - from the environment as ` +
+            'well as the command line - or drop --skip-login.'
     );
-
-    for (const { key } of supplied) {
-        delete options[key];
-    }
 };
 
 /**
@@ -168,13 +148,12 @@ export const QSEOW_LOGIN_METHODS = Object.freeze(['form', 'skip', 'session']);
  * @param {object} params - Check parameters.
  * @param {string} params.logPrefix - Log prefix, e.g. `'QSEOW'`.
  * @param {Function} params.ErrorClass - Platform error class to throw.
- * @param {object} params.logger - Logger instance.
  *
  * @returns {'form'|'skip'|'session'} The login method.
  *
  * @throws {Error} An instance of `ErrorClass`, naming the flags and variables involved.
  */
-export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass, logger }) => {
+export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass }) => {
     const given = isSupplied(options.loginMethod) ? String(options.loginMethod).trim() : undefined;
 
     if (given !== undefined && !QSEOW_LOGIN_METHODS.includes(given)) {
@@ -198,10 +177,8 @@ export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass, logger }
     if (method !== 'session') {
         checkLoginCredentials(options, {
             credentials: QSEOW_LOGON_CREDENTIALS,
-            onConflict: 'reject',
             logPrefix,
             ErrorClass,
-            logger,
         });
         return method;
     }

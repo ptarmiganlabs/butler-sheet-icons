@@ -117,10 +117,8 @@ export const qscloudCreateThumbnails = async (options) => {
         // included: both platforms refuse them (issue #1198).
         checkLoginCredentials(options, {
             credentials: CLOUD_LOGON_CREDENTIALS,
-            onConflict: 'reject',
             logPrefix: 'CLOUD',
             ErrorClass: CloudError,
-            logger,
         });
 
         // Get array of all available collections
