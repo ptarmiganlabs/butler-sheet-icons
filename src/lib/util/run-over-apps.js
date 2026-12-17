@@ -44,7 +44,7 @@ import { createRunOutcome } from './run-outcome.js';
  *     a counter that agrees by convention.
  *
  * @returns {Promise<Readonly<object>>} The run outcome from `run-outcome.js`: how many apps
- *     were selected, started, failed and abandoned, and whether the loop stopped itself or was
+ *     were selected, started, failed, partly done and abandoned, and whether the loop stopped itself or was
  *     interrupted. Counts, not a verdict (issue #1090): this used to return `failed === 0`, and
  *     everything between "every app" and "no app" was lost at this boundary. `gradeRun` turns
  *     the counts into the exit code. An empty selection comes back with nothing attempted, which
@@ -71,6 +71,7 @@ export const runOverApps = async (
     }
 
     let failed = 0;
+    let partial = 0;
     let appNumber = 0;
     let abandoned = 0;
     let stopped = false;
@@ -128,6 +129,18 @@ export const runOverApps = async (
                 continue;
             }
 
+            // Partly done (issue #1096): the report marked it, having seen that some of the
+            // app's work landed while some sheets failed on their own. Counted apart from a
+            // failure, at warn: the per-sheet error lines above already say which sheets. A
+            // failure that stops the run is never partial, whatever it carries.
+            if (err?.appPartial && !err?.stopsRun) {
+                partial += 1;
+                logger.warn(
+                    `${logPrefix}: App ${appId} was only partly processed: ${err?.message ?? err}`
+                );
+                continue;
+            }
+
             failed += 1;
             logger.error(`${logPrefix}: Failed to process app ${appId}: ${err?.message ?? err}`);
 
@@ -150,6 +163,10 @@ export const runOverApps = async (
         logger.error(`Failed to process ${failed} of ${uniqueAppIds.length} app(s)`);
     }
 
+    if (partial > 0) {
+        logger.warn(`Only partly processed ${partial} of ${uniqueAppIds.length} app(s)`);
+    }
+
     if (abandoned > 0) {
         logger.info(`Abandoned ${abandoned} app(s) that were being processed when the run stopped`);
     }
@@ -158,6 +175,7 @@ export const runOverApps = async (
         selected: uniqueAppIds.length,
         attempted: appNumber,
         failed,
+        partial,
         abandoned,
         stopped,
         interrupted: isInterrupted(),

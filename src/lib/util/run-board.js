@@ -707,11 +707,16 @@ export const renderBoardAppRow = (appEntry, { n, total, removal }, ctx) => {
     // for the standing reason that ANSI codes count as width otherwise.
     const markerWidth = Math.max(width(symbols.done), width(symbols.failed));
     const pad = (glyph) => glyph + ' '.repeat(Math.max(0, markerWidth - width(glyph)));
-    const marker = appEntry.interrupted
-        ? palette.yellow(pad(symbols.warning))
-        : appEntry.failed
-          ? palette.red(pad(symbols.failed))
-          : palette.green(pad(symbols.done));
+    //
+    // A partly-done app (issue #1096) gets the warning marker too, and its
+    // summary - how many sheets did get their thumbnail - is yellow, which is
+    // what tells it apart from both a clean app and an interrupted one.
+    const marker =
+        appEntry.interrupted || appEntry.partial
+            ? palette.yellow(pad(symbols.warning))
+            : appEntry.failed
+              ? palette.red(pad(symbols.failed))
+              : palette.green(pad(symbols.done));
 
     const counter = padTo(`${n}/${total}`, width(`${total}/${total}`));
     const name = padTo(clip(appEntry.name ?? appEntry.id ?? '', NAME_WIDTH), NAME_WIDTH);
@@ -727,9 +732,12 @@ export const renderBoardAppRow = (appEntry, { n, total, removal }, ctx) => {
     const summary = removal
         ? `${counts.cleared}/${sheetCount} cleared`
         : `${appEntry.sheetsUpdated ?? counts.captured}/${sheetCount} up`;
-    const summaryPart = appEntry.failed
-        ? palette.red(padTo('failed', SUMMARY_WIDTH))
-        : padTo(summary, SUMMARY_WIDTH);
+    let summaryPart = padTo(summary, SUMMARY_WIDTH);
+    if (appEntry.failed) {
+        summaryPart = palette.red(padTo('failed', SUMMARY_WIDTH));
+    } else if (appEntry.partial) {
+        summaryPart = palette.yellow(summaryPart);
+    }
 
     const elapsed =
         typeof appEntry.durationMs === 'number'
@@ -798,6 +806,10 @@ export const renderBoardVerdict = (report, ctx) => {
         parts.push(palette.red('FAILED') + afterElapsed);
     }
     parts.push(`${facts.okApps} app(s) ok`);
+    if (facts.partialApps > 0) {
+        // Yellow like the row markers it counts (issue #1096).
+        parts.push(palette.yellow(`${facts.partialApps} partial`));
+    }
     if (facts.failedApps > 0) {
         parts.push(palette.red(`${facts.failedApps} failed`));
     }
@@ -850,6 +862,13 @@ export const renderBoardVerdict = (report, ctx) => {
         // not vanish from the legend, so this one shape falls back to the
         // app count.
         legendParts.push(legendEntry('failed', facts.failedApps, 'app(s) failed'));
+    } else if (facts.partialApps > 0) {
+        // A partly-done app whose failed sheets were all in the update step (issue #1096): its
+        // captures worked, so its strip has no failed cell, but the legend must still say that
+        // something did not land.
+        legendParts.push(
+            legendEntry('failed', facts.partialApps, 'app(s) with sheets not updated')
+        );
     }
 
     const lines = [

@@ -22,6 +22,9 @@ const { logger } = await import('../../../globals.js');
 
 const { qseowUpdateSheetThumbnails } = await import('../qseow-updatesheets.js');
 const { QseowError } = await import('../../util/errors.js');
+const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
+const { isSheetFailure } = await import('../../util/run-outcome.js');
+const { isAbortArtifact } = await import('../../util/abort-artifact.js');
 
 const BLUR_TAG_WARNING = '--blur-sheet-tag is not yet implemented';
 
@@ -330,6 +333,43 @@ describe('qseowUpdateSheetThumbnails — a sheet that cannot be updated', () => 
         await expect(
             qseowUpdateSheetThumbnails(THREE_FILES, 'test-app-id', { ...BASE_OPTIONS })
         ).rejects.toThrow('Failed to update 1 of 3 sheet(s)');
+    });
+
+    test('a failed sheet then an interrupt: still the marked sheet failure, with what landed (issue #1096)', async () => {
+        // Sheet a fails on its own, sheet b is written, and the signal arrives as it is: the loop
+        // stops at sheet c's boundary. The real failure outranks the interrupt, so the app can be
+        // reported partly done while the run grades as interrupted.
+        const { app } = wireThreeSheetsFirstUnwritable();
+        const sheetB = await app.getObject('sheet-b');
+        sheetB.setProperties.mockImplementation(async () => {
+            markInterrupted('SIGINT');
+            return { ok: true };
+        });
+
+        try {
+            const err = await qseowUpdateSheetThumbnails(THREE_FILES, 'test-app-id', {
+                ...BASE_OPTIONS,
+            }).catch((e) => e);
+
+            expect(err.message).toContain('Failed to update 1 of 2 sheet(s)');
+            expect(isSheetFailure(err)).toBe(true);
+            expect(isAbortArtifact(err)).toBe(false);
+            expect(err.sheetsUpdated).toBe(1);
+        } finally {
+            resetInterruptState();
+        }
+    });
+
+    test('throws the sheet failure marked, with the two updated sheets on it (issue #1096)', async () => {
+        wireThreeSheetsFirstUnwritable();
+
+        const err = await qseowUpdateSheetThumbnails(THREE_FILES, 'test-app-id', {
+            ...BASE_OPTIONS,
+        }).catch((e) => e);
+
+        // Unwrapped, so the report can see the mark, and carrying the count that landed.
+        expect(err.sheetsFailed).toBe(1);
+        expect(err.sheetsUpdated).toBe(2);
     });
 
     test('counts only the sheets it tried to update, not the ones it skipped', async () => {

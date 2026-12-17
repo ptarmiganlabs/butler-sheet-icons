@@ -149,7 +149,7 @@ export const qscloudUpdateSheetThumbnails = async (createdFiles, appId, options)
 
     // Summary BEFORE the assert: when one sheet failed, the others' writes
     // were already persisted by saveIfChanged, and the operator must learn
-    // about them even as the app is counted failed.
+    // about them whether the app is counted partly done or failed (issue #1096).
     const changed = logUpdatedSheetSummary(sheetRun);
 
     try {

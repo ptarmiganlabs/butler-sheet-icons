@@ -393,6 +393,6 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
 
     // Asserted last, and outside the try, so the sheets that did work are still uploaded
     // and applied. A sheet whose thumbnail could not be produced simply keeps the icon it
-    // had; the app is still reported as failed.
+    // had; the app is reported partly done, or failed if nothing landed (issue #1096).
     sheetRun?.assertAllProcessed();
 };

@@ -251,6 +251,27 @@ describe('exit codes and the report, QSEoW (issue #1090)', () => {
     );
 
     test(
+        'one app, only partly done: exit 2, not 1, and the app is partial with its thumbnail counted (issue #1096)',
+        async () => {
+            const result = await runCli(json('--appid', 'app-a'), {
+                env: { BSI_FAKE_PARTIAL_APPS: 'app-a' },
+            });
+
+            expect(result.code).toBe(2);
+            const report = theReport(result);
+            expect(report).toMatchObject({
+                outcome: 'partial',
+                exitCode: 2,
+                counts: { apps: { succeeded: 0, partial: 1, failed: 0 } },
+            });
+            expect(report.apps).toEqual([
+                expect.objectContaining({ id: 'app-a', outcome: 'partial', sheetsUpdated: 1 }),
+            ]);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test(
         'every app failed: exit 1, outcome failed',
         async () => {
             const result = await runCli(json('--appid', 'app-a', 'app-b'), {
@@ -325,6 +346,25 @@ describe('exit codes and the report, QSEoW (issue #1090)', () => {
 });
 
 describe('in JSON mode, the log never reaches stdout (issue #1090)', () => {
+    test(
+        "a partly-done app's warning and the PARTIAL verdict go to stderr (issue #1096)",
+        async () => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_FAKE_PARTIAL_APPS: 'app-b' },
+            });
+
+            expect(result.stderr).toContain(
+                'App app-b was only partly processed: Failed to update 1 of 2 sheet(s) in app app-b'
+            );
+            expect(result.stderr).toContain('RESULT  PARTIAL');
+            expect(result.stdout).not.toContain('partly processed');
+            expect(result.stdout).not.toContain('RESULT');
+            // Stdout stays all JSON.
+            expect(theLines(result).length).toBeGreaterThan(0);
+        },
+        TEST_TIMEOUT_MS
+    );
+
     test(
         'the log goes to stderr: the verdict, and the error lines',
         async () => {
@@ -447,6 +487,39 @@ describePosix('an interrupted JSON run (issue #1090)', () => {
             });
             expect(lines.some((line) => line.appId === 'app-c')).toBe(false);
             expect(crashDumped(result)).toBe(false);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
+describePosix('a partly-done app in a run that is then interrupted (issue #1096)', () => {
+    test.each([
+        ['SIGINT', 130],
+        ['SIGTERM', 143],
+    ])(
+        '%s after it: exit %i, the run is interrupted, and the app stays partial',
+        async (signal, code) => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b'), {
+                env: { BSI_FAKE_PARTIAL_APPS: 'app-a', BSI_FAKE_SLOW_APPS: 'app-b' },
+                drive: (child, stderrSoFar) => {
+                    waitForStderr(stderrSoFar, 'FAKE-APP-START app-b').then(
+                        () => child.kill(signal),
+                        () => child.kill('SIGKILL')
+                    );
+                },
+            });
+
+            expect(result.code).toBe(code);
+            const report = theReport(result);
+            expect(report).toMatchObject({
+                outcome: 'interrupted',
+                exitCode: code,
+                counts: { apps: { partial: 1, interrupted: 1 } },
+            });
+            expect(report.apps.map((app) => [app.id, app.outcome])).toEqual([
+                ['app-a', 'partial'],
+                ['app-b', 'interrupted'],
+            ]);
         },
         TEST_TIMEOUT_MS
     );

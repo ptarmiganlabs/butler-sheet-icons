@@ -16,6 +16,7 @@ import {
     SHEET_SKIPPED,
     SHEET_LIST_FIELDS_WITH_SHOW_CONDITION,
 } from '../util/sheet-list.js';
+import { markSheetFailure } from '../util/run-outcome.js';
 import { withEngineSession } from '../util/engine-session.js';
 import { createAppImageDir } from '../util/image-dir.js';
 import { activeLiveView } from '../util/run-live.js';
@@ -466,7 +467,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
         // Only for the interrupt, mirroring the Cloud twin: a genuine partial failure falls
         // through to the upload and update below so the sheets that did work are applied.
         // The assertAllProcessed() at the very end of this function is what still reports
-        // the app as failed.
+        // the failed sheets: the app is then partly done, or failed if nothing landed (#1096).
         if (sheetRun?.interrupted) {
             sheetRun.assertAllProcessed();
         }
@@ -554,9 +555,15 @@ export const qseowProcessApp = async (appId, options, report = null) => {
     // image is the more fundamental failure, and its message names the sheet count.
     sheetRun?.assertAllProcessed();
 
+    // Marked like a sheet that failed to capture (issue #1096): each of these sheets was left
+    // unchanged, and the others still got their thumbnails. On Cloud a failed blur already fails
+    // its sheet in the capture loop, so there is nothing to mark there.
     if (blurFailures > 0) {
-        throw new QseowError(
-            `Failed to create a blurred thumbnail for ${blurFailures} sheet(s) in app ${appId}`
+        throw markSheetFailure(
+            new QseowError(
+                `Failed to create a blurred thumbnail for ${blurFailures} sheet(s) in app ${appId}`
+            ),
+            blurFailures
         );
     }
 };

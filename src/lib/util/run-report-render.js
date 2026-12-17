@@ -622,7 +622,7 @@ export const verdictCounts = (report) => {
  *
  * @param {object} report - The report.
  *
- * @returns {{okApps: number, failedApps: number, emptySelection: boolean,
+ * @returns {{okApps: number, failedApps: number, partialApps: number, emptySelection: boolean,
  *     stopped: boolean, stopReason: string|null, appOwners: object|null,
  *     sheetsUpdated: number|null, imagesKeptFiles: number|null,
  *     imagesKeptBytes: number|null, mediaFilesDeleted: number|null}} The facts.
@@ -634,11 +634,17 @@ export const verdictFacts = (report) => {
     // An app abandoned mid-run is neither ok nor failed (issue #1107). Counted
     // out of `okApps` as well as out of `failedApps`, or an interrupted run
     // would claim to have finished an app it stopped halfway through.
-    const interruptedApps = report.apps.filter((app) => app.interrupted).length;
+    const interruptedApps = report.apps.filter((app) => app.interrupted && !app.partial).length;
+
+    // Partly done (issue #1096): some sheets' work landed, some sheets failed. Neither ok nor
+    // failed, so counted out of both. It outranks interrupted, as in the JSON report: an app that
+    // was partly done when the signal arrived still has failed sheets to look at.
+    const partialApps = report.apps.filter((app) => app.partial && !app.failed).length;
 
     return {
-        okApps: report.apps.length - failedApps - interruptedApps,
+        okApps: report.apps.length - failedApps - partialApps - interruptedApps,
         failedApps,
+        partialApps,
         interruptedApps,
         interrupted: Boolean(report.interrupted),
         // A run stopped on purpose - a failed owner restore, issue #1209 - not by a signal.
@@ -675,6 +681,11 @@ export const verdictFacts = (report) => {
  */
 export const appCountSummary = (facts) => {
     const parts = [`${facts.okApps} ok`];
+
+    // Only when there are any, like the interrupt counts, so an ordinary run's line is unchanged.
+    if (facts.partialApps > 0) {
+        parts.push(`${facts.partialApps} partial`);
+    }
 
     if (facts.failedApps > 0) {
         parts.push(`${facts.failedApps} failed`);

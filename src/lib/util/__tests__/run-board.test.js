@@ -948,3 +948,66 @@ describe('--change-app-owner on the board (issue #1209)', () => {
         expect(coloured).toMatch(ANSI);
     });
 });
+
+describe('a partly-done app on the board (issue #1096)', () => {
+    /**
+     * The fixture report with its second app partly done: one of its two sheets got a thumbnail.
+     *
+     * @returns {object} The report.
+     */
+    const partialReport = () => {
+        const report = makeReport();
+        Object.assign(report.apps[1], { partial: true, sheetsUpdated: 1 });
+        report.partial = true;
+        return report;
+    };
+
+    test('its row gets the warning marker, not a tick or a cross', () => {
+        const partial = partialReport().apps[1];
+
+        const uni = stripAnsi(
+            renderBoardAppRow(partial, { n: 2, total: 3, removal: false }, uniCtx())
+        );
+
+        expect(uni).toContain(UNICODE_SYMBOLS.warning);
+        expect(uni).not.toContain(UNICODE_SYMBOLS.done);
+        expect(uni).not.toContain(UNICODE_SYMBOLS.failed);
+        // How many sheets did get their thumbnail, which a plain `failed` used to hide.
+        expect(uni).toContain('1/2 up');
+    });
+
+    test('its marker and summary are yellow, so it reads as neither ok nor failed', () => {
+        const partial = partialReport().apps[1];
+
+        const row = renderBoardAppRow(partial, { n: 2, total: 3, removal: false }, uniCtx(true));
+
+        expect(row).toContain(`${ESC}[33m${UNICODE_SYMBOLS.warning}`);
+        expect(row).toContain(`${ESC}[33m1/2 up`);
+        expect(row).not.toContain(`${ESC}[31m`);
+    });
+
+    test('the verdict counts it apart, in yellow, and says PARTIAL', () => {
+        const out = renderBoardVerdict(partialReport(), uniCtx(true));
+        const plain = stripAnsi(out);
+
+        expect(plain).toContain('PARTIAL');
+        expect(plain).toContain('1 app(s) ok');
+        expect(plain).toContain('1 partial');
+        expect(plain).toContain('1 failed');
+        expect(out).toContain(`${ESC}[33m1 partial`);
+    });
+});
+
+describe('the board legend for a partly-done app (issue #1096)', () => {
+    test('says sheets were not updated when the strips show no failed cell', () => {
+        const report = makeReport();
+        // Drop the failed app, and make app-2 partly done with every capture fine: only its
+        // update step failed, so no strip shows a failed cell.
+        report.apps = [report.apps[0], { ...report.apps[1], partial: true, sheetsUpdated: 1 }];
+        report.partial = true;
+
+        const plain = stripAnsi(renderBoardVerdict(report, uniCtx()));
+
+        expect(plain).toContain('1 app(s) with sheets not updated');
+    });
+});

@@ -164,6 +164,7 @@ let resetInterruptState;
 let runOverAppsWithReport;
 let createRunReport;
 let resultExitCode;
+let isSheetFailure;
 let puppeteer;
 let enigma;
 let qrsInteract;
@@ -214,7 +215,7 @@ beforeAll(async () => {
     ({ IMAGE_TRANSFORM_CONTEXT_KEYS } = await import('../../extensions/apply.js'));
     ({ markInterrupted, resetInterruptState } = await import('../../util/interrupt.js'));
     ({ runOverAppsWithReport, createRunReport } = await import('../../util/run-report.js'));
-    ({ resultExitCode } = await import('../../util/run-outcome.js'));
+    ({ resultExitCode, isSheetFailure } = await import('../../util/run-outcome.js'));
 });
 
 describe('qseow-process-app.js — puppeteer launch and click options', () => {
@@ -1762,16 +1763,19 @@ describe('qseow-process-app.js — a blurred thumbnail that cannot be created', 
         expect(uploaded.filter((f) => f.sheetPos === 1)).toEqual([]);
     });
 
-    test('reports the app as failed', async () => {
+    test('throws a sheet failure, so the app can be reported as partly done (issue #1096)', async () => {
         setupBlurFailure();
         Jimp.read.mockResolvedValue({
             blur: jest.fn().mockReturnThis(),
             write: jest.fn().mockRejectedValue(new Error('disk full')),
         });
 
-        await expect(qseowProcessApp('test-app-id', options)).rejects.toThrow(
-            'Failed to create a blurred thumbnail for 1 sheet(s)'
-        );
+        const err = await qseowProcessApp('test-app-id', options).catch((e) => e);
+
+        expect(err.message).toContain('Failed to create a blurred thumbnail for 1 sheet(s)');
+        // Marked like a failed capture: the sheet was left unchanged, the others were not.
+        expect(isSheetFailure(err)).toBe(true);
+        expect(err.sheetsFailed).toBe(1);
     });
 });
 
@@ -2199,6 +2203,27 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
         );
     });
 
+    test('a sheet that failed leaves the app partly done: marked, with the update recorded (issue #1096)', async () => {
+        setupTwoSheetsWithHook();
+        imageTransform.mockImplementation(async (images, { sheetPos }) => {
+            if (sheetPos === 1) {
+                throw new Error('transform exploded');
+            }
+        });
+        qseowUpdateSheetThumbnails.mockResolvedValue(1);
+        const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: false });
+
+        const err = await qseowProcessApp('test-app-id', options, report).catch((e) => e);
+
+        // Thrown unwrapped and marked, after the update was recorded on the entry: the two facts
+        // the report needs to call the app partly done rather than failed.
+        expect(err.message).toBe(
+            'Failed to create a thumbnail for 1 of 2 sheet(s) in app test-app-id'
+        );
+        expect(isSheetFailure(err)).toBe(true);
+        expect(report.apps[0].sheetsUpdated).toBe(1);
+    });
+
     // runOverSheets classifies a callback's error by its wording - `timeout`, `target closed`,
     // ECONNREFUSED and friends mean "lost the engine session, abandon the app". A transform that
     // renders in a page of its own fails with exactly those words. The wrapper in runImageTransform
@@ -2423,6 +2448,47 @@ describe('qseow-process-app.js — an interrupt inside the sheet loop (#1210)', 
         // the app loop.
         expect(logger.error).not.toHaveBeenCalled();
         // And the app was left as it was: no upload, no sheet repointed.
+        expect(qseowUploadToContentLibrary).not.toHaveBeenCalled();
+        expect(qseowUpdateSheetThumbnails).not.toHaveBeenCalled();
+    });
+
+    test('a sheet that failed before the interrupt leaves the app failed, not partly done (issue #1096)', async () => {
+        // Sheet 1 fails on its own; the signal arrives while sheet 2 is captured. The app stops
+        // before the upload, so nothing landed and it cannot be partly done.
+        let call = 0;
+        setupTwoSheets(async () => {
+            call += 1;
+            if (call === 1) {
+                throw new Error('Screenshot failed: element has zero width');
+            }
+            markInterrupted('SIGINT');
+            throw new Error('Protocol error (Page.captureScreenshot): Target closed');
+        });
+        let seen;
+
+        const result = await runOverAppsWithReport({
+            command: 'qseow create-sheet-thumbnails',
+            dryRun: false,
+            appIds: ['test-app-id'],
+            namedAppIds: ['test-app-id'],
+            selectorAppIds: [],
+            selector: null,
+            rung: 'plain',
+            plan: { writes: { kind: 'thumbnails', contentLibrary: 'lib', publishedAppCount: 1 } },
+            logPrefix: { plan: 'QSEOW PLAN APP', process: 'QSEOW PROCESS APP' },
+            emptySelectionHint: '',
+            planApp: jest.fn(),
+            processApp: (appId, report) => {
+                seen = report;
+                return qseowProcessApp(appId, options, report);
+            },
+        });
+
+        expect(resultExitCode(result)).toBe(130);
+        expect(result).toMatchObject({ interrupted: true, failed: 1, partial: 0, abandoned: 0 });
+        expect(seen.apps[0]).toMatchObject({ failed: true, partial: false });
+        // Nothing was recorded as landed: the processor never reached recordAppOutcome.
+        expect(seen.apps[0].sheetsUpdated).toBeUndefined();
         expect(qseowUploadToContentLibrary).not.toHaveBeenCalled();
         expect(qseowUpdateSheetThumbnails).not.toHaveBeenCalled();
     });

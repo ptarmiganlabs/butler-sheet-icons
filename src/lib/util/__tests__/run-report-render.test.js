@@ -725,6 +725,43 @@ describe('the verdict of an interrupted run (issue #1107)', () => {
         ).toBe('3 ok, 0 failed');
     });
 
+    test('a partly-done app is counted on its own, and only when there is one (issue #1096)', () => {
+        expect(
+            appCountSummary({
+                okApps: 3,
+                partialApps: 1,
+                failedApps: 0,
+                interruptedApps: 0,
+                notStartedApps: 0,
+            })
+        ).toBe('3 ok, 1 partial, 0 failed');
+    });
+
+    test('a run of one partly-done app reads PARTIAL with its count, never ok (issue #1096)', () => {
+        const report = qseowReport();
+        report.apps = [
+            {
+                id: 'app-1',
+                name: 'Sales',
+                sheetCount: 2,
+                sheets: [],
+                failed: false,
+                partial: true,
+                interrupted: false,
+                sheetsUpdated: 1,
+            },
+        ];
+        report.succeeded = false;
+        report.partial = true;
+
+        const facts = verdictFacts(report);
+        const lines = renderRunVerdictLines(report).join('\n');
+
+        expect(facts).toMatchObject({ okApps: 0, partialApps: 1, failedApps: 0 });
+        expect(lines).toContain('RESULT  PARTIAL');
+        expect(lines).toMatch(/apps +0 ok, 1 partial, 0 failed/);
+    });
+
     test('a failed app is still reported alongside an interrupt', () => {
         expect(
             appCountSummary({

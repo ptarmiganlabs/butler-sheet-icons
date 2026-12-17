@@ -564,10 +564,30 @@ describe('qseowRemoveSheetIcons', () => {
             sheets[0].obj.setProperties.mockRejectedValue(new Error('sheet is read-only'));
             wireEnigma(sheets);
 
-            await qseowRemoveSheetIcons(BASE_OPTIONS);
+            const result = await qseowRemoveSheetIcons(BASE_OPTIONS);
+
+            // Two icons were cleared, so the app was partly done rather than failed (issue
+            // #1096): the count is a warning, and the failed sheet is still an error line.
+            const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
+            const warnings = logger.warn.mock.calls.map((call) => String(call[0])).join('\n');
+            expect(errors).toContain("Failed to remove icons for sheet 1 ('Sheet sheet-1'");
+            expect(warnings).toContain(
+                'test-app-id was only partly processed: Failed to remove icons for 1 of 3 sheet(s)'
+            );
+            expect(result).toMatchObject({ attempted: 1, partial: 1, failed: 0, succeeded: 0 });
+        });
+
+        test('an app in which no icon could be cleared is failed, not partly done', async () => {
+            const sheets = [makeSheet('sheet-1', 1), makeSheet('sheet-2', 2)];
+            sheets[0].obj.setProperties.mockRejectedValue(new Error('sheet is read-only'));
+            sheets[1].obj.setProperties.mockRejectedValue(new Error('sheet is read-only'));
+            wireEnigma(sheets);
+
+            const result = await qseowRemoveSheetIcons(BASE_OPTIONS);
 
             const errors = logger.error.mock.calls.map((call) => String(call[0])).join('\n');
-            expect(errors).toContain('Failed to remove icons for 1 of 3 sheet(s)');
+            expect(errors).toContain('Failed to remove icons for 2 of 2 sheet(s)');
+            expect(result).toMatchObject({ attempted: 1, partial: 0, failed: 1 });
         });
 
         test('a failing sheet does not stop the sheets after it', async () => {

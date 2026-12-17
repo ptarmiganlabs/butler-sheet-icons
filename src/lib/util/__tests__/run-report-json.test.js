@@ -348,6 +348,27 @@ describe('the document', () => {
         });
     });
 
+    test('a partly-done app has the outcome partial, and is counted so (issue #1096)', () => {
+        const report = twoAppReport();
+        Object.assign(report.apps[1], { failed: false, partial: true, sheetsUpdated: 2 });
+
+        const doc = build({ report });
+
+        expect(doc.apps[1]).toMatchObject({ id: 'app-2', outcome: 'partial', sheetsUpdated: 2 });
+        expect(doc.counts.apps).toMatchObject({ succeeded: 1, partial: 1, failed: 0 });
+    });
+
+    test('a partly-done app stays partial when the run is then interrupted inside it', () => {
+        // Its failed sheets must not be filed as merely abandoned.
+        markInterrupted('SIGINT');
+        const report = twoAppReport();
+        Object.assign(report.apps[1], { failed: false, partial: true, interrupted: true });
+
+        const doc = build({ report, outcome: 'interrupted', exitCode: 130 });
+
+        expect(doc.apps[1].outcome).toBe('partial');
+    });
+
     test('an interrupted run names the signal, and counts the apps it never started', () => {
         markInterrupted('SIGTERM');
         const report = twoAppReport();

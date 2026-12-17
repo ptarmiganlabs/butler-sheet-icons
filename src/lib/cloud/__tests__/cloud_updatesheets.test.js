@@ -23,6 +23,9 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 const { logger } = await import('../../../globals.js');
 const { qscloudUpdateSheetThumbnails } = await import('../cloud-updatesheets.js');
 const { CloudError } = await import('../../util/errors.js');
+const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
+const { isSheetFailure } = await import('../../util/run-outcome.js');
+const { isAbortArtifact } = await import('../../util/abort-artifact.js');
 
 const APP_ID = 'test-app-id';
 
@@ -417,6 +420,56 @@ describe('qscloudUpdateSheetThumbnails', () => {
             await expect(
                 qscloudUpdateSheetThumbnails(THREE_FILES, APP_ID, BASE_OPTIONS)
             ).rejects.toThrow('Failed to update 1 of 3 sheet(s)');
+        });
+
+        test('a failed sheet then an interrupt: still the marked sheet failure, with what landed (issue #1096)', async () => {
+            // The QSEoW twin's case: sheet a fails, sheet b is written as the signal arrives, and
+            // the loop stops at sheet c's boundary.
+            const sheets = [
+                makeSheet({ qId: 'sheet-a', rank: 1 }),
+                makeSheet({ qId: 'sheet-b', rank: 2 }),
+                makeSheet({ qId: 'sheet-c', rank: 3 }),
+            ];
+            sheets[0].obj.setProperties.mockRejectedValue(new Error('sheet is read-only'));
+            sheets[1].obj.setProperties.mockImplementation(async () => {
+                markInterrupted('SIGINT');
+                return { ok: true };
+            });
+            wireEnigma(sheets);
+
+            try {
+                const err = await qscloudUpdateSheetThumbnails(
+                    THREE_FILES,
+                    APP_ID,
+                    BASE_OPTIONS
+                ).catch((e) => e);
+
+                expect(err.message).toContain('Failed to update 1 of 2 sheet(s)');
+                expect(isSheetFailure(err)).toBe(true);
+                expect(isAbortArtifact(err)).toBe(false);
+                expect(err.sheetsUpdated).toBe(1);
+                expect(sheets[2].obj.setProperties).not.toHaveBeenCalled();
+            } finally {
+                resetInterruptState();
+            }
+        });
+
+        test('throws the sheet failure marked, with the two updated sheets on it (issue #1096)', async () => {
+            const sheets = [
+                makeSheet({ qId: 'sheet-a', rank: 1 }),
+                makeSheet({ qId: 'sheet-b', rank: 2 }),
+                makeSheet({ qId: 'sheet-c', rank: 3 }),
+            ];
+            sheets[0].obj.setProperties.mockRejectedValue(new Error('sheet is read-only'));
+            wireEnigma(sheets);
+
+            const err = await qscloudUpdateSheetThumbnails(THREE_FILES, APP_ID, BASE_OPTIONS).catch(
+                (e) => e
+            );
+
+            // The same two facts as the QSEoW twin: marked, and carrying the count that landed.
+            expect(err.sheetsFailed).toBe(1);
+            expect(err.sheetsUpdated).toBe(2);
         });
     });
 

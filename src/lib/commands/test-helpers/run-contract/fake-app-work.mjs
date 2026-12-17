@@ -4,6 +4,9 @@
  * Driven by the environment of the spawned CLI:
  * - `BSI_FAKE_FAIL_APPS`: app ids that fail, comma separated.
  * - `BSI_FAKE_FAIL_MESSAGE`: the message they fail with - the secrets probe puts credentials here.
+ * - `BSI_FAKE_PARTIAL_APPS`: app ids that are only partly done (issue #1096): of their two sheets,
+ *   one gets its thumbnail and one fails, so the app throws a marked sheet failure after recording
+ *   the one that landed - as a real app does.
  * - `BSI_FAKE_SLOW_APPS`: app ids that keep working until the run is interrupted (or 20 s pass),
  *   for the signal tests. Interrupted, they reject the way a real app does when shutdown closes
  *   its browser.
@@ -24,6 +27,7 @@
  */
 import { addAppToReport, recordAppOutcome, recordPlannedSheet } from '../../../util/run-report.js';
 import { isInterrupted } from '../../../util/interrupt.js';
+import { markSheetFailure } from '../../../util/run-outcome.js';
 import { logger } from '../../../../globals.js';
 
 const listFrom = (name) =>
@@ -95,8 +99,13 @@ const waitOnACallbackThatThrows = () =>
  * @returns {Promise<void>} Resolves when the app is done; rejects for a failing app.
  */
 const fakeAppWork = async (appId, report) => {
+    const partial = listFrom('BSI_FAKE_PARTIAL_APPS').includes(appId);
     const entry = report
-        ? addAppToReport(report, { id: appId, name: `Fake app ${appId}`, sheetCount: 1 })
+        ? addAppToReport(report, {
+              id: appId,
+              name: `Fake app ${appId}`,
+              sheetCount: partial ? 2 : 1,
+          })
         : null;
 
     const delayMs = Number(process.env.BSI_FAKE_APP_DELAY_MS ?? 0);
@@ -142,6 +151,10 @@ const fakeAppWork = async (appId, report) => {
         imagesDir: `fake-images/${appId}`,
         imageFileNames: ['sheet-1.png'],
     });
+
+    if (partial) {
+        throw markSheetFailure(new Error(`Failed to update 1 of 2 sheet(s) in app ${appId}`), 1);
+    }
 };
 
 /**
