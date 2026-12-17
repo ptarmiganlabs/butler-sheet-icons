@@ -60,8 +60,9 @@ export const getSheetsTaggedWith = async (
     //
     // Deliberately info rather than warn: a run spanning many apps will legitimately find no
     // tagged sheets in most of them, and a per-app warning for a normal outcome is the kind of
-    // noise that teaches operators to ignore warnings. A mistyped tag shows up as a trail of
-    // zeroes across every app instead.
+    // noise that teaches operators to ignore warnings. A mistyped tag never gets this far: the
+    // run refuses to start when a tag does not exist in the repository (qseow-preflight.js,
+    // issue #1099), so a zero here means the tag exists and this app has no sheet carrying it.
     logger.info(
         `Sheets carrying a tag named by ${optionName}: ${taggedSheets.length} (tags: ${tags.join(', ')})`
     );
@@ -115,10 +116,11 @@ const idGroup = (field, ids) => `(${ids.map((id) => `${field} eq ${id}`).join(' 
  * matches across all of them.
  *
  * The tag counts are the anti-#840 line: `tag "no-thumbnail" (0 sheets)`
- * printed before the first write is the cheapest possible fix for a mistyped
- * tag silently matching nothing. The per-app lookups still happen inside each
- * app's processing, through {@link getSheetsTaggedWith}, and remain the
- * counts the decisions are actually made from.
+ * printed before the first write shows a tag that matches nothing in the
+ * selected apps. A tag that does not exist at all never gets this far: the run
+ * refuses to start (qseow-preflight.js, issue #1099). The per-app lookups still
+ * happen inside each app's processing, through {@link getSheetsTaggedWith},
+ * and remain the counts the decisions are actually made from.
  *
  * Everything goes through the QRS `count` endpoints in id chunks: only
  * numbers are wanted, so fetching full repository entities to take `.length`
