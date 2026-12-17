@@ -3,10 +3,12 @@
  * change by accident.
  *
  * What a user scripts against: the program's own options (`--version`), the commands and their
- * aliases, each command's positional arguments, each option's flags, environment variable, default,
- * accepted values and whether it must be given, the environment variables read outside the
- * options, and the exit codes. Changing or removing any of it is a major release. Output text, log
- * wording, the `--imagedir` layout and the crash dump are not part of it.
+ * aliases, each command's positional arguments with their defaults and accepted values, each
+ * option's flags, environment variable, default, value when given bare (`preset`), accepted values,
+ * the options it conflicts with or sets (`conflicts`, `implies`) and whether it must be given, the
+ * environment variables read outside the options, and the exit codes. Changing or removing any of
+ * it is a major release. Output text, log wording, the `--imagedir` layout and the crash dump are
+ * not part of it.
  *
  * The snapshot does not stop a breaking change. It makes one impossible to ship without noticing:
  * the change fails this test until the snapshot is updated (`npm run jest --
@@ -127,8 +129,7 @@ const byCodePoint = (a, b) => {
  * @typedef {object} DumpedCommand
  * @property {string} name - The command's name.
  * @property {string[]} aliases - Its other names.
- * @property {Array<{name: string, required: boolean, variadic: boolean}>} arguments - Its
- *     positional arguments, in order.
+ * @property {object[]} arguments - Its positional arguments, in order.
  * @property {object[]} options - Its options, with the Commander fields the surface is made of.
  * @property {DumpedCommand[]} commands - Its child commands.
  */
@@ -213,9 +214,23 @@ const everyCommand = (program) => {
 const optionSortKey = (option) => option.long ?? option.flags;
 
 /**
+ * The default and the accepted values of an argument or an option, as surface lines.
+ *
+ * @param {{defaultValue?: unknown, argChoices?: string[]}} item - The argument or option.
+ *
+ * @returns {string[]} A `default` line when it has one, then a `choice` line per accepted value.
+ */
+const defaultAndChoiceLines = (item) => [
+    ...(item.defaultValue === undefined
+        ? []
+        : [`    default ${JSON.stringify(item.defaultValue)}`]),
+    ...[...(item.argChoices ?? [])].sort(byCodePoint).map((choice) => `    choice ${choice}`),
+];
+
+/**
  * One positional argument as surface lines.
  *
- * @param {{name: string, required: boolean, variadic: boolean}} argument - The argument.
+ * @param {object} argument - The argument, as dumped.
  *
  * @returns {string[]} The argument's lines, indented under its command.
  */
@@ -223,6 +238,7 @@ const argumentLines = (argument) => [
     `  argument ${argument.name}`,
     ...(argument.required ? ['    required'] : []),
     ...(argument.variadic ? ['    variadic'] : []),
+    ...defaultAndChoiceLines(argument),
 ];
 
 /**
@@ -239,12 +255,21 @@ const optionLines = (option) => {
         lines.push(`    env ${option.envVar}`);
     }
 
-    if (option.defaultValue !== undefined) {
-        lines.push(`    default ${JSON.stringify(option.defaultValue)}`);
+    lines.push(...defaultAndChoiceLines(option));
+
+    // What the option means when it is given without a value, as `--flag` on its own.
+    if (option.presetArg !== undefined) {
+        lines.push(`    preset ${JSON.stringify(option.presetArg)}`);
     }
 
-    for (const choice of [...(option.argChoices ?? [])].sort(byCodePoint)) {
-        lines.push(`    choice ${choice}`);
+    for (const other of [...(option.conflictsWith ?? [])].sort(byCodePoint)) {
+        lines.push(`    conflicts ${other}`);
+    }
+
+    for (const [other, value] of Object.entries(option.implied ?? {}).sort(([a], [b]) =>
+        byCodePoint(a, b)
+    )) {
+        lines.push(`    implies ${other} ${JSON.stringify(value)}`);
     }
 
     if (option.mandatory) {
