@@ -172,6 +172,16 @@ describe('listAppsByCollection', () => {
             );
         });
 
+        // Read by cloud-app-selection.js to word this case for --collectionid (issue #1291).
+        test('the error is marked, and its text says nothing about an option', async () => {
+            Get.mockResolvedValue([{ id: 'some-other-collection' }]);
+
+            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toMatchObject({
+                code: 'COLLECTION_NOT_FOUND',
+                message: `Collection '${COLLECTION_ID}' does not exist`,
+            });
+        });
+
         test('does not fetch items when the collection is missing', async () => {
             Get.mockResolvedValue([{ id: 'some-other-collection' }]);
 
