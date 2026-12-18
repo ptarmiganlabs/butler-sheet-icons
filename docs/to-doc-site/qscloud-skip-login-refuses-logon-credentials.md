@@ -96,7 +96,7 @@ When `--logonuserid` or `--logonpwd` is already set before the wizard starts, fo
 letting the run fail after every other question has been answered:
 
 ```text
---logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are already set, on the command line or in the environment, and the run refuses logon credentials alongside --skip-login. Answer no, or remove them and start again.
+--logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are already set, and the run refuses logon credentials alongside --skip-login. Answer no, or remove them - from the command line, the environment and any .env file - and start again.
 ```
 
 ### Qlik Sense Enterprise on Windows
