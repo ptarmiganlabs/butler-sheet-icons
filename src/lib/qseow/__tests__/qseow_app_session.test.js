@@ -56,6 +56,7 @@ const {
     QSEOW_SESSION_USER_TIMEOUT_MS,
 } = await import('../qseow-app-session.js');
 const { QseowError } = await import('../../util/errors.js');
+const { checkQseowLoginMethod } = await import('../../browser/login-credentials.js');
 const { launchBrowserForApp, closeBrowserQuietly } =
     await import('../../browser/browser-launch.js');
 const { qseowLogoutQuietly } = await import('../qseow-logout.js');
@@ -656,5 +657,126 @@ describe('describeHttpFailure with --login-method session', () => {
         expect(text).toContain(`ended on HTTP ${status}`);
         expect(text).toContain('did not accept the session Butler Sheet Icons made');
         expect(text).not.toContain('--skip-login');
+    });
+});
+
+// Issue #1289: by the time the browser opens anything, skipLogin is set for --login-method skip as
+// well. Every message that names the option has to name the one the operator gave.
+describe('sign-in failures name the skipping option the operator gave (issue #1289)', () => {
+    /**
+     * Options as the run has them once its pre-flight has checked the sign-in options.
+     *
+     * @param {object} given - The sign-in options the operator gave.
+     *
+     * @returns {object} The options, normalised by the real check.
+     */
+    const checked = (given) => {
+        const options = { ...OPTIONS, senseVersion: '2026-May', ...given };
+        checkQseowLoginMethod(options, { logPrefix: 'QSEOW', ErrorClass: QseowError });
+        return options;
+    };
+
+    const NO_CREDENTIALS = { logonuserdir: '', logonuserid: '', logonpwd: '' };
+
+    const refused = () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(new Error('net::ERR_INVALID_AUTH_CREDENTIALS at the proxy'));
+        return page;
+    };
+    const unauthorized = () => buildPage(httpResponse(401, APP_URL, 'Unauthorized'));
+    const servedLoginForm = () => withLoginForm(buildPage(), USERNAME_SELECTOR);
+
+    /**
+     * The error the hub sign-in for `--change-app-owner` rejects with.
+     *
+     * @param {object} page - The page to use.
+     * @param {object} options - The options.
+     *
+     * @returns {Promise<Error>} The rejection.
+     */
+    const hubFailureOf = async (page, options) => {
+        launchBrowserForApp.mockResolvedValue(browserFor(page));
+        try {
+            await readQseowBrowserUser(options);
+        } catch (err) {
+            return err;
+        }
+        throw new Error('expected readQseowBrowserUser to reject');
+    };
+
+    describe.each([
+        ['--skip-login', { skipLogin: true }, /--login-method/],
+        ['--login-method skip', { loginMethod: 'skip' }, /--skip-login/],
+        ['--skip-login and --login-method skip', { skipLogin: true, loginMethod: 'skip' }, null],
+    ])('a run with %s', (named, given, other) => {
+        const options = () => checked({ ...NO_CREDENTIALS, ...given });
+
+        const WITH = `With ${named} the virtual proxy signs the browser in with Windows authentication`;
+        const DROP = `or drop ${named} and supply credentials.`;
+
+        test.each([
+            ['the app, Windows authentication refused', failureOf, refused, [WITH]],
+            [
+                'the app, an HTTP 401',
+                failureOf,
+                unauthorized,
+                [`QSEOW APP: not signed in with ${named}: opening ${APP_URL}`, WITH],
+            ],
+            [
+                'the app, a login form',
+                failureOf,
+                servedLoginForm,
+                [`not authenticated after opening the app with ${named}.`, DROP],
+            ],
+            ['the hub, Windows authentication refused', hubFailureOf, refused, [WITH]],
+            ['the hub, an HTTP 401', hubFailureOf, unauthorized, [WITH]],
+            [
+                'the hub, a login form',
+                hubFailureOf,
+                servedLoginForm,
+                [
+                    `after opening the hub with ${named}, to find out who should own the apps.`,
+                    `so ${named} cannot work with it.`,
+                    DROP,
+                ],
+            ],
+        ])('%s', async (_label, fail, page, expected) => {
+            const { message } = await fail(page(), options());
+
+            for (const part of expected) {
+                expect(message).toContain(part);
+            }
+            if (other) {
+                expect(message).not.toMatch(other);
+            }
+        });
+    });
+
+    describe.each([
+        ['no sign-in option', {}, '--skip-login or --login-method skip'],
+        // Where --skip-login is refused as a contradiction, so it is not offered.
+        ['an explicit --login-method form', { loginMethod: 'form' }, '--login-method skip'],
+    ])('a run with %s is pointed at what it can use', (_label, given, hint) => {
+        test.each([
+            [
+                'Windows authentication refused',
+                refused,
+                `can open the app in Qlik Sense, use ${hint}.`,
+            ],
+            ['an HTTP 401', unauthorized, `or ${hint} if the Windows account running`],
+            [
+                'no login form',
+                buildPage,
+                `does that - and ${hint}, without --logonuserdir, --logonuserid and --logonpwd, is how to run against it.`,
+            ],
+        ])('%s', async (_case, page, expected) => {
+            // The HTTP 401 is only put into words when there is no login form either.
+            const { message } = await failureOf(page(), checked(given));
+
+            expect(message).toContain(expected);
+            if (given.loginMethod === 'form') {
+                expect(message).not.toContain('--skip-login');
+            }
+        });
     });
 });

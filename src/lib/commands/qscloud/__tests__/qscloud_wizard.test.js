@@ -876,7 +876,7 @@ describe('--skip-login in the wizard', () => {
 
         expect(runtime.asked.filter((entry) => entry.key === 'skipLogin')).toHaveLength(2);
         expect(runtime.output()).toContain(
-            '--logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are already set, on the command line or in the environment, and the run refuses logon credentials alongside --skip-login. Answer no, or remove them and start again.'
+            '--logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are already set, and the run refuses logon credentials alongside --skip-login. Answer no, or remove them - from the command line, the environment and any .env file - and start again.'
         );
         expect(runtime.output()).not.toContain('pass word');
         expect(qscloudCreateThumbnails.mock.calls[0][0].skipLogin).toBe(false);
@@ -951,9 +951,11 @@ describe('--skip-login in the wizard', () => {
         await runInteractive({ path: PATH, presetOptions: { logonpwd: 'secret' }, runtime });
 
         expect(runtime.output()).toContain(
-            '--logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) is already set, on the command line or in the environment'
+            '--logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) is already set, and the run'
         );
-        expect(runtime.output()).toContain('remove it and start again');
+        expect(runtime.output()).toContain(
+            'remove it - from the command line, the environment and any .env file - and start again.'
+        );
     });
 
     test('a blank supplied value does not count as set', async () => {
