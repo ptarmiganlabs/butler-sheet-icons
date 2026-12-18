@@ -16,10 +16,10 @@
 /**
  * The body of the Qlik Sense client's alert dialog.
  *
- * Read off a live client-managed Qlik Sense May 2026 client, with the app refused ("Access is
- * denied.") and with an app id that does not exist. Both used the same dialog, and a rendered
- * sheet and a normal app overview had no such element at all. The elements around it are only
- * told apart by generated class names, which change between builds.
+ * Read off live client-managed Qlik Sense May 2026 and November 2026 clients, with the app
+ * refused ("Access is denied.") and with an app id that does not exist. Both used the same
+ * dialog, and a rendered sheet and a normal app overview had no such element at all. The elements
+ * around it are only told apart by generated class names, which change between builds.
  */
 export const SENSE_ERROR_DIALOG_SELECTOR = '[data-testid="alert-dialog-content"]';
 

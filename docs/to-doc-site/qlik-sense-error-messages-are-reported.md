@@ -6,7 +6,7 @@
 
 ---
 
-**Applies to:** `qseow create-sheet-thumbnails` and `qscloud create-sheet-thumbnails`. Confirmed with the error dialog of Qlik Sense Enterprise on Windows, May 2026. The same check runs on Qlik Sense Cloud, but has not yet been seen meeting an error there.
+**Applies to:** `qseow create-sheet-thumbnails` and `qscloud create-sheet-thumbnails`. Confirmed with the error dialog of Qlik Sense Enterprise on Windows, May 2026 and November 2026. The same check runs on Qlik Sense Cloud, but has not yet been seen meeting an error there.
 
 ## Summary
 
