@@ -17,6 +17,7 @@ import {
     SHEET_LIST_FIELDS_WITH_SHOW_CONDITION,
 } from '../util/sheet-list.js';
 import { withEngineSession } from '../util/engine-session.js';
+import { assertNoSenseErrorDialog } from '../util/sense-error-dialog.js';
 import { createAppImageDir } from '../util/image-dir.js';
 import { activeLiveView } from '../util/run-live.js';
 import { determineSheetExcludeStatus } from './determine-sheet-exclude-status.js';
@@ -149,6 +150,16 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                         await page.screenshot({
                             path: `${imgDir}/cloud/${appId}/overview-before.png`,
                         });
+
+                        // An app Qlik Sense will not open shows its error here already, so the app
+                        // fails now, with the reason, rather than once per sheet (issue #1165). After
+                        // the screenshot, so that shows the dialog too.
+                        await assertNoSenseErrorDialog(page, {
+                            insteadOf: 'the app',
+                            ErrorClass: CloudError,
+                            logger,
+                        });
+
                         // Sort sheets
                         sortSheetsByRank(sheets);
 

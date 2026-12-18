@@ -1,0 +1,149 @@
+/**
+ * Detection of the error dialog Qlik Sense shows over an app it will not open.
+ *
+ * When Qlik Sense refuses to open an app - the account has no access, its licence or session
+ * limit is used up, no engine answers - the browser still gets an ordinary page: HTTP 200, signed
+ * in, no login form. Only a dialog inside the page says what is wrong. Depending on
+ * `--includesheetpart`, one of two things then went wrong (issue #1165): the run waited out the
+ * full page timeout for a sheet that was never going to appear, and reported only
+ * ``Waiting for selector `#grid-wrap` failed``; or the sheet element did exist, and the dialog
+ * was photographed, uploaded and assigned as the sheet's thumbnail, with exit code 0.
+ *
+ * What is reported is what Qlik Sense itself wrote in the dialog, in the language it wrote it in.
+ * Nothing here matches on the wording, so nothing depends on the language of the server.
+ */
+
+/**
+ * The body of the Qlik Sense client's alert dialog.
+ *
+ * Read off a live client-managed Qlik Sense May 2026 client, with the app refused ("Access is
+ * denied.") and with an app id that does not exist. Both used the same dialog, and a rendered
+ * sheet and a normal app overview had no such element at all. The elements around it are only
+ * told apart by generated class names, which change between builds.
+ */
+export const SENSE_ERROR_DIALOG_SELECTOR = '[data-testid="alert-dialog-content"]';
+
+/** The dialog's expandable "Details" section. Its label is not part of the message. */
+const DETAILS_SELECTOR = '[data-testid="alert-dialog-accordion-container"]';
+
+/** Longest message quoted in a log line. */
+const MAX_TEXT_LENGTH = 300;
+
+/**
+ * Reads the text of Qlik Sense's error dialog, if one is showing.
+ *
+ * Never throws: it runs on the capture path of a working run, and a page that cannot be asked
+ * must not cost that run a thumbnail it would otherwise have produced.
+ *
+ * @param {object} page - Puppeteer page.
+ * @param {object} [logger] - Logger, used only to record why detection was skipped.
+ *
+ * @returns {Promise<string|null>} The dialog's text on one line, e.g. `An error occurred: Access
+ *     is denied.`, or `null` when no dialog is showing.
+ */
+export const readSenseErrorDialog = async (page, logger) => {
+    let lines;
+
+    try {
+        lines = await page.evaluate(
+            (dialogSelector, detailsSelector) => {
+                // Serialised and run inside the page; `globalThis.document` for the same reason
+                // as in sheet-loading.js.
+                const dialog = [...globalThis.document.querySelectorAll(dialogSelector)].find(
+                    (element) => element.offsetWidth > 0 && element.offsetHeight > 0
+                );
+                if (!dialog) {
+                    return null;
+                }
+
+                const toLines = (element) =>
+                    (element?.innerText ?? '')
+                        .split('\n')
+                        .map((line) => line.trim())
+                        .filter(Boolean);
+                const details = toLines(dialog.querySelector(detailsSelector));
+
+                return toLines(dialog).filter((line) => !details.includes(line));
+            },
+            SENSE_ERROR_DIALOG_SELECTOR,
+            DETAILS_SELECTOR
+        );
+    } catch (err) {
+        logger?.debug?.(`Could not check whether Qlik Sense was showing an error: ${err}`);
+        return null;
+    }
+
+    if (!Array.isArray(lines)) {
+        return null;
+    }
+
+    // First line is the dialog's title, the rest its message.
+    const [title, ...message] = lines.map((line) => String(line).replace(/\s+/g, ' ').trim());
+    const text = [title, message.join(' ')].filter(Boolean).join(': ');
+
+    if (!text) {
+        return '(a dialog without text)';
+    }
+
+    return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}...` : text;
+};
+
+/**
+ * Throws when Qlik Sense is showing its error dialog.
+ *
+ * The error carries the dialog's text as `senseErrorDialog`, which is how `runOverSheets`
+ * recognises that sheet after sheet is being refused for the same reason.
+ *
+ * @param {object} page - Puppeteer page.
+ * @param {object} ctx - What to say about it.
+ * @param {string} ctx.insteadOf - What should have been on screen, e.g. `the sheet`.
+ * @param {Function} ctx.ErrorClass - Platform error class to throw.
+ * @param {object} [ctx.logger] - Logger, used only to record why detection was skipped.
+ *
+ * @returns {Promise<void>} Resolves when no dialog is showing.
+ *
+ * @throws {Error} An instance of `ErrorClass` quoting the dialog.
+ */
+export const assertNoSenseErrorDialog = async (page, { insteadOf, ErrorClass, logger }) => {
+    const text = await readSenseErrorDialog(page, logger);
+
+    if (text !== null) {
+        const err = new ErrorClass(
+            `Qlik Sense showed an error message instead of ${insteadOf}: "${text}"`
+        );
+        err.senseErrorDialog = text;
+        throw err;
+    }
+};
+
+/**
+ * Waits for the part of the sheet that is about to be captured, or fails as soon as Qlik Sense
+ * shows its error dialog instead.
+ *
+ * @param {object} page - Puppeteer page, already navigated to the sheet.
+ * @param {string} selector - Selector of the sheet part.
+ * @param {object} ctx - See {@link assertNoSenseErrorDialog}.
+ *
+ * @returns {Promise<void>} Resolves once the sheet part exists and no dialog covers it.
+ *
+ * @throws {Error} When the dialog is showing, or when neither appears within the page timeout.
+ */
+export const waitForSheetPart = async (page, selector, ctx) => {
+    const sheetOrDialog = `${selector}, ${SENSE_ERROR_DIALOG_SELECTOR}`;
+
+    try {
+        await page.waitForSelector(sheetOrDialog);
+    } catch (err) {
+        // What is missing is the sheet. Operators search for that message, and the
+        // troubleshooting page quotes it, so it keeps naming the sheet part alone.
+        if (typeof err?.message === 'string') {
+            err.message = err.message.replace(sheetOrDialog, selector);
+        }
+        throw err;
+    }
+
+    await assertNoSenseErrorDialog(page, ctx);
+
+    // Already there, unless it was a dialog on its way in or out that ended the first wait.
+    await page.waitForSelector(selector);
+};
