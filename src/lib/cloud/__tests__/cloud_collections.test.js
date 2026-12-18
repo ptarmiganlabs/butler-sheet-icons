@@ -112,6 +112,33 @@ describe('qscloudListCollections', () => {
         });
     });
 
+    // Issue #1293. One tab hid every collection on the tenant.
+    describe('a collection with a tab in its name or description', () => {
+        beforeEach(() => {
+            Get.mockResolvedValue([
+                { ...COLLECTIONS[0], name: 'Fin\tance', description: 'a\tb' },
+                COLLECTIONS[1],
+            ]);
+        });
+
+        test('is listed, and so are the others', async () => {
+            await expect(qscloudListCollections({ ...BASE_OPTIONS })).resolves.toBe(true);
+
+            const info = logger.info.mock.calls.map((call) => String(call[0])).join('\n');
+            expect(info).toContain('Fin ance');
+            expect(info).toContain('a b');
+            expect(info).toContain('Sales');
+            expect(logger.error).not.toHaveBeenCalled();
+        });
+
+        test('keeps its tab in the JSON output', async () => {
+            await qscloudListCollections({ ...BASE_OPTIONS, outputformat: 'json' });
+
+            const info = logger.info.mock.calls.map((call) => String(call[0])).join('\n');
+            expect(info).toContain(String.raw`"description": "a\tb"`);
+        });
+    });
+
     describe('json output', () => {
         test('renders the raw collection objects', async () => {
             await qscloudListCollections({ ...BASE_OPTIONS, outputformat: 'json' });
