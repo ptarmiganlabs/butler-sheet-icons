@@ -1,5 +1,96 @@
 # Changelog
 
+## [6.0.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v5.6.0...butler-sheet-icons-v6.0.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* a qseow create-sheet-thumbnails or qseow remove-sheet-icons run whose --qliksensetag (or BSI_QSEOW_CST_QLIKSENSE_TAG / BSI_QSEOW_RSI_QLIKSENSE_TAG) names a tag that does not exist in the Qlik Sense repository, or one the API user cannot see, now exits 1 before its first app. Before, such a run with --appid processed the named apps and succeeded. Check the tag names in scheduled jobs before upgrading.
+* `browser uninstall-all` reads its log level from BSI_BROWSER_UIA_LOG_LEVEL. BS_BROWSER_UIA_LOG_LEVEL is no longer read, and nothing warns when it is set: a job that still sets it logs at the default level, info. `--loglevel` is unchanged.
+* a Qlik Sense Cloud job that passes --skip-login (or BSI_QSCLOUD_CST_SKIP_LOGIN=true) together with --logonuserid or --logonpwd - on the command line, through BSI_QSCLOUD_CST_LOGON_USER_ID or BSI_QSCLOUD_CST_LOGON_PWD, or from a .env file - now stops with exit code 1 instead of running with a warning. Remove the two credentials from the job; they were never used.
+* a run whose only problem is an app that was partly processed now exits 2 where it exited 1, also when the run has a single app. A script that checks a one-app run for exit 1 must now also expect 2.
+* a qseow create-sheet-thumbnails run whose --blur-sheet-tag or --exclude-sheet-tag names a tag that does not exist in the Qlik Sense repository no longer runs and succeeds: it stops before its first app and exits 1.
+* a run in which some apps failed used to exit with 1 and now exits with 2. Jobs that treat any non-zero exit code as a failure need no change; scripts that check for 1 specifically must also handle 2.
+
+### Features
+
+* add --outputformat json, a one-line JSON report of the run on stdout ([99f8ed9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/99f8ed9c363916719e0e22ca4a6b8bd9fb3b246c)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* exit with 2 when a run over apps only partly succeeds ([5f8e090](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/5f8e0901d270d5cead4d1f7014a7d0082d89902d)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* keep a JSON run going when its stdout reader goes away ([169f17b](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/169f17be39439e1eac23254f71c6138ddbcab6cf))
+* let a program stop a run by writing stop to standard input ([0d7b0b6](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/0d7b0b61421d9175aa477a79d2a6e4a6ba5dc50f)), closes [#1258](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1258)
+* read browser uninstall-all's log level from BSI_BROWSER_UIA_LOG_LEVEL ([ccada7c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ccada7c649331b38d6c356a08ed1837b5cee9508))
+* refuse a --qliksensetag that does not exist in the Qlik Sense repository ([4a695a1](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4a695a1caa88488f8b69d80b6ddc07445ba72d17))
+* refuse logon credentials alongside --skip-login on Qlik Sense Cloud ([4a41568](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4a4156851e33bef81c3354de5639ef8496bdb865))
+* refuse to start a QSEoW run when a sheet tag does not exist ([425b7c7](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/425b7c7acb78bebce80bbffcee4bedffead820aa))
+* report an app that was only partly processed as partial, not failed ([23ff757](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/23ff757e378b23af9090c295cf2bb67b892acbb5)), closes [#1096](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1096)
+* stream a run's progress as JSON lines ([7ef25e7](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/7ef25e7b832cdf41fa65a3e3d729f9f724cbba6b))
+* the Qlik Sense Cloud wizard refuses --skip-login while logon credentials are set ([61acbbc](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/61acbbc3a6fe0e2323b61fde0a4bef401c541336))
+
+
+### Bug Fixes
+
+* build progress lines only inside their never-throw guard ([70a82e9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/70a82e9195b5d6492467689c68e7fa2f87e8a007))
+* drain the JSON run report to stdout before a crash exits ([8e00174](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/8e00174f975e3a1978850a8251fb835a92442745)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* exit a stopped run that cannot unwind with its code and report, not 0 ([16c4997](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/16c49971e4efced3a6fa6d195ba95381128440b8))
+* ignore standard input closing once a run is stopping, and cap whole lines ([9ccdbff](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/9ccdbff897aa4b7b1859212957af522f0cb99fed))
+* keep a broken pipe of unknown origin non-zero after the JSON report ([d72d51c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/d72d51cccc92c0bbfdb573b3ecb98f587b7e5729))
+* keep the show-cursor sequence off stdout in a JSON run ([9a70a1d](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/9a70a1d7ee582585258b60170aac69dc1399cb25)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* name --collectionid when its collection does not exist ([e4126f3](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/e4126f30e48d4bc287de405bf9b4c93a08c52cda)), closes [#1291](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1291)
+* name --login-method skip in the skip-login log lines ([981ec34](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/981ec34413d71c813779380f73951dc03a91e4ef))
+* name a .env file in the sign-in messages of interactive mode ([ba37472](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ba37472de2a51ad7fda8c78baa7d960c7a413527)), closes [#1289](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1289)
+* name a .env file where the logon refusals say to remove a value ([dfd9257](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/dfd925784c0fd05b458689b67ff650e678a99dff)), closes [#1283](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1283)
+* name the environment variable when -i refuses --outputformat json ([9c48f2f](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/9c48f2f8cb4feb8921db1196b69144c5d38391fb)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* name the given sign-in option in errors at the first app ([d56425a](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/d56425a8e7a901e84799fa9bf67cbe41e3bced87)), closes [#1289](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1289)
+* name the skip option the operator gave in the QSEoW logon refusals ([036b276](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/036b276624b418c3a54b5b54a9702908b983dc3f)), closes [#1283](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1283)
+* never report a thrown function by its source code ([2bcc1cc](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/2bcc1cc293f2da6615120cff22f39dba77faaeca)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* report a thrown object by its message in the JSON run report ([fdb5788](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/fdb5788a2eaae9f49be66155aef1f60443b62d68)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* say PARTIAL, not FAILED, for a run that exits 2 ([eae496b](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/eae496b9864b23027d82928c21d5a29cd46d94ce)), closes [#1268](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1268)
+* stop a run cleanly when the program reading its log closes it ([805bffb](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/805bffb44217858672c43afc0511be30f67298f8)), closes [#1275](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1275)
+* treat a --collectionid of only spaces as no collection ([981eee6](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/981eee66d312b404509d6328ee30f389ea7cdd53)), closes [#1291](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1291)
+
+
+### Miscellaneous
+
+* check the surface's variables against code, not comments ([668de66](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/668de66583df9a6fa886ccd6697f2c9c44c8b7f1))
+* give the surface test's CLI its own home folder ([66a0304](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/66a0304933bf44872c9657eda3cce3552ee86be8))
+* let the doctor contract test take doctor's own verdict ([6e1d421](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/6e1d42149aadc73f17c6735f08582f1769add21f)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* name the CLI surface preload .js so Sonar counts it as a test helper ([bf3ee9f](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/bf3ee9f7609227da0198a9ea9c03a13bb62a0da2))
+* pin presets, conflicts and implied values ([a4f6642](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/a4f664214febffa0d689ef69321d946506524f8a))
+* pin the CLI surface with a snapshot test ([a927fe3](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/a927fe3b5e8ea5506d3779f7a91b8d00ac46c307))
+* pin the variables from other tools that BSI honours ([b64bef9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b64bef98e76fd6a5c26d97eee937879b51ccd005))
+* read the CLI surface from the program the entry point builds ([d135f96](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/d135f96f8c5adde3496be6a0fd642d2e9f9cbf0f))
+
+
+### Documentation
+
+* a close of standard input after Ctrl-C or SIGTERM changes nothing ([a2b9661](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/a2b9661b9280b18fff4d7c2f09981f411559edaf))
+* a closed log stops a run cleanly, with exit code 141 ([471d3e1](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/471d3e134bc24cd1054c5fec925dc60dc2a9cd98))
+* a stop signs out only a session BSI started, and keeps an earlier stop's code ([a89cd87](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/a89cd87aab0a7be1255bb0392912228e02fa8e82))
+* a stopped run's last app.done can be missing after a slow or stuck shutdown ([ce871bc](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ce871bc4c8e65cd12b09fdd9fc8a534d96a81504))
+* archive the published 3:2 thumbnail draft ([0d1b06b](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/0d1b06be184e90b33bca219219dbd99768a3ddf1))
+* archive the published empty-sheet draft ([daa7444](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/daa74447fe014e40b764c567da64bb9b411f402f))
+* archive the published session sign-in draft ([a217d9f](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/a217d9f08c100c281e19f3a5fe89f9a5329981b9))
+* count conflicts, presets and implied values in the surface rule ([5ade1d3](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/5ade1d36778d3456795bf6f26dd3af67454fb64d))
+* cover the sign-in errors and interactive mode messages ([80acef2](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/80acef293472afc5f09f1a0965c3ead748b796ef)), closes [#1289](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1289)
+* extend the CLI surface rule to arguments and stricter checks ([37aaf4d](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/37aaf4daa9e6b50a6e42cf9bbfc95e8e592aa73e))
+* give the rule for choosing a commit type when the CLI surface changes ([506ecd8](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/506ecd8cab6f78c4cd6d31388422ec1ab8e7c249))
+* make the progress example valid JSON lines ([5475945](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/5475945804c99c667975c77d416432dbeec595d6))
+* name the closed standard output as the second run without a report ([4e48d76](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4e48d769fabe01b33faa5d351c8db4df4f6a36ad))
+* progress lines and a reader that goes away ([ab9dca8](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ab9dca804d550a6c9825ca47bea76b8e9291068e))
+* promise names and meanings, and name the variables from other tools ([157dfac](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/157dfacef9f1db9289e62cf1b8a5e550aa8823b8))
+* say PARTIAL and what the run report can carry ([94ca10e](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/94ca10e7698936feee98bd1c83250f5c147689e0)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* say that a sheet tag must exist before a run starts ([b9dc4fc](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b9dc4fc01a8e0783649b4639dacafd4490d6e63f))
+* say that a tag hidden from the API user counts as missing ([cb740df](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/cb740dfbdc677d4a80b2bea3cca577bd33435275))
+* say what stays the same when Butler Sheet Icons is upgraded ([a2ea345](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/a2ea345bae1bcc3119308cf15b5baf9c8093aa1c))
+* say when an app counts as partly done and exits 2 ([f4b04e0](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/f4b04e022814c5286e689e5749e2e9616d3cd033))
+* stage a page on a blank and a missing --collectionid ([854a65c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/854a65c01d566858274f44b8a930ed8758c485f3)), closes [#1291](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1291)
+* stage a page on browser uninstall-all's renamed log level variable ([7b0a0f0](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/7b0a0f02e585f3cb6ecf8d7277752daf69d2f2be))
+* stage a page on Qlik Sense Cloud refusing credentials with --skip-login ([86f3c89](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/86f3c89919858f2599c831889335519e95628223))
+* stage a page on the --qliksensetag tag check ([891e4fc](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/891e4fc1fb79e367c4d825da61d00805d82aa891)), closes [#1286](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1286)
+* stage a page on the logon refusals' new wording ([85711ce](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/85711ce88c2af4f0f55415d2fdf99b4db5203a97)), closes [#1283](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1283)
+* stage the exit codes and JSON run report page ([af735ed](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/af735edae93d2f15bde2bae91d8f0d9194e7340c)), closes [#1090](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1090)
+* stopping a run from another program, and stdin in the exit-code page ([b7e4b32](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b7e4b322c1f703153c96a1214a7dda8e9f3a815e)), closes [#1258](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1258)
+
 ## [5.6.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v5.5.2...butler-sheet-icons-v5.6.0) (2026-12-12)
 
 
