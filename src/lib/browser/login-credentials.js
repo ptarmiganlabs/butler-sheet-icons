@@ -75,17 +75,37 @@ export const describeCredentials = (credentials) =>
  *   sign in as. Either way the run is refused. Both platforms refuse it: Qlik Sense Cloud warned
  *   and dropped the values until 6.0.0, because its `--skip-login` predated this check (#1198).
  *
+ * The refusal names the skipping option the way the operator gave it, so that its advice to drop
+ * it is advice they can follow (issue #1283): on QSEoW `--login-method skip` sets `skipLogin` as
+ * well, and a refusal saying "drop --skip-login" to someone who never gave it leaves them stuck.
+ * It also names a `.env` file as a place to look: BSI reads one into the environment, and a value
+ * left in it is the one an operator is least likely to think of.
+ *
  * @param {object} options - Command options. Read, never changed.
  * @param {object} params - Check parameters.
  * @param {LoginCredential[]} params.credentials - The platform's logon credentials.
  * @param {string} params.logPrefix - Log prefix, e.g. `'QSEOW'`.
  * @param {Function} params.ErrorClass - Platform error class to throw.
+ * @param {string[]} [params.skipOptions] - The options that set `skipLogin`, as the operator gave
+ *     them: `['--skip-login']`, Qlik Sense Cloud's only way and the default, or on QSEoW
+ *     `['--login-method skip']`, or both.
+ * @param {string} [params.skipHint] - What a run missing a credential is pointed at, for a browser
+ *     signed in without a login page. `--skip-login` unless given.
  *
  * @returns {void}
  *
  * @throws {Error} An instance of `ErrorClass` naming each offending flag and its variable.
  */
-export const checkLoginCredentials = (options, { credentials, logPrefix, ErrorClass }) => {
+export const checkLoginCredentials = (
+    options,
+    {
+        credentials,
+        logPrefix,
+        ErrorClass,
+        skipOptions = ['--skip-login'],
+        skipHint = '--skip-login',
+    }
+) => {
     if (options.skipLogin !== true) {
         const given = suppliedCredentials(options, credentials);
         const missing = credentials.filter((credential) => !given.includes(credential));
@@ -93,7 +113,7 @@ export const checkLoginCredentials = (options, { credentials, logPrefix, ErrorCl
         if (missing.length > 0) {
             throw new ErrorClass(
                 `${logPrefix}: missing ${describeCredentials(missing)}. These are typed into the ` +
-                    'Qlik Sense login page. Supply them, or use --skip-login if the browser is ' +
+                    `Qlik Sense login page. Supply them, or use ${skipHint} if the browser is ` +
                     'signed in without a login page.'
             );
         }
@@ -107,11 +127,13 @@ export const checkLoginCredentials = (options, { credentials, logPrefix, ErrorCl
         return;
     }
 
+    const skipNamed = skipOptions.join(' and ');
     throw new ErrorClass(
-        `${logPrefix}: --skip-login is set, so nothing is typed into a login page, but ` +
-            `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} set as ` +
-            `well. Remove ${supplied.length === 1 ? 'it' : 'them'} - from the environment as ` +
-            'well as the command line - or drop --skip-login.'
+        `${logPrefix}: ${skipNamed} ${skipOptions.length === 1 ? 'is' : 'are'} set, so nothing ` +
+            `is typed into a login page, but ${describeCredentials(supplied)} ` +
+            `${supplied.length === 1 ? 'is' : 'are'} set as well. Remove ` +
+            `${supplied.length === 1 ? 'it' : 'them'} - from the command line, the environment ` +
+            `and any .env file - or drop ${skipNamed}.`
     );
 };
 
@@ -164,9 +186,15 @@ export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass }) => {
 
     if (options.skipLogin === true && given !== undefined && given !== 'skip') {
         throw new ErrorClass(
-            `${logPrefix}: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${given} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them - from the environment as well as the command line.`
+            `${logPrefix}: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${given} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them, and remove the other from the command line, the environment and any .env file.`
         );
     }
+
+    // Named as the operator gave them, before `skipLogin` below comes to stand for both (#1283).
+    const skipOptions = [
+        ...(options.skipLogin === true ? ['--skip-login'] : []),
+        ...(given === 'skip' ? ['--login-method skip'] : []),
+    ];
 
     const method = options.skipLogin === true ? 'skip' : (given ?? 'form');
     options.loginMethod = method;
@@ -179,6 +207,11 @@ export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass }) => {
             credentials: QSEOW_LOGON_CREDENTIALS,
             logPrefix,
             ErrorClass,
+            skipOptions,
+            // The wording of the "Login skipped" log line (#1266): either option does it. Except
+            // after an explicit --login-method form, which --skip-login would contradict.
+            skipHint:
+                given === 'form' ? '--login-method skip' : '--skip-login or --login-method skip',
         });
         return method;
     }
@@ -193,7 +226,7 @@ export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass }) => {
 
     if (isSupplied(options[pwd.key])) {
         throw new ErrorClass(
-            `${logPrefix}: --login-method session signs the browser in without a password, but ${describeCredentials([pwd])} is set as well. Remove it - from the environment as well as the command line - or use --login-method form.`
+            `${logPrefix}: --login-method session signs the browser in without a password, but ${describeCredentials([pwd])} is set as well. Remove it - from the command line, the environment and any .env file - or use --login-method form.`
         );
     }
 

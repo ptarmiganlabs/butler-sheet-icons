@@ -107,6 +107,13 @@ describe('with --skip-login and credentials as well', () => {
             expect(() => check({ skipLogin: true, logonpwd: 'secret' })).toThrow('environment');
         });
 
+        // The source an operator who set nothing in their shell is least likely to think of.
+        test('names a .env file as a place to look as well (issue #1283)', () => {
+            expect(() => check({ skipLogin: true, logonpwd: 'secret' })).toThrow(
+                'Remove it - from the command line, the environment and any .env file - or drop --skip-login.'
+            );
+        });
+
         test('never prints the password it refused', () => {
             expect(() => check({ skipLogin: true, logonpwd: 'hunter2' })).not.toThrow('hunter2');
         });
@@ -123,7 +130,7 @@ describe('with --skip-login and credentials as well', () => {
 
             expect(() => cloudCheck(options)).toThrow(TestError);
             expect(() => cloudCheck(options)).toThrow(
-                'CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are set as well. Remove them - from the environment as well as the command line - or drop --skip-login.'
+                'CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are set as well. Remove them - from the command line, the environment and any .env file - or drop --skip-login.'
             );
         });
 
@@ -233,7 +240,7 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
 
             expect(error).toBeInstanceOf(TestError);
             expect(error.message).toBe(
-                `QSEOW: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them - from the environment as well as the command line.`
+                `QSEOW: --skip-login (BSI_QSEOW_CST_SKIP_LOGIN) and --login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) are both set, and they ask for different ways to sign in. --skip-login is the same as --login-method skip. Keep one of them, and remove the other from the command line, the environment and any .env file.`
             );
         }
     );
@@ -252,7 +259,7 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
         const error = failure({ loginMethod: 'session', ...ALL_QSEOW });
 
         expect(error.message).toBe(
-            'QSEOW: --login-method session signs the browser in without a password, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or use --login-method form.'
+            'QSEOW: --login-method session signs the browser in without a password, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the command line, the environment and any .env file - or use --login-method form.'
         );
         // The value is never echoed.
         expect(error.message).not.toContain('secret');
@@ -267,6 +274,118 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
                 logonpwd: '',
             })
         ).toBe('session');
+    });
+
+    // Issue #1283: the refusal names the skipping option the operator gave. `--login-method skip`
+    // sets skipLogin as well, and "drop --skip-login" to someone who never gave it is no help.
+    describe('names the skipping option the way it was given (issue #1283)', () => {
+        test('--login-method skip alone is named, and --skip-login is not', () => {
+            const error = failure({ loginMethod: 'skip', logonpwd: 'secret' });
+
+            expect(error).toBeInstanceOf(TestError);
+            expect(error.message).toBe(
+                'QSEOW: --login-method skip is set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the command line, the environment and any .env file - or drop --login-method skip.'
+            );
+            expect(error.message).not.toContain('--skip-login');
+        });
+
+        test('--skip-login alone is named, and --login-method is not', () => {
+            const error = failure({ skipLogin: true, logonuserid: 'goran', logonpwd: 'secret' });
+
+            expect(error.message).toBe(
+                'QSEOW: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are set as well. Remove them - from the command line, the environment and any .env file - or drop --skip-login.'
+            );
+            expect(error.message).not.toContain('--login-method');
+        });
+
+        test('both, when both were given: dropping one alone would still skip the login page', () => {
+            expect(
+                failure({ skipLogin: true, loginMethod: 'skip', logonpwd: 'secret' }).message
+            ).toBe(
+                'QSEOW: --skip-login and --login-method skip are set, so nothing is typed into a login page, but --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is set as well. Remove it - from the command line, the environment and any .env file - or drop --skip-login and --login-method skip.'
+            );
+        });
+
+        // A value padded with spaces, as a hand-edited .env or unit file can give it.
+        test('a --login-method of " skip " is named as --login-method skip', () => {
+            expect(failure({ loginMethod: ' skip ', logonpwd: 'secret' }).message).toContain(
+                'QSEOW: --login-method skip is set,'
+            );
+        });
+
+        test.each(['', '   '])(
+            'a blank credential (%j) with --login-method skip is not a credential',
+            (blank) => {
+                expect(
+                    resolve({
+                        loginMethod: 'skip',
+                        logonuserdir: blank,
+                        logonuserid: blank,
+                        logonpwd: blank,
+                    })
+                ).toBe('skip');
+            }
+        );
+
+        test.each([
+            'hunter2',
+            'pass word with spaces',
+            ' padded ',
+            "it's",
+            '"quoted"',
+            'ACME\\goran',
+            '--skip-login',
+        ])('never prints the value it refused (%j)', (value) => {
+            const error = failure({
+                loginMethod: 'skip',
+                logonuserdir: value,
+                logonuserid: value,
+                logonpwd: value,
+            });
+
+            expect(error.message).toContain(
+                '--logonuserdir (BSI_QSEOW_CST_LOGON_USER_DIR), --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are set as well'
+            );
+            // `--skip-login` as a value would be found in the text for a different reason: the
+            // option is not named in this message at all, so the value cannot be either.
+            expect(error.message).not.toContain(value.trim());
+        });
+
+        test('a run missing a credential is pointed at either option', () => {
+            expect(failure({ logonuserdir: 'ACME', logonuserid: 'goran' }).message).toBe(
+                'QSEOW: missing --logonpwd (BSI_QSEOW_CST_LOGON_PWD). These are typed into the Qlik Sense login page. Supply them, or use --skip-login or --login-method skip if the browser is signed in without a login page.'
+            );
+        });
+
+        // --skip-login with an explicit --login-method form is refused as a contradiction.
+        test('after an explicit --login-method form, only --login-method skip is offered', () => {
+            const message = failure({
+                loginMethod: 'form',
+                logonuserdir: 'ACME',
+                logonuserid: 'goran',
+            }).message;
+
+            expect(message).toContain(
+                'Supply them, or use --login-method skip if the browser is signed in without a login page.'
+            );
+            expect(message).not.toContain('--skip-login');
+        });
+
+        test('Qlik Sense Cloud has only --skip-login, and is pointed at that alone', () => {
+            const error = (() => {
+                try {
+                    check({}, { credentials: CLOUD_LOGON_CREDENTIALS, logPrefix: 'CLOUD' });
+                } catch (err) {
+                    return err;
+                }
+                throw new Error('expected checkLoginCredentials to throw');
+            })();
+
+            expect(error.message).toContain(
+                'Supply them, or use --skip-login if the browser is signed in without a login page.'
+            );
+            expect(error.message).not.toContain('--login-method');
+        });
     });
 
     test('an unknown method from a programmatic caller is refused', () => {

@@ -59,7 +59,7 @@ nothing is captured, nothing is uploaded, and the run exits with code `1`. The l
 options and the environment variables that are set, never their values:
 
 ```text
-error: CLOUD CREATE THUMBNAILS 2: CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are set as well. Remove them - from the environment as well as the command line - or drop --skip-login.
+error: CLOUD CREATE THUMBNAILS 2: CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonuserid (BSI_QSCLOUD_CST_LOGON_USER_ID), --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) are set as well. Remove them - from the command line, the environment and any .env file - or drop --skip-login.
 ```
 
 When only one of the two is set, the message names that one.
@@ -124,5 +124,5 @@ With `--outputformat json`, a run stopped by this check reports `"outcome": "not
 `error.message` is the sentence quoted above:
 
 ```json
-"error": { "message": "CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) is set as well. Remove it - from the environment as well as the command line - or drop --skip-login." }
+"error": { "message": "CLOUD: --skip-login is set, so nothing is typed into a login page, but --logonpwd (BSI_QSCLOUD_CST_LOGON_PWD) is set as well. Remove it - from the command line, the environment and any .env file - or drop --skip-login." }
 ```
