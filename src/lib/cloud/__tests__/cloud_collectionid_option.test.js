@@ -62,6 +62,7 @@ jest.unstable_mockModule('enigma.js', () => ({
 const { logger } = await import('../../../globals.js');
 const { qscloudCreateThumbnails } = await import('../cloud-create-thumbnails.js');
 const { qscloudRemoveSheetIcons } = await import('../cloud-remove-sheet-icons.js');
+const { resolveCloudAppSelection } = await import('../cloud-app-selection.js');
 const { runCommand } = await import('../../commands/run-command.js');
 const { beginJsonRun, resetJsonRun } = await import('../../util/run-report-json.js');
 
@@ -137,6 +138,15 @@ afterEach(() => {
     process.exitCode = exitCodeBefore;
 });
 
+test('the refusal keeps the error it rewords as its cause', async () => {
+    await expect(
+        resolveCloudAppSelection({ Get }, { appid: [], collectionid: 'col-999' })
+    ).rejects.toMatchObject({
+        name: 'CloudError',
+        cause: { message: "Collection 'col-999' does not exist", code: 'COLLECTION_NOT_FOUND' },
+    });
+});
+
 describe.each(EACH_RUN)('%s, %s', (command, _mode, dryRun) => {
     describe.each([
         ['empty', ''],
@@ -169,5 +179,49 @@ describe.each(EACH_RUN)('%s, %s', (command, _mode, dryRun) => {
             expect(errors).not.toContain('does not exist');
             expect(Get).not.toHaveBeenCalledWith('collections');
         });
+    });
+
+    test('a collection that is not on the tenant is refused by naming --collectionid', async () => {
+        const message =
+            "Collection 'col-999' does not exist on the Qlik Sense Cloud tenant. Check the --collectionid option.";
+
+        const { exitCode, report, errors } = await run(command, {
+            dryRun,
+            collectionid: 'col-999',
+            appid: ['app-a'],
+        });
+
+        expect(exitCode).toBe(1);
+        expect(report.outcome).toBe('not-started');
+        expect(report.error).toEqual({ message });
+        expect(report.apps).toEqual([]);
+        // Logged once: the original error is the cause, and is not repeated after the message.
+        expect(errors.endsWith(`: ${message}`)).toBe(true);
+        expect(errors).not.toContain('caused by');
+    });
+
+    // These say nothing about the option, so pointing at it would send the operator the wrong way.
+    test.each([
+        [
+            'fails to answer',
+            async () => {
+                throw Object.assign(new Error('Request failed with status code 502'), {
+                    code: 'ERR_BAD_RESPONSE',
+                });
+            },
+            'Request failed with status code 502',
+        ],
+        [
+            'answers with something other than a list',
+            async () => '<html></html>',
+            'Qlik Sense Cloud returned an unusable response for "collections": expected a list, got string',
+        ],
+    ])('a tenant that %s is reported as itself', async (_case, answer, message) => {
+        Get.mockImplementation(answer);
+
+        const { exitCode, report } = await run(command, { dryRun, collectionid: 'collection-1' });
+
+        expect(exitCode).toBe(1);
+        expect(report.error).toEqual({ message });
     });
 });

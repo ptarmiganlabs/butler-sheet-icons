@@ -132,7 +132,9 @@ export const listApps = async (saasInstance) => {
  *     GUID. `name` falls back to `id` when the API does not supply one.
  *
  * @throws {Error} If the collection does not exist on the tenant. The message includes the
- *     requested collection ID so the caller can report it without re-extracting it.
+ *     requested collection ID so the caller can report it without re-extracting it, and `code` is
+ *     `'COLLECTION_NOT_FOUND'`, so a caller that words this case for its own option can recognise
+ *     it without reading the message.
  * @throws {import('../util/errors.js').CloudError} If the tenant did not answer either request with a list. Distinct from
  *     the above on purpose: "this collection is not here" and "the tenant is not answering
  *     usefully" send the operator to different places.
@@ -143,7 +145,9 @@ export const listAppsByCollection = async (saasInstance, collectionId) => {
     const index = allCollections.map((e) => e.id).indexOf(collectionId);
 
     if (index === -1) {
-        throw new Error(`Collection '${collectionId}' does not exist`);
+        throw Object.assign(new Error(`Collection '${collectionId}' does not exist`), {
+            code: 'COLLECTION_NOT_FOUND',
+        });
     }
 
     const collectionItems = await saasGetList(saasInstance, `collections/${collectionId}/items`);
