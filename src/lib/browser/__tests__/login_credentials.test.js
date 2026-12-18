@@ -3,6 +3,7 @@ import { describe, test, expect } from '@jest/globals';
 import {
     checkLoginCredentials,
     checkQseowLoginMethod,
+    skipLoginWording,
     QSEOW_LOGIN_METHODS,
     describeCredentials,
     suppliedCredentials,
@@ -385,6 +386,74 @@ describe('checkQseowLoginMethod (issue #1259)', () => {
                 'Supply them, or use --skip-login if the browser is signed in without a login page.'
             );
             expect(error.message).not.toContain('--login-method');
+        });
+    });
+
+    // Issue #1289: a sign-in that fails at the first app is explained long after the check above has
+    // set skipLogin for either option, so what was given is kept for those messages.
+    describe('keeps what the operator gave, for the messages of the rest of the run (issue #1289)', () => {
+        test.each([
+            ['--skip-login', { skipLogin: true }, '--skip-login'],
+            ['--login-method skip', { loginMethod: 'skip' }, '--login-method skip'],
+            ['a padded --login-method', { loginMethod: ' skip ' }, '--login-method skip'],
+            [
+                'both',
+                { skipLogin: true, loginMethod: 'skip' },
+                '--skip-login and --login-method skip',
+            ],
+        ])(
+            '%s is named as given, however often the options are checked',
+            (_label, given, named) => {
+                const options = { ...given };
+
+                resolve(options);
+                expect(skipLoginWording(options).skipNamed).toBe(named);
+
+                // The options now have both skipLogin and loginMethod set, whichever was given.
+                resolve(options);
+                expect(skipLoginWording(options).skipNamed).toBe(named);
+            }
+        );
+
+        test.each([
+            ['no sign-in option', {}, '--skip-login or --login-method skip'],
+            ['--skip-login false', { skipLogin: false }, '--skip-login or --login-method skip'],
+            [
+                'a blank --login-method',
+                { loginMethod: '  ' },
+                '--skip-login or --login-method skip',
+            ],
+            // --skip-login next to it is refused as a contradiction.
+            ['an explicit --login-method form', { loginMethod: 'form' }, '--login-method skip'],
+        ])('a run with %s is pointed at %s', (_label, given, hint) => {
+            const options = { ...ALL_QSEOW, ...given };
+
+            resolve(options);
+            resolve(options);
+
+            expect(skipLoginWording(options).skipHint).toBe(hint);
+        });
+
+        test('the record is not listed or printed among the options', () => {
+            const options = { loginMethod: 'skip' };
+
+            resolve(options);
+
+            expect(Object.keys(options).sort()).toEqual(['loginMethod', 'skipLogin']);
+            expect(JSON.parse(JSON.stringify(options))).toEqual({
+                loginMethod: 'skip',
+                skipLogin: true,
+            });
+            // But it goes along with a copy.
+            expect(skipLoginWording({ ...options }).skipNamed).toBe('--login-method skip');
+        });
+
+        test('options nobody checked are worded as --skip-login alone', () => {
+            expect(skipLoginWording({ skipLogin: true })).toEqual({
+                skipOptions: ['--skip-login'],
+                skipNamed: '--skip-login',
+                skipHint: '--skip-login',
+            });
         });
     });
 

@@ -2,6 +2,7 @@ import { logger, sleep } from '../../globals.js';
 import { launchBrowserForApp, closeBrowserQuietly } from '../browser/browser-launch.js';
 import { QseowError } from '../util/errors.js';
 import { formLogin, assertAuthenticated } from '../browser/form-login.js';
+import { skipLoginWording } from '../browser/login-credentials.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
 import { buildQseowLogoutOptions, qseowLogoutQuietly } from './qseow-logout.js';
 import { removeStaleImage } from '../util/image-dir.js';
@@ -100,13 +101,14 @@ export const QSEOW_SESSION_USER_TIMEOUT_MS = 5000;
  *
  * @param {Error} err - The error from `page.goto`.
  * @param {string} appUrl - The URL that was being opened.
- * @param {boolean} skipLogin - Whether `--skip-login` is set.
+ * @param {object} options - Command options; `skipLogin` decides the advice, and the skipping
+ *     options are named the way the operator gave them.
  * @param {string} [sessionCookieName] - With `--login-method session`, the cookie the session was
  *     handed to the browser under.
  *
  * @returns {Error} A `QseowError` explaining it, or `err` itself for any other failure.
  */
-const explainNavigationError = (err, appUrl, skipLogin, sessionCookieName) => {
+const explainNavigationError = (err, appUrl, options, sessionCookieName) => {
     if (!String(err?.message).includes('ERR_INVALID_AUTH_CREDENTIALS')) {
         return err;
     }
@@ -123,9 +125,11 @@ const explainNavigationError = (err, appUrl, skipLogin, sessionCookieName) => {
         );
     }
 
-    if (skipLogin) {
+    const { skipNamed, skipHint } = skipLoginWording(options);
+
+    if (options.skipLogin === true) {
         return new QseowError(
-            `${prefix} With --skip-login the virtual proxy signs the browser in with Windows ` +
+            `${prefix} With ${skipNamed} the virtual proxy signs the browser in with Windows ` +
                 `authentication, as the Windows account running Butler Sheet Icons ` +
                 `(${currentAccount({ withDomain: true })}), and it was refused. Check that this account can open the ` +
                 'app in Qlik Sense, and that it is the account you expect.',
@@ -138,7 +142,7 @@ const explainNavigationError = (err, appUrl, skipLogin, sessionCookieName) => {
             "login form. Qlik Sense decides this from the browser's User-Agent, and a browser on " +
             'Windows matches the default pattern. Use --prefix with a virtual proxy whose Windows ' +
             "authentication pattern does not match (the convention is 'Form'), or, if the Windows " +
-            'account running Butler Sheet Icons can open the app in Qlik Sense, use --skip-login.',
+            `account running Butler Sheet Icons can open the app in Qlik Sense, use ${skipHint}.`,
         { cause: err }
     );
 };
@@ -160,10 +164,24 @@ const explainNavigationError = (err, appUrl, skipLogin, sessionCookieName) => {
  * @param {boolean} context.skipLogin - Whether `--skip-login` is set.
  * @param {boolean} [context.session] - Whether `--login-method session` is set: the browser
  *     carried a session cookie, so a 401 or 403 means the proxy did not accept that session.
+ * @param {string} [context.skipNamed] - The skipping options as the operator gave them, from
+ *     `skipLoginWording`.
+ * @param {string} [context.skipHint] - What a run that did not skip the login page is pointed at,
+ *     from `skipLoginWording`.
  *
  * @returns {string|null} A description of the failure, or null when the page is not an HTTP error.
  */
-export const describeHttpFailure = (response, { appUrl, host, skipLogin, session = false }) => {
+export const describeHttpFailure = (
+    response,
+    {
+        appUrl,
+        host,
+        skipLogin,
+        session = false,
+        skipNamed = '--skip-login',
+        skipHint = '--skip-login',
+    }
+) => {
     if (!response || response.ok()) {
         return null;
     }
@@ -186,13 +204,13 @@ export const describeHttpFailure = (response, { appUrl, host, skipLogin, session
 
     if (status === 401 || status === 403) {
         return skipLogin
-            ? `${facts} With --skip-login the virtual proxy signs the browser in with Windows ` +
+            ? `${facts} With ${skipNamed} the virtual proxy signs the browser in with Windows ` +
                   'authentication, as the Windows account running Butler Sheet Icons ' +
                   `(${currentAccount({ withDomain: true })}), and it was not accepted. Check that ` +
                   'this account can open the app in Qlik Sense, and that it is the account you expect.'
             : `${facts} The virtual proxy refused the browser before showing any login form. If it ` +
                   'uses Windows authentication, use --prefix with a virtual proxy that serves its ' +
-                  'login form, or --skip-login if the Windows account running Butler Sheet Icons ' +
+                  `login form, or ${skipHint} if the Windows account running Butler Sheet Icons ` +
                   'can open the app in Qlik Sense.';
     }
 
@@ -312,7 +330,7 @@ const openWithQpsSession = async (
     try {
         response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
     } catch (err) {
-        throw explainNavigationError(err, appUrl, false, cookieName);
+        throw explainNavigationError(err, appUrl, options, cookieName);
     }
 
     await sleep(options.pagewait * 1000);
@@ -398,6 +416,7 @@ export const openQseowAppOverviewPage = async (
 
     // `skipLogin`, never `skiplogin` - see issue #890.
     const skipLogin = options.skipLogin === true;
+    const { skipNamed, skipHint } = skipLoginWording(options);
 
     if (options.loginMethod === QSEOW_SESSION_LOGIN_METHOD) {
         const qpsSession = await startQpsSessionSignIn(page, options);
@@ -432,7 +451,7 @@ export const openQseowAppOverviewPage = async (
     try {
         response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
     } catch (err) {
-        throw explainNavigationError(err, appUrl, skipLogin);
+        throw explainNavigationError(err, appUrl, options);
     }
 
     await sleep(options.pagewait * 1000);
@@ -442,6 +461,8 @@ export const openQseowAppOverviewPage = async (
         appUrl,
         host: options.host,
         skipLogin,
+        skipNamed,
+        skipHint,
     });
 
     if (skipLogin) {
@@ -450,7 +471,7 @@ export const openQseowAppOverviewPage = async (
         // so the status is checked first: "no form" must not be read as "signed in" when the page
         // is a 401 from the Windows authentication leg.
         if (httpFailure) {
-            throw new QseowError(`QSEOW APP: not signed in with --skip-login: ${httpFailure}`);
+            throw new QseowError(`QSEOW APP: not signed in with ${skipNamed}: ${httpFailure}`);
         }
 
         // If the proxy served its login form instead, BSI would otherwise photograph that form
@@ -460,12 +481,12 @@ export const openQseowAppOverviewPage = async (
             logPrefix: 'QSEOW APP',
             ErrorClass: QseowError,
             logger,
-            situation: 'opening the app with --skip-login',
+            situation: `opening the app with ${skipNamed}`,
             remedy:
                 'The virtual proxy served its login form instead of signing the browser in. Its ' +
                 "Windows authentication pattern does not match this browser's User-Agent, or it " +
                 'is not set up for Windows authentication. Use --prefix with a virtual proxy that ' +
-                'signs Windows users in, or drop --skip-login and supply credentials.',
+                `signs Windows users in, or drop ${skipNamed} and supply credentials.`,
         });
 
         return { page, appUrl, hubUrl, qpsUserPath, loginSkipped: true };
@@ -488,7 +509,7 @@ export const openQseowAppOverviewPage = async (
         pageFailure: httpFailure,
         noFormRemedy:
             'If that page is the app itself, the browser is already signed in - a virtual proxy ' +
-            'using Windows authentication does that - and --skip-login, without --logonuserdir, ' +
+            `using Windows authentication does that - and ${skipHint}, without --logonuserdir, ` +
             '--logonuserid and --logonpwd, is how to run against it.',
     });
 
@@ -596,6 +617,7 @@ export const readQseowBrowserUser = async (options) => {
             : 90000;
     const hubSelectors = getQseowHubSelectors(options.senseVersion) ?? {};
     const skipLogin = options.skipLogin === true;
+    const { skipNamed, skipHint } = skipLoginWording(options);
 
     // An app URL is not wanted here - no app has been chosen to open - so the hub is where the
     // browser signs in; the proxy asks for credentials on the hub exactly as on an app.
@@ -618,13 +640,15 @@ export const readQseowBrowserUser = async (options) => {
         try {
             response = await page.goto(hubUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
         } catch (err) {
-            throw explainNavigationError(err, hubUrl, skipLogin);
+            throw explainNavigationError(err, hubUrl, options);
         }
 
         const httpFailure = describeHttpFailure(response, {
             appUrl: hubUrl,
             host: options.host,
             skipLogin,
+            skipNamed,
+            skipHint,
         });
         if (httpFailure) {
             throw new QseowError(`QSEOW: could not sign in to find the app owner: ${httpFailure}`);
@@ -635,11 +659,11 @@ export const readQseowBrowserUser = async (options) => {
             logPrefix: 'QSEOW',
             ErrorClass: QseowError,
             logger,
-            situation: 'opening the hub with --skip-login, to find out who should own the apps',
+            situation: `opening the hub with ${skipNamed}, to find out who should own the apps`,
             remedy:
                 'The virtual proxy served its login form instead of signing the browser in, so ' +
-                '--skip-login cannot work with it. Use --prefix with a virtual proxy that signs ' +
-                'Windows users in, or drop --skip-login and supply credentials.',
+                `${skipNamed} cannot work with it. Use --prefix with a virtual proxy that signs ` +
+                `Windows users in, or drop ${skipNamed} and supply credentials.`,
         });
 
         const user = await readQseowSessionUserParts(page, qpsUserPath);

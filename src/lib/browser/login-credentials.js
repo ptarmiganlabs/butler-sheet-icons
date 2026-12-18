@@ -62,6 +62,60 @@ export const describeCredentials = (credentials) =>
     credentials.map(({ flag, envVar }) => `${flag} (${envVar})`).join(', ');
 
 /**
+ * Where {@link checkQseowLoginMethod} keeps the sign-in options as the operator gave them, on the
+ * options object. A symbol, because it is not an option: it must not turn up among them in a log,
+ * or wherever the options are listed.
+ */
+const LOGIN_OPTIONS_GIVEN = Symbol('butler-sheet-icons.loginOptionsGiven');
+
+/**
+ * @typedef {object} SkipLoginWording
+ * @property {string[]} skipOptions - The options that skip the login page, as the operator gave
+ *     them.
+ * @property {string} skipNamed - The same, as one phrase: `--skip-login and --login-method skip`.
+ * @property {string} skipHint - What a run that types into the login page is pointed at, for a
+ *     browser signed in without one.
+ */
+
+/**
+ * How a run's messages name the options that skip the login page.
+ *
+ * `options.skipLogin` can't say: on QSEoW `--login-method skip` sets it as well, so by the time a
+ * sign-in fails at the first app, the options alone no longer tell which one the operator gave
+ * (issue #1289). {@link checkQseowLoginMethod} records that on the options, and this reads it.
+ * Without a record, `--skip-login` is named: Qlik Sense Cloud's only way, and the one any other
+ * caller sets.
+ *
+ * @param {object} options - Command options. Read, never changed.
+ *
+ * @returns {SkipLoginWording} The wording.
+ */
+export const skipLoginWording = (options) => {
+    const given = options[LOGIN_OPTIONS_GIVEN];
+
+    const skipOptions = [
+        ...(given?.skipLogin ? ['--skip-login'] : []),
+        ...(given?.loginMethod === 'skip' ? ['--login-method skip'] : []),
+    ];
+    if (skipOptions.length === 0) {
+        skipOptions.push('--skip-login');
+    }
+
+    // The wording of the "Login skipped" log line (#1266): either option does it. Except after an
+    // explicit --login-method form, which --skip-login would contradict.
+    const eitherOption =
+        given?.loginMethod === 'form'
+            ? '--login-method skip'
+            : '--skip-login or --login-method skip';
+
+    return {
+        skipOptions,
+        skipNamed: skipOptions.join(' and '),
+        skipHint: given === undefined ? '--skip-login' : eitherOption,
+    };
+};
+
+/**
  * Checks the logon credentials against `--skip-login`, before the run connects to anything.
  *
  * Commander cannot express "required unless another option is set", so the credentials are not
@@ -86,26 +140,14 @@ export const describeCredentials = (credentials) =>
  * @param {LoginCredential[]} params.credentials - The platform's logon credentials.
  * @param {string} params.logPrefix - Log prefix, e.g. `'QSEOW'`.
  * @param {Function} params.ErrorClass - Platform error class to throw.
- * @param {string[]} [params.skipOptions] - The options that set `skipLogin`, as the operator gave
- *     them: `['--skip-login']`, Qlik Sense Cloud's only way and the default, or on QSEoW
- *     `['--login-method skip']`, or both.
- * @param {string} [params.skipHint] - What a run missing a credential is pointed at, for a browser
- *     signed in without a login page. `--skip-login` unless given.
  *
  * @returns {void}
  *
  * @throws {Error} An instance of `ErrorClass` naming each offending flag and its variable.
  */
-export const checkLoginCredentials = (
-    options,
-    {
-        credentials,
-        logPrefix,
-        ErrorClass,
-        skipOptions = ['--skip-login'],
-        skipHint = '--skip-login',
-    }
-) => {
+export const checkLoginCredentials = (options, { credentials, logPrefix, ErrorClass }) => {
+    const { skipOptions, skipNamed, skipHint } = skipLoginWording(options);
+
     if (options.skipLogin !== true) {
         const given = suppliedCredentials(options, credentials);
         const missing = credentials.filter((credential) => !given.includes(credential));
@@ -127,7 +169,6 @@ export const checkLoginCredentials = (
         return;
     }
 
-    const skipNamed = skipOptions.join(' and ');
     throw new ErrorClass(
         `${logPrefix}: ${skipNamed} ${skipOptions.length === 1 ? 'is' : 'are'} set, so nothing ` +
             `is typed into a login page, but ${describeCredentials(supplied)} ` +
@@ -157,7 +198,8 @@ export const QSEOW_LOGIN_METHODS = Object.freeze(['form', 'skip', 'session']);
  * only one is given, or when `--skip-login` comes with `--login-method skip`; any other pair is
  * an option error, because guessing which one the operator meant would sign in some other way
  * than they expect. The answer is written back to `options`: `loginMethod` always, and
- * `skipLogin: true` for `skip`, which is what everything downstream of the sign-in reads.
+ * `skipLogin: true` for `skip`, which is what everything downstream of the sign-in reads. What the
+ * operator gave is kept on `options` as well, for {@link skipLoginWording}.
  *
  * Then the credentials:
  *
@@ -190,11 +232,12 @@ export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass }) => {
         );
     }
 
-    // Named as the operator gave them, before `skipLogin` below comes to stand for both (#1283).
-    const skipOptions = [
-        ...(options.skipLogin === true ? ['--skip-login'] : []),
-        ...(given === 'skip' ? ['--login-method skip'] : []),
-    ];
+    // Before `skipLogin` below comes to stand for both options (#1283). Only the first time: on a
+    // second call with the same object the options are normalised, and one would read as both.
+    options[LOGIN_OPTIONS_GIVEN] ??= {
+        skipLogin: options.skipLogin === true,
+        loginMethod: given,
+    };
 
     const method = options.skipLogin === true ? 'skip' : (given ?? 'form');
     options.loginMethod = method;
@@ -207,11 +250,6 @@ export const checkQseowLoginMethod = (options, { logPrefix, ErrorClass }) => {
             credentials: QSEOW_LOGON_CREDENTIALS,
             logPrefix,
             ErrorClass,
-            skipOptions,
-            // The wording of the "Login skipped" log line (#1266): either option does it. Except
-            // after an explicit --login-method form, which --skip-login would contradict.
-            skipHint:
-                given === 'form' ? '--login-method skip' : '--skip-login or --login-method skip',
         });
         return method;
     }
