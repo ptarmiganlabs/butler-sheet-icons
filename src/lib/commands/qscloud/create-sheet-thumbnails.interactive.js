@@ -79,7 +79,7 @@ const refusingSuppliedCredentials = (spec) => {
 
             if (supplied.length > 0) {
                 throw new Error(
-                    `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set, on the command line or in the environment, and the run refuses logon credentials alongside --skip-login. Answer no, or remove ${supplied.length === 1 ? 'it' : 'them'} and start again.`
+                    `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set, and the run refuses logon credentials alongside --skip-login. Answer no, or remove ${supplied.length === 1 ? 'it' : 'them'} - from the command line, the environment and any .env file - and start again.`
                 );
             }
         },

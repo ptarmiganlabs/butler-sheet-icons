@@ -126,7 +126,7 @@ const askedAsLoginMethodQuestion = (spec) => {
                     const supplied = suppliedCredentials(ctx.answers, QSEOW_LOGON_CREDENTIALS);
                     if (supplied.length > 0) {
                         throw new Error(
-                            `--login-method skip is set, and ${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set as well, on the command line or in the environment. The run refuses logon credentials when nothing is typed into a login page. Remove ${supplied.length === 1 ? 'it' : 'them'} and start again.`
+                            `--login-method skip is set, and ${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set as well. The run refuses logon credentials when nothing is typed into a login page. Remove ${supplied.length === 1 ? 'it' : 'them'} - from the command line, the environment and any .env file - and start again.`
                         );
                     }
                     return;
@@ -138,7 +138,7 @@ const askedAsLoginMethodQuestion = (spec) => {
 
                 const [, , pwd] = QSEOW_LOGON_CREDENTIALS;
                 throw new Error(
-                    `${describeCredentials([pwd])} is already set, on the command line or in the environment, and the run refuses a password alongside --login-method session. Answer form, or remove it and start again.`
+                    `${describeCredentials([pwd])} is already set, and the run refuses a password alongside --login-method session. Answer form, or remove it - from the command line, the environment and any .env file - and start again.`
                 );
             },
         };
@@ -158,7 +158,7 @@ const askedAsLoginMethodQuestion = (spec) => {
                 const method = ctx.answers.loginMethod;
                 if (ctx.answers.skipLogin === true && isSupplied(method) && method !== 'skip') {
                     throw new Error(
-                        `--login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) is already set, on the command line or in the environment, and the run refuses it alongside --skip-login. Answer no, or remove it and start again.`
+                        `--login-method ${method} (BSI_QSEOW_CST_LOGIN_METHOD) is already set, and the run refuses it alongside --skip-login. Answer no, or remove it - from the command line, the environment and any .env file - and start again.`
                     );
                 }
             },
@@ -269,7 +269,7 @@ export default {
 
                               if (supplied.length > 0) {
                                   throw new Error(
-                                      `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set, on the command line or in the environment, and the run refuses logon credentials alongside --skip-login. Answer no, or remove ${supplied.length === 1 ? 'it' : 'them'} and start again.`
+                                      `${describeCredentials(supplied)} ${supplied.length === 1 ? 'is' : 'are'} already set, and the run refuses logon credentials alongside --skip-login. Answer no, or remove ${supplied.length === 1 ? 'it' : 'them'} - from the command line, the environment and any .env file - and start again.`
                                   );
                               }
                           },

@@ -1229,7 +1229,7 @@ describe('--skip-login in the wizard', () => {
 
         expect(runtime.asked.filter((entry) => entry.key === 'skipLogin')).toHaveLength(2);
         expect(runtime.output()).toContain(
-            '--logonuserdir (BSI_QSEOW_CST_LOGON_USER_DIR), --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are already set'
+            '--logonuserdir (BSI_QSEOW_CST_LOGON_USER_DIR), --logonuserid (BSI_QSEOW_CST_LOGON_USER_ID), --logonpwd (BSI_QSEOW_CST_LOGON_PWD) are already set, and the run refuses logon credentials alongside --skip-login. Answer no, or remove them - from the command line, the environment and any .env file - and start again.'
         );
         expect(runtime.output()).not.toContain('hunter2');
         expect(qseowCreateThumbnails.mock.calls[0][0].skipLogin).toBe(false);
@@ -1302,7 +1302,7 @@ describe('--login-method (issue #1259)', () => {
 
         expect(runtime.asked.filter((entry) => entry.key === 'loginMethod')).toHaveLength(2);
         expect(runtime.output()).toContain(
-            '--logonpwd (BSI_QSEOW_CST_LOGON_PWD) is already set, on the command line or in the environment, and the run refuses a password alongside --login-method session.'
+            '--logonpwd (BSI_QSEOW_CST_LOGON_PWD) is already set, and the run refuses a password alongside --login-method session. Answer form, or remove it - from the command line, the environment and any .env file - and start again.'
         );
         expect(runtime.output()).not.toContain('hunter2');
         expect(qseowCreateThumbnails.mock.calls[0][0].loginMethod).toBe('form');
@@ -1336,7 +1336,7 @@ describe('--login-method (issue #1259)', () => {
         });
 
         expect(runtime.output()).toContain(
-            '--login-method skip is set, and --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is already set as well'
+            '--login-method skip is set, and --logonpwd (BSI_QSEOW_CST_LOGON_PWD) is already set as well. The run refuses logon credentials when nothing is typed into a login page. Remove it - from the command line, the environment and any .env file - and start again.'
         );
         expect(runtime.output()).not.toContain('hunter2');
         expect(qseowCreateThumbnails.mock.calls[0][0].loginMethod).toBe('form');
@@ -1352,7 +1352,7 @@ describe('--login-method (issue #1259)', () => {
 
         expect(runtime.asked.filter((entry) => entry.key === 'skipLogin')).toHaveLength(2);
         expect(runtime.output()).toContain(
-            '--login-method session (BSI_QSEOW_CST_LOGIN_METHOD) is already set, on the command line or in the environment, and the run refuses it alongside --skip-login.'
+            '--login-method session (BSI_QSEOW_CST_LOGIN_METHOD) is already set, and the run refuses it alongside --skip-login. Answer no, or remove it - from the command line, the environment and any .env file - and start again.'
         );
         const asked = runtime.asked.map((entry) => entry.key);
         expect(asked).toContain('logonuserid');
