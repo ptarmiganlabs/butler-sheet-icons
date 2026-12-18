@@ -4,6 +4,7 @@ import { sleep } from '../../globals.js';
 import { CLOUD_SHEET_PART_SELECTORS } from './sheet-parts.js';
 import { sheetWasStillLoading, stillLoadingWarning } from '../util/sheet-loading.js';
 import { fitSheetPartToThumbnailAspect } from '../util/thumbnail-aspect-fit.js';
+import { keepEvidenceOfFailure } from '../util/sheet-failure-evidence.js';
 import { assertNoSenseErrorDialog, waitForSheetPart } from '../util/sense-error-dialog.js';
 import { CloudError } from '../util/errors.js';
 
@@ -39,42 +40,51 @@ export async function takeSheetScreenshot(
     const fileName = `${imgDir}/cloud/${appId}/thumbnail-${iSheetNum}.png`;
     const fileNameShort = `thumbnail-${iSheetNum}.png`;
 
-    await Promise.all([page.goto(sheetUrl, { waitUntil: 'networkidle2', timeout: 90000 })]);
-    await sleep(options.pagewait * 1000);
-
-    // Which part of the sheet to capture. The map is the single source of truth for the values
-    // --includesheetpart accepts - see sheet-parts.js.
-    const selector = CLOUD_SHEET_PART_SELECTORS[options.includesheetpart];
-
-    // Wait for the element we're interested in, or for Qlik Sense to say why it is not coming
-    // (issue #1165).
-    const dialogContext = { insteadOf: 'the sheet', ErrorClass: CloudError, logger };
-    await waitForSheetPart(page, selector, dialogContext);
-
-    // The hub shows thumbnails in a 3:2 box and stretches anything else to fill it (#1246), so
-    // bring the captured element to 3:2 by resizing the browser. Done at most once per page;
-    // later sheets of the app keep the new size. Capture the element it returns, because the
-    // new layout can replace the one found before it.
-    const { element: sheetMainPart } = await fitSheetPartToThumbnailAspect(page, selector, {
-        logger,
+    const evidence = {
+        imagePath: `${imgDir}/cloud/${appId}/sheet-${iSheetNum}-failed.png`,
+        iSheetNum,
         logPrefix: 'CLOUD APP',
-        sheetPart: options.includesheetpart,
+        logger,
+    };
+
+    await keepEvidenceOfFailure(page, evidence, async () => {
+        await Promise.all([page.goto(sheetUrl, { waitUntil: 'networkidle2', timeout: 90000 })]);
+        await sleep(options.pagewait * 1000);
+
+        // Which part of the sheet to capture. The map is the single source of truth for the values
+        // --includesheetpart accepts - see sheet-parts.js.
+        const selector = CLOUD_SHEET_PART_SELECTORS[options.includesheetpart];
+
+        // Wait for the element we're interested in, or for Qlik Sense to say why it is not coming
+        // (issue #1165).
+        const dialogContext = { insteadOf: 'the sheet', ErrorClass: CloudError, logger };
+        await waitForSheetPart(page, selector, dialogContext);
+
+        // The hub shows thumbnails in a 3:2 box and stretches anything else to fill it (#1246), so
+        // bring the captured element to 3:2 by resizing the browser. Done at most once per page;
+        // later sheets of the app keep the new size. Capture the element it returns, because the
+        // new layout can replace the one found before it.
+        const { element: sheetMainPart } = await fitSheetPartToThumbnailAspect(page, selector, {
+            logger,
+            logPrefix: 'CLOUD APP',
+            sheetPart: options.includesheetpart,
+        });
+
+        // Checked before the shutter rather than after: the two are milliseconds apart, and of the
+        // two ways to be wrong, a spurious warning is far cheaper than staying silent about a
+        // thumbnail that shows the loading screen.
+        if (await sheetWasStillLoading(page, logger)) {
+            logger.warn(
+                stillLoadingWarning('CLOUD APP', iSheetNum, sheet?.qMeta?.title, options.pagewait)
+            );
+        }
+
+        await sheetMainPart.screenshot({ path: fileName });
+
+        // And once more after the shutter: a dialog that arrived while the browser was being resized is
+        // in the picture. Throwing keeps the image out of the upload, and the sheet keeps its icon.
+        await assertNoSenseErrorDialog(page, dialogContext);
     });
-
-    // Checked before the shutter rather than after: the two are milliseconds apart, and of the
-    // two ways to be wrong, a spurious warning is far cheaper than staying silent about a
-    // thumbnail that shows the loading screen.
-    if (await sheetWasStillLoading(page, logger)) {
-        logger.warn(
-            stillLoadingWarning('CLOUD APP', iSheetNum, sheet?.qMeta?.title, options.pagewait)
-        );
-    }
-
-    await sheetMainPart.screenshot({ path: fileName });
-
-    // And once more after the shutter: a dialog that arrived while the browser was being resized is
-    // in the picture. Throwing keeps the image out of the upload, and the sheet keeps its icon.
-    await assertNoSenseErrorDialog(page, dialogContext);
 
     logger.verbose(`Saved image: ${fileName}`);
 

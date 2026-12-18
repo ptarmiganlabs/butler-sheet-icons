@@ -43,6 +43,20 @@ A picture of the error is never uploaded. The exit code is `1` or `2`, as descri
 
 If the error appears only when Butler Sheet Icons signs in again for `overview-after.png`, the run logs a warning and does not fail, because the thumbnails are already in place.
 
+## When a sheet fails for any other reason
+
+Butler Sheet Icons now keeps what the browser was showing at that moment, for every sheet that could not be captured:
+
+```
+warn: QSEOW APP: When sheet 3 failed, the browser was on https://sense.example.com/sense/app/<app id>/sheet/<sheet id> (title "Qlik Analyze"). Saved a picture of it: ./img/qseow/<app id>/sheet-3-failed.png
+```
+
+Open `sheet-<number>-failed.png` in the app's image directory to see the page. It helps most with a failure that does not come back when you run the command again.
+
+- The picture shows the whole browser window, so it can contain data from the app. If you blur sheets with `--blur-sheet-*`, note that this picture is **not** blurred. It stays on the computer running Butler Sheet Icons and is never uploaded to Qlik Sense.
+- The next run that reaches the same sheet removes the old picture, so a picture always belongs to the latest attempt.
+- The address is logged without its query string, which can hold sign-in details.
+
 ## What to do about each message
 
 | Message | What to check |

@@ -10,6 +10,7 @@ jest.unstable_mockModule('jimp', () => ({
 
 jest.unstable_mockModule('../../../globals.js', () => ({
     sleep: jest.fn().mockResolvedValue(undefined),
+    logger: { debug: jest.fn(), verbose: jest.fn(), info: jest.fn(), warn: jest.fn() },
 }));
 
 const { sleep } = await import('../../../globals.js');
@@ -326,5 +327,36 @@ describe('when Qlik Sense shows its error dialog', () => {
 
         await expect(capture(page)).rejects.toThrow('Access is denied.');
         expect(page.elementHandle.screenshot).toHaveBeenCalledTimes(1);
+    });
+});
+
+// A failed capture used to leave nothing behind but the name of a selector.
+describe('what is kept when a sheet cannot be captured', () => {
+    test('a picture of the page, its address without the query, and its title', async () => {
+        const page = createPage();
+        page.waitForSelector.mockRejectedValue(new Error('waiting failed'));
+        page.url = () => 'https://sense.example.com/sense/app/x?qlikTicket=secret#state';
+        page.title = jest.fn().mockResolvedValue('Qlik Analyze');
+        page.screenshot = jest.fn().mockResolvedValue(undefined);
+
+        await expect(capture(page)).rejects.toThrow('waiting failed');
+
+        const path = `${IMG_DIR}/qseow/${APP_ID}/sheet-1-failed.png`;
+        expect(page.screenshot).toHaveBeenCalledWith({ path });
+        const warnings = mockLogger.warn.mock.calls.map(([line]) => line).join('\n');
+        expect(warnings).toContain(
+            'on https://sense.example.com/sense/app/x (title "Qlik Analyze")'
+        );
+        expect(warnings).toContain(path);
+        expect(warnings).not.toContain('secret');
+    });
+
+    test('nothing when the sheet was captured', async () => {
+        const page = createPage();
+        page.screenshot = jest.fn();
+
+        await capture(page);
+
+        expect(page.screenshot).not.toHaveBeenCalled();
     });
 });
