@@ -388,6 +388,25 @@ describe('process-cloud-app.js — puppeteer launch and click options', () => {
         );
     });
 
+    test('fails the app with what Qlik Sense said, before any sheet (#1165)', async () => {
+        const browser = setupHappyPath();
+        browser._page.evaluate.mockImplementation(async (_fn, arg) =>
+            String(arg).includes('alert-dialog-content')
+                ? ['An error occurred', 'Access is denied.']
+                : false
+        );
+
+        await expect(
+            processCloudApp('test-app-id', defaultSaasInstance, defaultOptions)
+        ).rejects.toThrow(
+            'Qlik Sense showed an error message instead of the app: "An error occurred: Access is denied."'
+        );
+
+        const opened = browser._page.goto.mock.calls.map((call) => String(call[0]));
+        expect(opened.filter((url) => url.includes('/sheet/'))).toEqual([]);
+        expect(browser.close).toHaveBeenCalled();
+    });
+
     test('passes button: "left", delay: 10 to page.click (no clickCount in v25 shape)', async () => {
         const browser = setupHappyPath();
 

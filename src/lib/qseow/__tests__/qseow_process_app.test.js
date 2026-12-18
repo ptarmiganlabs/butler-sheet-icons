@@ -1191,6 +1191,30 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
         });
     });
 
+    // Issue #1165. An app Qlik Sense will not open showed its error on the overview already,
+    // and the run still spent the full page timeout on every sheet - or uploaded the error.
+    describe('an app Qlik Sense refuses to open (#1165)', () => {
+        test('fails with what Qlik Sense said, before any sheet, and still logs out', async () => {
+            const browser = setupHappyPath();
+            browser._page.evaluate.mockImplementation(async (_fn, arg) =>
+                String(arg).includes('alert-dialog-content')
+                    ? ['An error occurred', 'Access is denied.']
+                    : false
+            );
+
+            await expect(qseowProcessApp('test-app-id', defaultOptions)).rejects.toThrow(
+                'Qlik Sense showed an error message instead of the app: "An error occurred: Access is denied."'
+            );
+
+            const opened = browser._page.goto.mock.calls.map((call) => String(call[0]));
+            expect(opened.filter((url) => url.includes('/sheet/'))).toEqual([]);
+            expect(browser._page.screenshot).toHaveBeenCalledWith({
+                path: './img/qseow/test-app-id/overview-before.png',
+            });
+            expect(browser.close).toHaveBeenCalled();
+        });
+    });
+
     // Issue #735. The after-capture is the only part of a run that opens a second browser
     // session, and it does so after the thumbnails are already uploaded and assigned - which
     // is precisely why it must never be able to fail the run.
@@ -1302,6 +1326,25 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
 
             expect(puppeteer.launch).toHaveBeenCalledTimes(1);
             expect(shotPaths(browser)).not.toContain('./img/qseow/test-app-id/overview-after.png');
+        });
+
+        test('keeps no after-image, and the run succeeds, when Qlik Sense shows an error (#1165)', async () => {
+            const browser = setupHappyPath();
+            browser._page.evaluate.mockImplementation(async (_fn, arg) =>
+                String(arg).includes('alert-dialog-content') &&
+                puppeteer.launch.mock.calls.length > 1
+                    ? ['An error occurred', 'Too many sessions.']
+                    : false
+            );
+
+            await qseowProcessApp('test-app-id', {
+                ...defaultOptions,
+                captureOverviewAfter: true,
+            });
+
+            expect(shotPaths(browser)).not.toContain('./img/qseow/test-app-id/overview-after.png');
+            const warnings = logger.warn.mock.calls.map((call) => String(call[0])).join('\n');
+            expect(warnings).toContain('An error occurred: Too many sessions.');
         });
 
         test('clears a stale after-image before attempting the capture', async () => {

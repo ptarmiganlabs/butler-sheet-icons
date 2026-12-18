@@ -4,6 +4,8 @@ import { sleep } from '../../globals.js';
 import { CLOUD_SHEET_PART_SELECTORS } from './sheet-parts.js';
 import { sheetWasStillLoading, stillLoadingWarning } from '../util/sheet-loading.js';
 import { fitSheetPartToThumbnailAspect } from '../util/thumbnail-aspect-fit.js';
+import { assertNoSenseErrorDialog, waitForSheetPart } from '../util/sense-error-dialog.js';
+import { CloudError } from '../util/errors.js';
 
 /**
  * Takes a screenshot of a sheet and creates a blurred version.
@@ -18,6 +20,8 @@ import { fitSheetPartToThumbnailAspect } from '../util/thumbnail-aspect-fit.js';
  * @param {object} logger - Logger instance.
  *
  * @returns {Promise<{ sheetPos: number, fileNameShort: string, blurred: boolean, fileNameShortBlurred: string }>} Created file information.
+ *
+ * @throws {CloudError} When Qlik Sense shows its error dialog instead of the sheet.
  */
 export async function takeSheetScreenshot(
     page,
@@ -32,16 +36,20 @@ export async function takeSheetScreenshot(
     const sheetUrl = `${appUrl}/sheet/${sheet.qInfo.qId}/state/analysis`;
     logger.debug(`Sheet URL: ${sheetUrl}`);
 
+    const fileName = `${imgDir}/cloud/${appId}/thumbnail-${iSheetNum}.png`;
+    const fileNameShort = `thumbnail-${iSheetNum}.png`;
+
     await Promise.all([page.goto(sheetUrl, { waitUntil: 'networkidle2', timeout: 90000 })]);
     await sleep(options.pagewait * 1000);
 
-    const fileName = `${imgDir}/cloud/${appId}/thumbnail-${iSheetNum}.png`;
-    const fileNameShort = `thumbnail-${iSheetNum}.png`;
     // Which part of the sheet to capture. The map is the single source of truth for the values
     // --includesheetpart accepts - see sheet-parts.js.
     const selector = CLOUD_SHEET_PART_SELECTORS[options.includesheetpart];
 
-    await page.waitForSelector(selector);
+    // Wait for the element we're interested in, or for Qlik Sense to say why it is not coming
+    // (issue #1165).
+    const dialogContext = { insteadOf: 'the sheet', ErrorClass: CloudError, logger };
+    await waitForSheetPart(page, selector, dialogContext);
 
     // The hub shows thumbnails in a 3:2 box and stretches anything else to fill it (#1246), so
     // bring the captured element to 3:2 by resizing the browser. Done at most once per page;
@@ -63,6 +71,10 @@ export async function takeSheetScreenshot(
     }
 
     await sheetMainPart.screenshot({ path: fileName });
+
+    // And once more after the shutter: a dialog that arrived while the browser was being resized is
+    // in the picture. Throwing keeps the image out of the upload, and the sheet keeps its icon.
+    await assertNoSenseErrorDialog(page, dialogContext);
 
     logger.verbose(`Saved image: ${fileName}`);
 

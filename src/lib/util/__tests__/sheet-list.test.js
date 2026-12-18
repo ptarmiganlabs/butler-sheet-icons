@@ -451,6 +451,72 @@ describe('runOverSheets — a lost engine session', () => {
     });
 });
 
+describe('runOverSheets — Qlik Sense refuses to show the sheets (issue #1165)', () => {
+    const CTX = {
+        logPrefix: 'TEST PREFIX',
+        appId: 'app-1',
+        action: 'update',
+        ErrorClass: class TestError extends Error {},
+    };
+    const sheets = ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+        qInfo: { qId: id },
+        qMeta: { title: `Sheet ${id}` },
+    }));
+    const refused = (text) =>
+        Object.assign(new Error(`Qlik Sense showed "${text}"`), { senseErrorDialog: text });
+    const run = async (outcomes) => {
+        const worker = jest.fn(async (_s, n) => {
+            const outcome = outcomes[n - 1];
+            if (outcome instanceof Error) throw outcome;
+            return outcome;
+        });
+        return { worker, result: await runOverSheets(sheets, CTX, worker) };
+    };
+
+    test('stops after two sheets refused with the same words', async () => {
+        const again = refused('Access is denied.');
+        const { worker, result } = await run([refused('Access is denied.'), again]);
+
+        expect(worker).toHaveBeenCalledTimes(2);
+        expect(result.failed).toBe(2);
+        expect(errorLog()).toContain('abandoning the remaining sheets');
+        // The reason, not a sheet count: this is the app failing, not some of its sheets.
+        expect(() => result.assertAllProcessed()).toThrow(again);
+        expect(again.sheetsFailed).toBeUndefined();
+    });
+
+    test('a skipped sheet in between does not hide it', async () => {
+        const { worker } = await run([refused('No.'), SHEET_SKIPPED, refused('No.')]);
+
+        expect(worker).toHaveBeenCalledTimes(3);
+    });
+
+    test('goes on when only one sheet is refused', async () => {
+        const { worker, result } = await run([
+            undefined,
+            refused('No.'),
+            undefined,
+            refused('No.'),
+        ]);
+
+        expect(worker).toHaveBeenCalledTimes(5);
+        expect(result).toMatchObject({ failed: 2, changed: 3 });
+    });
+
+    test('goes on when the words differ', async () => {
+        const { worker } = await run([refused('One.'), refused('Two.')]);
+
+        expect(worker).toHaveBeenCalledTimes(5);
+    });
+
+    test('text that reads like a lost connection is not reported as one', async () => {
+        const { worker } = await run([refused('Connection closed')]);
+
+        expect(worker).toHaveBeenCalledTimes(5);
+        expect(errorLog()).not.toContain('Lost the engine session');
+    });
+});
+
 describe('runOverSheets — requireAttempt', () => {
     const base = {
         logPrefix: 'TEST PREFIX',

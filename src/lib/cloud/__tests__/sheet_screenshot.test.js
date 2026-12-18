@@ -389,3 +389,31 @@ describe('takeSheetScreenshot keeps the thumbnail 3:2 (#1246)', () => {
         expect(page.setViewport).not.toHaveBeenCalled();
     });
 });
+
+// Issue #1165: the error dialog used to be waited out, or photographed and uploaded.
+describe('when Qlik Sense shows its error dialog', () => {
+    const DIALOG = ['An error occurred', 'Access is denied.'];
+    const isDialogCheck = (arg) => String(arg).includes('alert-dialog-content');
+
+    test('fails the sheet with what Qlik Sense said, and takes no picture', async () => {
+        const page = createPage();
+        page.evaluate.mockImplementation(async (_fn, arg) => (isDialogCheck(arg) ? DIALOG : false));
+
+        const err = await run(page).catch((e) => e);
+
+        expect(err.name).toBe('CloudError');
+        expect(err.message).toContain('"An error occurred: Access is denied."');
+        expect(page.elementHandle.screenshot).not.toHaveBeenCalled();
+    });
+
+    test('fails the sheet when the dialog arrived just before the picture was taken', async () => {
+        const page = createPage();
+        page.evaluate.mockImplementation(async (_fn, arg) => {
+            if (!isDialogCheck(arg)) return false;
+            return page.elementHandle.screenshot.mock.calls.length > 0 ? DIALOG : null;
+        });
+
+        await expect(run(page)).rejects.toThrow('Access is denied.');
+        expect(page.elementHandle.screenshot).toHaveBeenCalledTimes(1);
+    });
+});

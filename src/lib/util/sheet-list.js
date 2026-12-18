@@ -313,6 +313,7 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
     let skipped = 0;
     let iSheetNum = 1;
     let sessionFailure;
+    let previousDialog;
     let interrupted = false;
 
     for (const sheet of sheets) {
@@ -337,6 +338,7 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
             } else {
                 attempted += 1;
                 changed += 1;
+                previousDialog = undefined;
             }
         } catch (err) {
             // A sheet that threw was attempted, whatever it was about to return.
@@ -356,7 +358,23 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
                 break;
             }
 
-            if (isSessionLevelFailure(err)) {
+            // Qlik Sense showed its error dialog instead of the sheet. Once can be about that
+            // sheet; the same words for two sheets running is Qlik Sense refusing the app, and
+            // every sheet after them would cost another page load to hear it again (issue
+            // #1165). Compared rather than interpreted, so it holds in any language. Asked
+            // before `isSessionLevelFailure`, which reads messages, and this one quotes a page.
+            const dialog = err?.senseErrorDialog;
+            if (dialog !== undefined && dialog === previousDialog) {
+                failed += 1;
+                sessionFailure = err;
+                logger.error(
+                    `${logPrefix}: Failed to ${action} sheet ${iSheetNum} ('${sheet?.qMeta?.title}', ID ${sheet?.qInfo?.qId}) in app ${appId} for the same reason as the sheet before it, abandoning the remaining sheets: ${err.message}`
+                );
+                break;
+            }
+            previousDialog = dialog;
+
+            if (dialog === undefined && isSessionLevelFailure(err)) {
                 // Not this sheet's fault, and every sheet after it would fail identically.
                 sessionFailure = err;
                 logger.error(

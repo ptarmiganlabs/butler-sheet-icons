@@ -1,5 +1,6 @@
 import { logger, sleep } from '../../globals.js';
 import { launchBrowserForApp, closeBrowserQuietly } from '../browser/browser-launch.js';
+import { assertNoSenseErrorDialog } from '../util/sense-error-dialog.js';
 import { QseowError } from '../util/errors.js';
 import { formLogin, assertAuthenticated } from '../browser/form-login.js';
 import { skipLoginWording } from '../browser/login-credentials.js';
@@ -571,6 +572,13 @@ export const captureQseowOverviewAfter = async (
         signedInPage = page;
         signedInHubUrl = opened.hubUrl;
         qpsSession = opened.qpsSession;
+
+        // Before the screenshot: a picture of an error is not the app's overview (issue #1165).
+        await assertNoSenseErrorDialog(page, {
+            insteadOf: 'the app',
+            ErrorClass: QseowError,
+            logger,
+        });
 
         await page.screenshot({ path: imagePath });
     } finally {
