@@ -3,6 +3,7 @@ import { BSI_SECRET_KEYS } from '../util/redact-secrets.js';
 import { HIDDEN } from './render-command-line.js';
 import { emissionsFor } from './to-cli-options.js';
 import { tableBorderName } from './symbols.js';
+import { tableCell } from '../util/table-cell.js';
 
 const SECRET_KEYS = new Set(BSI_SECRET_KEYS.map((key) => key.toLowerCase()));
 
@@ -72,7 +73,10 @@ export const formatReviewTable = (specs, answers, { env } = {}) => {
             continue;
         }
 
-        rows.push([spec.option.long.replace(/^--/, ''), cellFor(spec, answers[spec.key])]);
+        rows.push([
+            spec.option.long.replace(/^--/, ''),
+            tableCell(cellFor(spec, answers[spec.key])),
+        ]);
     }
 
     if (rows.length === 0) {

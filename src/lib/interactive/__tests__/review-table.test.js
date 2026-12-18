@@ -53,6 +53,11 @@ describe('formatReviewTable', () => {
         expect(out).toContain('./shots');
     });
 
+    test('draws an answer with a tab in it, as a space', () => {
+        // Issue #1293: the mode stopped here, after the last question had been answered.
+        expect(render({ tenanturl: 't', imagedir: './my\tshots' })).toContain('./my shots');
+    });
+
     test('never prints a credential', () => {
         expect(render({ tenanturl: 't', apikey: 'super-secret-key' })).not.toContain(
             'super-secret-key'

@@ -5,6 +5,7 @@ import QlikSaas from './cloud-repo.js';
 import { qscloudTestConnection } from './cloud-test-connection.js';
 import { listCollections } from './cloud-apps.js';
 import { logError } from '../util/log-error.js';
+import { tableCell } from '../util/table-cell.js';
 
 /**
  * Lists all available collections in the Qlik Sense Cloud tenant.
@@ -95,7 +96,7 @@ export const qscloudListCollections = async (options) => {
             ]);
 
             allCollections.forEach((collection) => {
-                collectionsTable.push([
+                const row = [
                     collection.name,
                     collection.description === undefined ? '' : collection.description,
                     collection.id,
@@ -103,7 +104,8 @@ export const qscloudListCollections = async (options) => {
                     collection.itemCount,
                     collection.createdAt,
                     collection.updatedAt,
-                ]);
+                ];
+                collectionsTable.push(row.map(tableCell));
             });
 
             logger.info(`Collections:\n${table(collectionsTable, tableConfig)}`);
