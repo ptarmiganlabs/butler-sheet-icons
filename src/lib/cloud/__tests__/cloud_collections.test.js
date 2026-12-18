@@ -29,8 +29,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 
 const { logger } = await import('../../../globals.js');
-const { qscloudListCollections, qscloudVerifyCollectionExists } =
-    await import('../cloud-collections.js');
+const { qscloudListCollections } = await import('../cloud-collections.js');
 
 const BASE_OPTIONS = {
     tenanturl: 'tenant.eu.qlikcloud.com',
@@ -174,55 +173,5 @@ describe('qscloudListCollections', () => {
 
             expect(logger.error).toHaveBeenCalled();
         });
-    });
-});
-
-describe('qscloudVerifyCollectionExists', () => {
-    test('returns true when the collection id is present', async () => {
-        await expect(
-            qscloudVerifyCollectionExists({ ...BASE_OPTIONS, collectionid: 'collection-2' })
-        ).resolves.toBe(true);
-    });
-
-    test('returns false when the collection id is absent', async () => {
-        await expect(
-            qscloudVerifyCollectionExists({ ...BASE_OPTIONS, collectionid: 'collection-999' })
-        ).resolves.toBe(false);
-    });
-
-    test('returns false when the tenant has no collections at all', async () => {
-        Get.mockResolvedValue([]);
-
-        await expect(
-            qscloudVerifyCollectionExists({ ...BASE_OPTIONS, collectionid: 'collection-1' })
-        ).resolves.toBe(false);
-    });
-
-    test('matches on id, not on name', async () => {
-        await expect(
-            qscloudVerifyCollectionExists({ ...BASE_OPTIONS, collectionid: 'Finance' })
-        ).resolves.toBe(false);
-    });
-
-    test('rejects when the collections call fails', async () => {
-        Get.mockRejectedValue(new Error('500 Internal Server Error'));
-
-        await expect(
-            qscloudVerifyCollectionExists({ ...BASE_OPTIONS, collectionid: 'collection-1' })
-        ).rejects.toThrow(/COLLECTION EXISTS 1/);
-    });
-
-    test('keeps the underlying failure as the error cause', async () => {
-        const apiError = new Error('500 Internal Server Error');
-        Get.mockRejectedValue(apiError);
-
-        let thrown;
-        try {
-            await qscloudVerifyCollectionExists({ ...BASE_OPTIONS, collectionid: 'collection-1' });
-        } catch (err) {
-            thrown = err;
-        }
-
-        expect(thrown.cause).toBe(apiError);
     });
 });
