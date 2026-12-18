@@ -1,5 +1,20 @@
 # Changelog
 
+## [6.0.1](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.0.0...butler-sheet-icons-v6.0.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* keep a picture of the page when a sheet cannot be captured ([994337b](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/994337b05b8f2f7341537d499df0996118e6762b))
+* list collections whose name or description contains a tab ([c7f7bfd](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/c7f7bfdb172dc947e6ed1c7c6640bc4b0446769f)), closes [#1293](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1293)
+* report Qlik Sense's own error when it refuses to open an app ([3554864](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/3554864eba152e9e18d14f150bd1923f7806da7b)), closes [#1165](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1165)
+
+
+### Documentation
+
+* archive the 13 drafts published for 6.0.0 ([271dce1](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/271dce1af53fa2e83319048903f6874e2e8cff2f))
+* name both Qlik Sense versions the error dialog was confirmed on ([ce1705f](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ce1705f0a8458c65faa6cede53eb88c6a4cb0234))
+
 ## [6.0.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v5.6.0...butler-sheet-icons-v6.0.0) (2026-12-18)
 
 
