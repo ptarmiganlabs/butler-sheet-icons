@@ -181,6 +181,17 @@ describe('listAppsByCollection', () => {
             expect(Get).toHaveBeenCalledWith('collections');
         });
 
+        test('matches on id, not on name', async () => {
+            Get.mockResolvedValue([{ id: COLLECTION_ID, name: 'Finance' }]);
+
+            await expect(listAppsByCollection(saasInstance, 'Finance')).rejects.toThrow(
+                "Collection 'Finance' does not exist"
+            );
+
+            expect(Get).toHaveBeenCalledTimes(1);
+            expect(Get).toHaveBeenCalledWith('collections');
+        });
+
         test('throws when the tenant has no collections at all', async () => {
             Get.mockResolvedValue([]);
 
