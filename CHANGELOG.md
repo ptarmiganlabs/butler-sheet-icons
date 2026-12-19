@@ -1,5 +1,19 @@
 # Changelog
 
+## [6.0.2](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.0.1...butler-sheet-icons-v6.0.2) (2026-12-19)
+
+
+### Miscellaneous
+
+* **deps-dev:** update cross-spawn to 7.1.2 ([013edca](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/013edca6ed694d344df1bcab1a2eac48bad9974a))
+* **deps:** bump the actions group across 1 directory with 15 updates ([758fb20](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/758fb200ae912711ce57a24b2cca875ff74c6d1d))
+* **deps:** update jimp to 1.7.0 and zod to 4.6.7 ([b46c5f9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b46c5f94bddc7458002edbdd39a7185e8e4d01b6))
+
+
+### Documentation
+
+* archive the two drafts published for 6.0.1 ([d68bd1a](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/d68bd1a403e59b060569a08df7e3efd37a1a5f5e))
+
 ## [6.0.1](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.0.0...butler-sheet-icons-v6.0.1) (2026-12-18)
 
 
