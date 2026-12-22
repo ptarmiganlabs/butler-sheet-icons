@@ -27,8 +27,26 @@
 /**
  * Message fragments produced by closing the browser out from under a page.
  *
- * Puppeteer rejects every pending protocol call when its connection goes, and
- * these are the wordings it uses. Lower-cased before matching.
+ * Which wording a run sees depends on what it was waiting for, so there are two
+ * groups. Lower-cased before matching.
+ *
+ * The first is a protocol call in flight - a click, a screenshot, an
+ * `evaluate`. Puppeteer rejects every one of those when its connection goes.
+ *
+ * The second is everything that waits for a page rather than for an answer.
+ * `goto` and `waitForNavigation` are not one protocol call, and their errors
+ * say nothing about the connection, so an app stopped while its page was
+ * loading - opening the app, signing in, moving to the next sheet - was
+ * reported as failed (issue #1304). Measured by closing a real Chrome under
+ * each kind of wait: a page still loading, or a sign-in just submitted, gives
+ * "Navigating frame was detached"; a server that has not answered yet gives
+ * that or `net::ERR_ABORTED`, depending on the Chrome build; a wait for a
+ * selector can give "frame got detached"; and anything asked of the page once
+ * it is gone gives "Attempted to use detached Frame".
+ *
+ * `net::ERR_ABORTED` is Chrome's code for a navigation that was called off. A
+ * server that refuses, resets or drops the connection has codes of its own, and
+ * those stay failures.
  */
 const ABORT_MESSAGE_FRAGMENTS = [
     'target closed',
@@ -37,7 +55,23 @@ const ABORT_MESSAGE_FRAGMENTS = [
     'browser has disconnected',
     'connection closed',
     'the operation was aborted',
+
+    'frame was detached',
+    'frame got detached',
+    'frame detached',
+    'detached frame',
+    'net::err_aborted',
 ];
+
+/**
+ * What Puppeteer says when the page's script context went with the page.
+ *
+ * Only as the end of the message. The same words followed by "most likely
+ * because of a navigation" mean the page moved on by itself - a session that
+ * expired and was sent back to the login form, say - which is a failure in its
+ * own right, and never what closing the browser produced.
+ */
+const CONTEXT_GONE_WITH_PAGE = /execution context was destroyed\.?$/;
 
 /**
  * Reports whether an error is one the shutdown itself produced.
@@ -56,7 +90,10 @@ export const isAbortArtifact = (err) => {
 
     const message = typeof err?.message === 'string' ? err.message.toLowerCase() : '';
 
-    if (ABORT_MESSAGE_FRAGMENTS.some((fragment) => message.includes(fragment))) {
+    if (
+        ABORT_MESSAGE_FRAGMENTS.some((fragment) => message.includes(fragment)) ||
+        CONTEXT_GONE_WITH_PAGE.test(message)
+    ) {
         return true;
     }
 
