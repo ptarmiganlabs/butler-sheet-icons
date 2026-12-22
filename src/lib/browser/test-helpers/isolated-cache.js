@@ -33,8 +33,16 @@ export const makeIsolatedCacheDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 
  * `force` keeps this from throwing when a test failed before anything was
  * installed, so cleanup never masks the real failure.
  *
+ * The retries are for Windows, which can keep the files of a browser that has
+ * just been closed locked for a moment, and refuses to delete them until then.
+ * They wait 200 ms longer each time, 3 seconds in all, and give up before
+ * Jest's 5 second limit for an `afterAll`. The synchronous call is deliberate:
+ * `fs.promises.rm` retries at every folder level, so one file that stays locked
+ * deep inside a browser would keep it busy for minutes.
+ *
  * @param {string} dir - The directory to remove.
  *
  * @returns {void}
  */
-export const removeIsolatedCacheDir = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+export const removeIsolatedCacheDir = (dir) =>
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
