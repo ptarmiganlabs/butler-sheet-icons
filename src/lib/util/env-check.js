@@ -8,9 +8,8 @@ import { hostOptionParser } from './host-option.js';
  * @typedef {object} CheckEnvConfig
  * @property {string[]} [mandatory] - Var names that must be set and non-empty (after `.trim()`).
  * @property {string[][]} [xor] - Each inner group is a list of var names where at least one must be set.
- * @property {string[]} [secret] - Var names rendered with `formatSecret` (redacted; raw value never logged).
+ * @property {string[]} [secret] - Var names rendered with `formatSecret`, which shows nothing of the value.
  * @property {string[]} [informational] - Var names rendered with `describePlain`; never cause failure.
- * @property {boolean} [diagnostic] - When true, includes raw byte diagnostic in secret output.
  */
 
 /**
@@ -23,7 +22,6 @@ import { hostOptionParser } from './host-option.js';
 /**
  * @typedef {object} AssertEnvOptions
  * @property {string} [label] - Label prepended to the thrown error message.
- * @property {boolean} [diagnostic] - When true, enables raw byte diagnostic for secret output.
  */
 
 /**
@@ -38,11 +36,9 @@ import { hostOptionParser } from './host-option.js';
  *     `assertEnv`.
  *   - Same multi-line log format as the original in-file check that lived
  *     in `qscloudCreateThumbnails_success.integration.test.js`.
- *   - Secret values are never logged in clear text. `redactSecret` /
- *     `formatSecret` only return length + last-4 by default; the raw-byte
- *     diagnostic that exposed a Windows CRLF footgun is opt-in via
- *     `{ diagnostic: true }` so it stays one flag away when something
- *     similar shows up again.
+ *   - The line of a secret says whether it is set, and nothing about its value.
+ *     CI logs are public, and GitHub masks a secret only where its whole value
+ *     appears, so a length or a few characters would stay readable.
  */
 
 /**
@@ -53,20 +49,6 @@ import { hostOptionParser } from './host-option.js';
  * @returns {boolean} True when the value is not a string or is only whitespace.
  */
 const isMissing = (rawValue) => typeof rawValue !== 'string' || rawValue.trim() === '';
-
-/**
- * Redacted status for a secret env var. Never returns the raw value.
- *
- * @param {string|undefined} rawValue - Raw env-var value.
- *
- * @returns {string} Either `'missing'` or `'present (length=N, last4=****abcd)'`.
- */
-export const redactSecret = (rawValue) => {
-    const value = typeof rawValue === 'string' ? rawValue.trim() : '';
-    if (!value) return 'missing';
-    const last4 = value.length >= 4 ? value.slice(-4) : value;
-    return `present (length=${value.length}, last4=****${last4})`;
-};
 
 /**
  * Plain status for a non-secret env var. Logs the value JSON-quoted so
@@ -83,41 +65,17 @@ export const describePlain = (rawValue) => {
 };
 
 /**
- * Formats a numeric char code as a 2-digit uppercase hex string with `0x` prefix.
- *
- * @param {number} code - A character code (`String.prototype.charCodeAt` result).
- *
- * @returns {string} Hex string such as `'0x0D'`.
- */
-const toHex = (code) => `0x${code.toString(16).padStart(2, '0').toUpperCase()}`;
-
-/**
- * Secret formatter with optional raw-byte diagnostic. The diagnostic
- * is useful when investigating invisible-character bugs (e.g. trailing
- * `\r` in a .env file). Off by default to keep normal runs clean.
- *
- * Example diagnostic output:
- *   `present (raw=492, trimmed=491, firstByteHex=0x65, lastByteHex=0x0D, last4=****wxyz)`
- *   - raw - trimmed == 1 and lastByteHex == 0x0D is the Windows CRLF signature.
+ * Status for a secret env var: whether it is set, and nothing about its value.
+ * Whitespace around the value is pointed out, because it is invisible and
+ * breaks the sign-in. A Windows line ending from a .env file is the usual cause.
  *
  * @param {string|undefined} rawValue - Raw env-var value.
- * @param {object} [opts] - Options object.
- * @param {boolean} [opts.diagnostic] - When true, include raw byte info (first/last byte hex, raw/trimmed length).
  *
- * @returns {string} A redacted status string safe to log.
+ * @returns {string} `'missing'`, `'present'` or `'present (with whitespace around it)'`.
  */
-export const formatSecret = (rawValue, opts = {}) => {
-    const { diagnostic = false } = opts;
-    const raw = typeof rawValue === 'string' ? rawValue : '';
-    if (!raw || !raw.trim()) return 'missing';
-    const trimmed = raw.trim();
-    const last4 = trimmed.length >= 4 ? trimmed.slice(-4) : trimmed;
-    if (!diagnostic) {
-        return `present (length=${trimmed.length}, last4=****${last4})`;
-    }
-    const firstByteHex = toHex(raw.charCodeAt(0));
-    const lastByteHex = toHex(raw.charCodeAt(raw.length - 1));
-    return `present (raw=${raw.length}, trimmed=${trimmed.length}, firstByteHex=${firstByteHex}, lastByteHex=${lastByteHex}, last4=****${last4})`;
+export const formatSecret = (rawValue) => {
+    if (isMissing(rawValue)) return 'missing';
+    return rawValue === rawValue.trim() ? 'present' : 'present (with whitespace around it)';
 };
 
 /**
@@ -130,13 +88,7 @@ export const formatSecret = (rawValue, opts = {}) => {
  * @returns {CheckEnvResult} The result object with `lines`, `errors`, and `isValid`.
  */
 export const checkEnv = (env = {}, config = {}) => {
-    const {
-        mandatory = [],
-        xor = [],
-        secret = [],
-        informational = [],
-        diagnostic = false,
-    } = config;
+    const { mandatory = [], xor = [], secret = [], informational = [] } = config;
 
     const lines = [];
     const errors = [];
@@ -144,14 +96,14 @@ export const checkEnv = (env = {}, config = {}) => {
 
     /**
      * Renders a single env-var name to a log-friendly status string.
-     * Uses the redacted secret formatter for secret names and the plain formatter otherwise.
+     * A secret gets only its status, any other variable its value too.
      *
      * @param {string} name - Env-var name to render.
      *
      * @returns {string} Status string suitable for logging.
      */
     const render = (name) =>
-        secretSet.has(name) ? formatSecret(env[name], { diagnostic }) : describePlain(env[name]);
+        secretSet.has(name) ? formatSecret(env[name]) : describePlain(env[name]);
 
     lines.push('--- Integration test env sanity check ---');
 
@@ -198,9 +150,8 @@ export const checkEnv = (env = {}, config = {}) => {
  * @returns {void}
  */
 export const assertEnv = (env, config, opts = {}) => {
-    const { label = 'Integration test prerequisites not met', diagnostic } = opts;
-    const finalConfig = diagnostic !== undefined ? { ...config, diagnostic } : config;
-    const { lines, errors, isValid } = checkEnv(env, finalConfig);
+    const { label = 'Integration test prerequisites not met' } = opts;
+    const { lines, errors, isValid } = checkEnv(env, config);
     console.log(lines.join('\n'));
     if (!isValid) {
         const message =

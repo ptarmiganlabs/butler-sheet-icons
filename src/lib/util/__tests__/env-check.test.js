@@ -1,6 +1,5 @@
 import { describe, test, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import {
-    redactSecret,
     describePlain,
     formatSecret,
     checkEnv,
@@ -10,30 +9,6 @@ import {
 } from '../env-check.js';
 
 describe('env-check', () => {
-    describe('redactSecret', () => {
-        test('returns "missing" for undefined', () => {
-            expect(redactSecret(undefined)).toBe('missing');
-        });
-        test('returns "missing" for empty string', () => {
-            expect(redactSecret('')).toBe('missing');
-        });
-        test('returns "missing" for whitespace-only', () => {
-            expect(redactSecret('   ')).toBe('missing');
-        });
-        test('returns present with length and last4 for short value', () => {
-            expect(redactSecret('abc')).toBe('present (length=3, last4=****abc)');
-        });
-        test('returns present with length and last4 for long value', () => {
-            // 'eyJhbGciOiJIUzI1NiJ9.fakeSig' is 28 chars: 19 header + '.' + 7 signature.
-            expect(redactSecret('eyJhbGciOiJIUzI1NiJ9.fakeSig')).toBe(
-                'present (length=28, last4=****eSig)'
-            );
-        });
-        test('trims surrounding whitespace before measuring length', () => {
-            expect(redactSecret('  abc  ')).toBe('present (length=3, last4=****abc)');
-        });
-    });
-
     describe('describePlain', () => {
         test('returns "missing" for undefined', () => {
             expect(describePlain(undefined)).toBe('missing');
@@ -52,37 +27,25 @@ describe('env-check', () => {
         });
     });
 
-    describe('formatSecret with diagnostic', () => {
-        test('omits diagnostic by default (matches redactSecret output)', () => {
-            const result = formatSecret('eyJhbGciOiJIUzI1NiJ9.fakeSig');
-            expect(result).toBe('present (length=28, last4=****eSig)');
-            expect(result).not.toContain('raw=');
-            expect(result).not.toContain('firstByteHex=');
-            expect(result).not.toContain('lastByteHex=');
-        });
-        test('includes diagnostic when opt-in', () => {
-            const result = formatSecret('eyJhbGciOiJIUzI1NiJ9.fakeSig', { diagnostic: true });
-            expect(result).toContain('raw=28');
-            expect(result).toContain('trimmed=28');
-            expect(result).toContain('firstByteHex=0x65');
-            expect(result).toContain('lastByteHex=0x67');
-            expect(result).toContain('last4=****eSig');
-        });
-        test('detects trailing CR (0x0D) in raw value (the Windows CRLF signature)', () => {
-            const result = formatSecret('eyJhbGciOiJIUzI1NiJ9.fakeSig\r', { diagnostic: true });
-            expect(result).toContain('raw=29');
-            expect(result).toContain('trimmed=28');
-            expect(result).toContain('lastByteHex=0x0D');
-        });
-        test('detects trailing LF (0x0A) in raw value', () => {
-            const result = formatSecret('eyJhbGciOiJIUzI1NiJ9.fakeSig\n', { diagnostic: true });
-            expect(result).toContain('raw=29');
-            expect(result).toContain('trimmed=28');
-            expect(result).toContain('lastByteHex=0x0A');
-        });
-        test('returns "missing" for empty value (with or without diagnostic)', () => {
+    describe('formatSecret', () => {
+        test('returns "missing" for undefined, empty and whitespace-only values', () => {
+            expect(formatSecret(undefined)).toBe('missing');
             expect(formatSecret('')).toBe('missing');
-            expect(formatSecret('', { diagnostic: true })).toBe('missing');
+            expect(formatSecret('   ')).toBe('missing');
+        });
+
+        test('says only that a secret is there, however short or long it is', () => {
+            expect(formatSecret('abc')).toBe('present');
+            expect(formatSecret('eyJhbGciOiJIUzI1NiJ9.fakeSig')).toBe('present');
+        });
+
+        test.each([
+            ['a Windows line ending', 'fakeSig\r\n'],
+            ['a carriage return', 'fakeSig\r'],
+            ['a line feed', 'fakeSig\n'],
+            ['a space in front', ' fakeSig'],
+        ])('points out %s, without showing the value', (_description, value) => {
+            expect(formatSecret(value)).toBe('present (with whitespace around it)');
         });
     });
 
@@ -125,14 +88,13 @@ describe('env-check', () => {
             expect(result.isValid).toBe(true);
         });
 
-        test('secret vars are redacted, non-secrets are plain', () => {
-            // 'supersecret' is 11 chars; 'visible' is 7 chars.
+        test('secret vars show only their status, non-secrets their value', () => {
             const result = checkEnv(
                 { SECRET: 'supersecret', PUBLIC: 'visible' },
                 { mandatory: ['SECRET', 'PUBLIC'], secret: ['SECRET'] }
             );
             expect(result.isValid).toBe(true);
-            expect(result.lines).toContain('  - SECRET: present (length=11, last4=****cret)');
+            expect(result.lines).toContain('  - SECRET: present');
             expect(result.lines).toContain('  - PUBLIC: present (="visible")');
         });
 
@@ -140,19 +102,6 @@ describe('env-check', () => {
             const result = checkEnv({}, { informational: ['LOG_LEVEL'] });
             expect(result.isValid).toBe(true);
             expect(result.lines).toContain('  - LOG_LEVEL: missing');
-        });
-
-        test('diagnostic flag in config is honored for secret lines', () => {
-            // 'supersecret' is 11 chars. Put it in both informational (so the
-            // line is rendered) and secret (so the formatter is used).
-            const result = checkEnv(
-                { SECRET: 'supersecret' },
-                { informational: ['SECRET'], secret: ['SECRET'], diagnostic: true }
-            );
-            const secretLine = result.lines.find((l) => l.startsWith('  - SECRET:'));
-            expect(secretLine).toBeDefined();
-            expect(secretLine).toContain('raw=11');
-            expect(secretLine).toContain('trimmed=11');
         });
 
         test('renders the standard header and footer lines', () => {
@@ -198,19 +147,14 @@ describe('env-check', () => {
             }
         });
 
-        test('diagnostic:true flag adds raw byte info to secret lines (via checkEnv)', () => {
-            // Use checkEnv directly to avoid cross-talk with the spy that captures
-            // jest's own output. 'value\r' is 6 chars (5 + CR), trimmed = 5.
-            // The var must be in `secret:` for the secret formatter to apply.
-            const { lines } = checkEnv(
-                { SECRET: 'value\r' },
-                { informational: ['SECRET'], secret: ['SECRET'], diagnostic: true }
-            );
-            const secretLine = lines.find((l) => l.includes('SECRET:'));
-            expect(secretLine).toBeDefined();
-            expect(secretLine).toContain('raw=6');
-            expect(secretLine).toContain('trimmed=5');
-            expect(secretLine).toContain('lastByteHex=0x0D');
+        test('logs nothing of a secret: no character of it, no length and no byte value', () => {
+            // None of these characters occur in the text that is logged around the value.
+            const value = 'Zx9#Qj7!';
+            assertEnv({ SECRET: `${value}\r` }, { mandatory: ['SECRET'], secret: ['SECRET'] });
+            const logged = logSpy.mock.calls.flat().join('\n');
+            expect(logged).toContain('  - SECRET: present (with whitespace around it)');
+            for (const character of value) expect(logged).not.toContain(character);
+            expect(logged).not.toMatch(/\d/);
         });
 
         test('logs every line from checkEnv to console.log', () => {

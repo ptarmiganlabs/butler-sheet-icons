@@ -50,8 +50,7 @@ test(
     async () => {
         // Hard-fail fast on missing/empty prerequisites so a misconfigured
         // local dev box reports a clear env error rather than a bare
-        // "Expected: true, Received: false" further down. Pass { diagnostic: true }
-        // to surface raw byte info on secrets if a similar encoding bug shows up again.
+        // "Expected: true, Received: false" further down.
         assertEnv(process.env, {
             mandatory: [
                 'BSI_CLOUD_TENANT_URL',
