@@ -175,6 +175,97 @@ describe('redactSensitivePatterns', () => {
         );
     });
 
+    // Issue #955. The word in front of the secret can be another one than `Bearer`, `Basic` or
+    // `Token`, or be missing. What stands around it depends on who echoes the header.
+    test.each([
+        ['on its own', 'Authorization: SECRET', 'Authorization: [REDACTED]'],
+        ['in lower case', 'authorization:SECRET', 'authorization:[REDACTED]'],
+        ['with tabs', 'Authorization:\tApiKey\tSECRET', 'Authorization:\tApiKey\t[REDACTED]'],
+        ['for a proxy', 'Proxy-Authorization: SECRET', 'Proxy-Authorization: [REDACTED]'],
+        [
+            'with another scheme word',
+            'Authorization: ApiKey SECRET',
+            'Authorization: ApiKey [REDACTED]',
+        ],
+        [
+            'with text after it',
+            'Authorization: SECRET unfortunately was refused',
+            'Authorization: [REDACTED] unfortunately was refused',
+        ],
+        [
+            'in an error',
+            "Invalid Authorization header: 'SECRET'.",
+            "Invalid Authorization header: '[REDACTED]'.",
+        ],
+        [
+            'in JSON',
+            '{"Authorization":"SECRET","Accept":"*/*"}',
+            '{"Authorization":"[REDACTED]","Accept":"*/*"}',
+        ],
+        [
+            'in JSON, as a list',
+            '{"authorization": ["SECRET"], "accept": ["*/*"]}',
+            '{"authorization": ["[REDACTED]"], "accept": ["*/*"]}',
+        ],
+        [
+            'in JSON inside JSON',
+            String.raw`{"body":"{\"Authorization\":\"SECRET\"}"}`,
+            String.raw`{"body":"{\"Authorization\":\"[REDACTED]\"}"}`,
+        ],
+        [
+            'in a whole request, in JSON',
+            String.raw`"GET / HTTP/1.1\r\nAuthorization: SECRET\r\nAccept: */*"`,
+            String.raw`"GET / HTTP/1.1\r\nAuthorization: [REDACTED]\r\nAccept: */*"`,
+        ],
+        [
+            'in a query',
+            '/hub?authorization=SECRET&lang=sv',
+            '/hub?authorization=[REDACTED]&lang=sv',
+        ],
+    ])(
+        'redacts an Authorization header without a known scheme word: %s',
+        (_name, text, expected) => {
+            for (const secret of [
+                'abc123def456ghi',
+                'dXNlcjpwYXNz',
+                '0123456789',
+                'key-id:c2lnbmF0dXJl',
+                'abcdefghijklmnopqrstuvwxyz',
+            ]) {
+                const out = redactSensitivePatterns(text.replace('SECRET', secret));
+
+                expect(out).toBe(expected);
+                // The logger runs every line through this more than once.
+                expect(redactSensitivePatterns(out)).toBe(out);
+            }
+        }
+    );
+
+    test('hides a secret behind a header that another rule finds', () => {
+        // The rule for these headers takes a whole word. Ahead of the others it took the `Bearer`
+        // here, and the token after it was printed.
+        expect(redactSensitivePatterns('Authorization: scheme1=Bearer eyJhbGciOi.x.y')).toBe(
+            'Authorization: [REDACTED] [REDACTED]'
+        );
+    });
+
+    test('leaves a sentence about authorization alone', () => {
+        // The lesson of issue #949 again: these say what went wrong, and hold no secret.
+        for (const text of [
+            'Authorization: required',
+            'Authorization header is missing',
+            'Authorization header: authentication required',
+            'Authorization: Negotiate authentication failed',
+            'Authorization: NTLM is not supported',
+            'Error during authorization: 401 Unauthorized',
+            'Error during authorization: HTTP/1.1 403 Forbidden',
+            'Error during authorization: ENOTFOUND sense.example.com',
+            'Failed authorization: https://sense.example.com:4242/qrs/app?x=1 returned 403',
+        ]) {
+            expect(redactSensitivePatterns(text)).toBe(text);
+        }
+    });
+
     test('redacts a bare scheme when what follows is credential-shaped', () => {
         // No Authorization header name in front, as in a stack trace or a server
         // error. Mixed case, digits, dots and long lowercase runs are credentials.
@@ -217,6 +308,25 @@ describe('redactSensitivePatterns', () => {
         expect(redactSensitivePatterns('token:abc123def')).toBe('token=[REDACTED]');
         expect(redactSensitivePatterns('access-key=ak_12345')).toBe('access-key=[REDACTED]');
         expect(redactSensitivePatterns('logonpwd=hunter2')).toBe('logonpwd=[REDACTED]');
+    });
+
+    test.each([
+        'logonpwd',
+        'password',
+        'passwd',
+        'pwd',
+        'secret',
+        'token',
+        'apiKey',
+        'api_token',
+        'access-key',
+        'auth',
+        'passphrase',
+        'client_secret',
+    ])('redacts %s in each form that it takes in text', (name) => {
+        expect(redactSensitivePatterns(`${name}=hunter2`)).toBe(`${name}=[REDACTED]`);
+        expect(redactSensitivePatterns(`--${name} "my pass"`)).toBe(`--${name} "[REDACTED]"`);
+        expect(redactSensitivePatterns(`{"${name}": "hunter2"}`)).toBe(`{"${name}": "[REDACTED]"}`);
     });
 
     test('redacts a quoted secret value, spaces and all', () => {
@@ -295,5 +405,26 @@ describe('redactSensitivePatterns', () => {
         expect(redactSensitivePatterns('connected to qlik.example.com')).toBe(
             'connected to qlik.example.com'
         );
+        // Nothing stands between the `://` and the `@`, so there is nothing to hide.
+        expect(redactSensitivePatterns('connected to https://@qlik.example.com')).toBe(
+            'connected to https://@qlik.example.com'
+        );
+    });
+
+    // Issue #1270. The first three took from one to five seconds, because a rule started over at
+    // every position in the text. The rule for the last one could be written that way too. The limit
+    // is wide, so that a busy computer does not fail the test.
+    test.each([
+        ['one long word, as in a key', 'deadbeef01234567'.repeat(6250)],
+        ['addresses with no space between them', '"https://sense.example.com/x",'.repeat(3400)],
+        ['spaces after the name of a secret', `token${' '.repeat(100_000)}x`],
+        ['spaces after the name of a header', `authorization${' '.repeat(100_000)}x`],
+    ])('is quick on 100 KB of text: %s', (_name, text) => {
+        const start = performance.now();
+        const out = redactSensitivePatterns(text);
+        const milliseconds = performance.now() - start;
+
+        expect(out).toBe(text);
+        expect(milliseconds).toBeLessThan(500);
     });
 });

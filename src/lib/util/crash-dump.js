@@ -148,7 +148,9 @@ function sanitizeStackTrace(stack) {
     if (!stack) return '';
 
     // 1. Strip absolute prefixes from frames that include `src/` (handles both POSIX and Windows).
-    let result = stack.replace(/[^\s\n(]*[/\\]src[/\\]/g, 'src/');
+    //    This takes each stretch of text without a space or `(` once. Looking for `src/` from every
+    //    position took seconds on a long one, such as an image in the error (issue #1270).
+    let result = stack.replace(/[^\s(]+/g, (part) => part.replace(/^.*[/\\]src[/\\]/, 'src/'));
 
     // 2. Redact remaining standalone absolute POSIX paths (start with `/`).
     //    Use lookbehind to match only paths that follow whitespace or `(` so we

@@ -11,14 +11,15 @@
  *     option bags, regardless of value.
  *  2. `redactSensitivePatterns()` — pattern-based redaction applied to free
  *     text (log messages, error stacks). Catches URLs with embedded
- *     credentials, `Authorization: Bearer …` headers, and key=value
- *     patterns such as `password=…` or `api_key=…` in any string.
+ *     credentials, `Authorization` headers, and key=value patterns such
+ *     as `password=…` or `api_key=…` in any string.
  *
  * The free-text layer has to tell a credential apart from a sentence that
  * happens to contain the word `token`. It does so by context: after an
- * `Authorization:` header name anything goes, while a bare `Bearer`/`Basic`/
- * `Token` only redacts what follows if it does not look like an English word.
- * See `isProseWord()` and issue #949.
+ * `Authorization:` header name with `Bearer`, `Basic` or `Token` behind it
+ * anything goes, while either of the two on its own only redacts what follows
+ * if it does not look like English. See `isProseWord()`, `looksRandom()` and
+ * issues #949 and #955.
  *
  * Both layers are best-effort: a determined attacker could craft values
  * that evade either, but normal Qlik Sense / Qlik Cloud / Qlik config
@@ -95,6 +96,24 @@ const SECRET_KEY_SET = new Set(BSI_SECRET_KEYS.map((k) => k.toLowerCase()));
 const REDACTED = '***redacted***';
 
 /**
+ * What a secret is called in free text: in `name=value`, as an option, and in JSON.
+ */
+const SECRET_NAMES =
+    'logonpwd|password|passwd|pwd|secret|token|api[_-]?key|api[_-]?token|access[_-]?key|auth|passphrase|client[_-]?secret';
+
+/** `password=…` and `password: …` */
+const KEY_AND_VALUE = new RegExp(String.raw`\b(${SECRET_NAMES})\s*[=:]\s*[^\s&,;"'[\]{}()]+`, 'gi');
+
+/** `--password "…"` and `password="…"` */
+const QUOTED_VALUE = new RegExp(
+    String.raw`(\b(?:--)?(?:${SECRET_NAMES})[\s=]+)("[^"]+"|'[^']+')`,
+    'gi'
+);
+
+/** `"password": "…"` */
+const JSON_PAIR = new RegExp(String.raw`["'](${SECRET_NAMES})["']\s*:\s*["'][^"']+["']`, 'gi');
+
+/**
  * Tests whether a property name should be treated as a secret.
  *
  * @param {string} name - Property name to test.
@@ -120,6 +139,21 @@ function isSecretKey(name) {
  */
 function isProseWord(value) {
     return /^[a-z]{1,23}$/.test(value);
+}
+
+/**
+ * Tests whether what follows `Authorization:` is a secret rather than the rest of
+ * a sentence, as in `Error during authorization: Forbidden`.
+ *
+ * A key or a token is random, so it has a digit in it, a capital after a small
+ * letter, or more small letters in a row than an English word. The address of a
+ * server can have all of those too.
+ *
+ * @param {string} value - The text following the header name.
+ * @returns {boolean} `true` when the value looks like a secret.
+ */
+function looksRandom(value) {
+    return /\d|[a-z][A-Z]|[a-z]{24}/.test(value) && !value.includes('://');
 }
 
 /**
@@ -192,9 +226,13 @@ export const redactOptions = (options) => redactValue(options);
 
 /**
  * Applies best-effort redaction of common sensitive patterns to a string.
- * Covers URLs with embedded credentials, bearer/basic/token authorization
- * headers, common key=value secret patterns, and JSON-style quoted
- * equivalents.
+ * Covers URLs with embedded credentials, authorization headers, the
+ * bearer/basic/token schemes on their own, common key=value secret patterns,
+ * and JSON-style quoted equivalents.
+ *
+ * The time it takes has to stay in proportion to the length of the text, also
+ * for text without a single space: every log line goes through it, and so does
+ * the error of a run that crashes (issue #1270).
  *
  * @param {string|undefined} text - Text to redact.
  * @returns {string} Redacted text. Returns `''` for non-string input.
@@ -204,7 +242,12 @@ export function redactSensitivePatterns(text) {
     let result = text;
 
     // 1. URLs with embedded credentials: protocol://user:pass@host
-    result = result.replace(/([\w+.-]+:\/\/)[^@\s]+@/g, '$1[REDACTED]@');
+    //    This takes each stretch of text without a space or an `@` once, and looks
+    //    for the `://` inside it. Looking for it from every position in the text
+    //    took seconds on a long key or a long list of URLs (issue #1270).
+    result = result.replace(/[^@\s]+@?/g, (part) =>
+        part.endsWith('@') ? part.replace(/([\w+.-]:\/\/)[^@].*/, '$1[REDACTED]@') : part
+    );
 
     // 2a. Authorization headers. The header name in front of the scheme settles
     //     the question: whatever follows is a credential, whatever it looks like.
@@ -238,10 +281,7 @@ export function redactSensitivePatterns(text) {
     //    Matches: password=, passwd=, pwd=, logonpwd=, secret=, token=, api_key=,
     //             apiKey=, apitoken=, access_key=, accessKey=, auth=, passphrase=,
     //             clientSecret=, client_secret=
-    result = result.replace(
-        /\b(logonpwd|password|passwd|pwd|secret|token|api[_-]?key|api[_-]?token|access[_-]?key|auth|passphrase|client[_-]?secret)\s*[=:]\s*[^\s&,;"'[\]{}()]+/gi,
-        '$1=[REDACTED]'
-    );
+    result = result.replace(KEY_AND_VALUE, '$1=[REDACTED]');
 
     // 3b. A secret whose value is *quoted*, in either the `--flag "value"` or the
     //     `key="value"` form. Rule 3 stops at the opening quote, because its value class
@@ -254,15 +294,24 @@ export function redactSensitivePatterns(text) {
     //     `--logonpwd hunter2` form is deliberately NOT matched here - see the note below on
     //     why it cannot be done in this function without re-creating issue #949.
     result = result.replace(
-        /(\b(?:--)?(?:logonpwd|password|passwd|pwd|secret|token|api[_-]?key|api[_-]?token|access[_-]?key|auth|passphrase|client[_-]?secret)\s*(?:=|\s)\s*)("[^"]+"|'[^']+')/gi,
+        QUOTED_VALUE,
         (_match, lead, value) => `${lead}${value[0]}[REDACTED]${value[0]}`
     );
 
     // 4. JSON-style quoted key/value pairs for the same patterns
     //    e.g. `"password": "mysecret"` or `'token': 'abc123'`
+    result = result.replace(JSON_PAIR, '"$1": "[REDACTED]"');
+
+    // 5. The header of rule 2a with another scheme word, such as `ApiKey`, or with none
+    //    (issue #955). Whoever echoes the header decides what stands around it: it can be a
+    //    line of its own, or be quoted in an error or in JSON. The scheme word is optional
+    //    and tried last, so that a secret with more text behind it is not taken for one.
+    //
+    //    This rule comes last because it takes a whole word, and an earlier rule may need
+    //    part of that word to find a secret of its own. Here it can only hide more.
     result = result.replace(
-        /["'](logonpwd|password|passwd|pwd|secret|token|api[_-]?key|api[_-]?token|access[_-]?key|auth|passphrase|client[_-]?secret)["']\s*:\s*["'][^"']+["']/gi,
-        '"$1": "[REDACTED]"'
+        /(authorization(?: header)?[ \t"'\\]*[:=][ \t"'\\[]*(?:[\w-]+[ \t]+)??)([^\s&,;"'\\<>()[\]{}]{10,})/gi,
+        (match, lead, value) => (looksRandom(value) ? `${lead}[REDACTED]` : match)
     );
 
     return result;
