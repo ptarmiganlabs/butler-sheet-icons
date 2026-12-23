@@ -39,22 +39,57 @@ const RUNNABLE_PLATFORMS = Object.freeze({
 });
 
 /**
- * Whether a cache entry actually has a browser behind it.
+ * What, if anything, stops a cache entry's browser binary from being started.
  *
- * `computeExecutablePath()` derives this path from the layout convention without ever stat-ing
- * it, so a cache copied without its binaries - or without the `.metadata` file, which is what a
- * tar invocation that skips dotfiles produces - yields a perfectly plausible path to nothing.
+ * Two ways a build that looks complete is not:
  *
- * Shared rather than repeated at each call site because the answer has to be the same for every
- * caller: `browser install` reporting a build as already present while detection refuses to use
- * it, or the reverse, is worse than either answer on its own. Issue #931 may yet widen this to
- * check the executable bit on POSIX, and that must land in one place.
+ * - **`missing`** - the binary is not on disk. `computeExecutablePath()` derives the path from the
+ *   layout convention without ever stat-ing it, so a cache copied without its binaries - or without
+ *   the `.metadata` file, which is what a tar invocation that skips dotfiles produces - yields a
+ *   perfectly plausible path to nothing.
+ * - **`not-executable`** - the binary is there but has lost its executable bit, which is what
+ *   re-zipping a cache does with PowerShell's `Compress-Archive` and several other zip tools. Every
+ *   file survives the copy and none of them will run: the launch fails with `EACCES`, long after
+ *   detection reported the build as usable (issue #931).
+ *
+ * POSIX only for the second. Windows has no executable bit for Node to read - `fs.access` with
+ * `X_OK` is an existence check there - so asking would only ever repeat the first answer.
  *
  * @param {object} build - An entry from the browser inventory.
  *
- * @returns {boolean} `true` when the browser binary is on disk.
+ * @returns {'missing'|'not-executable'|undefined} The problem, or `undefined` when there is none.
  */
-export const hasUsableExecutable = (build) => fs.existsSync(build.executablePath);
+export const executableProblem = (build) => {
+    if (!fs.existsSync(build.executablePath)) {
+        return 'missing';
+    }
+
+    if (process.platform === 'win32') {
+        return undefined;
+    }
+
+    try {
+        fs.accessSync(build.executablePath, fs.constants.X_OK);
+        return undefined;
+    } catch {
+        return 'not-executable';
+    }
+};
+
+/**
+ * Whether a cache entry has a browser behind it that can actually be started.
+ *
+ * Shared rather than repeated at each call site because the answer has to be the same for every
+ * caller: `browser install` reporting a build as already present while detection refuses to use
+ * it, or the reverse, is worse than either answer on its own. Callers that need to say *why* a
+ * build is unusable ask {@link executableProblem}; the remedies differ - copy it again, versus
+ * restore the permissions on what is already there.
+ *
+ * @param {object} build - An entry from the browser inventory.
+ *
+ * @returns {boolean} `true` when the browser binary is on disk and executable.
+ */
+export const hasUsableExecutable = (build) => executableProblem(build) === undefined;
 
 /**
  * Whether a cached build can be executed on the host.

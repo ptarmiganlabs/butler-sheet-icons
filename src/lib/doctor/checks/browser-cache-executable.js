@@ -10,6 +10,11 @@ import { failedTheRun } from './cache-severity.js';
  * The directory listing looks right, `browser list-installed` looks right, and the run fails at
  * launch.
  *
+ * The second way a binary can be present and useless is to have lost its executable bit, which is
+ * what re-zipping a cache with PowerShell's `Compress-Archive` and several other zip tools does
+ * (issue #931). That is reported separately, as BSI-BROWSER-029, because the remedy is different
+ * and much cheaper: restore a permission, not copy ~150 MB again.
+ *
  * Renders under the same heading as {@link ./browser-cache-platform.js}, which carries the cache
  * overview facts. This check adds only its verdict.
  */
@@ -19,7 +24,7 @@ export const check = {
     section: 'Browser cache',
     area: 'browser',
     needsNetwork: false,
-    findingIds: ['BSI-BROWSER-008', 'BSI-BROWSER-009'],
+    findingIds: ['BSI-BROWSER-008', 'BSI-BROWSER-009', 'BSI-BROWSER-029'],
 
     // Applies only when there is a build whose binary is the *remaining* question: of the
     // requested browser, and able to run here. Everything else is the platform check's subject.
@@ -39,11 +44,12 @@ export const check = {
         ),
 
     /**
-     * Reports which cached builds are missing their binary.
+     * Reports which cached builds are missing their binary, or have one that cannot be run.
      *
      * @param {object} ctx - The check context.
      *
-     * @returns {Promise<import('../findings.js').Finding[]>} One finding.
+     * @returns {Promise<import('../findings.js').Finding[]>} One finding, or two when a cache has
+     * both kinds of fault.
      */
     run: async (ctx) => {
         const { cache } = ctx;
@@ -55,20 +61,62 @@ export const check = {
             (build) => build.browser === requestedBrowser && build.canRunHere
         );
         const incomplete = ofType.filter((build) => !build.executableExists);
+        const notExecutable = ofType.filter(
+            (build) => build.executableExists && build.executableProblem === 'not-executable'
+        );
 
-        if (incomplete.length === 0) {
+        if (incomplete.length === 0 && notExecutable.length === 0) {
             return [
                 finding({
                     id: 'BSI-BROWSER-008',
                     severity: SEVERITY.OK,
                     title: 'Every cached browser has its executable',
-                    detail: `All ${ofType.length} cached ${requestedBrowser} build(s) in ${cache.dir} have their browser binary on disk.`,
+                    detail: `All ${ofType.length} cached ${requestedBrowser} build(s) in ${cache.dir} have their browser binary on disk, and it can be run.`,
                     evidence: { cacheDir: cache.dir, buildCount: ofType.length },
                 }),
             ];
         }
 
-        return [
+        const findings = [];
+
+        if (notExecutable.length > 0) {
+            findings.push(
+                finding({
+                    id: 'BSI-BROWSER-029',
+                    // Same policy as BSI-BROWSER-009 below: only a failure when it is why the run
+                    // could not proceed, a warning when a usable build sat beside it.
+                    severity: failedTheRun(ctx) ? SEVERITY.ERROR : SEVERITY.WARNING,
+                    title: 'cached browsers have lost their executable permission',
+                    detail: `${notExecutable.length} of ${ofType.length} cached ${requestedBrowser} build(s) in ${cache.dir} have their browser binary on disk, but it is not marked as executable, so it cannot be started: ${notExecutable.map((build) => `${build.browser} ${build.buildId} (${build.executablePath})`).join('; ')}. This happens when a browser cache is copied with a tool that drops file permissions - PowerShell's Compress-Archive and several zip tools do.`,
+                    evidence: {
+                        cacheDir: cache.dir,
+                        notExecutable: notExecutable.map((build) => ({
+                            browser: build.browser,
+                            buildId: build.buildId,
+                            executablePath: build.executablePath,
+                        })),
+                    },
+                    remediation: [
+                        {
+                            text: 'Restore the permissions on the files that are already there - every file in the build was copied, it just will not run:',
+                            command: {
+                                bash: `chmod -R u+x "${cache.dir}"`,
+                            },
+                        },
+                        {
+                            text: 'Or copy the browser cache again with tar, which keeps file permissions, rather than a zip tool. On Windows, PowerShell Compress-Archive is the usual cause.',
+                        },
+                    ],
+                    docs: 'guide/advanced/air-gapped-installation',
+                })
+            );
+        }
+
+        if (incomplete.length === 0) {
+            return findings;
+        }
+
+        findings.push(
             finding({
                 id: 'BSI-BROWSER-009',
                 // Only a failure when it actually stopped the run. An incomplete build sitting
@@ -107,7 +155,9 @@ export const check = {
                     },
                 ],
                 docs: 'guide/advanced/air-gapped-installation',
-            }),
-        ];
+            })
+        );
+
+        return findings;
     },
 };

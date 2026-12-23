@@ -54,6 +54,8 @@ jest.unstable_mockModule('../browser-detect.js', () => ({
 jest.unstable_mockModule('../browser-inventory.js', () => ({
     getBrowserInventory: jest.fn().mockResolvedValue([]),
     hasUsableExecutable: jest.fn().mockReturnValue(true),
+    // What, if anything, stops a cached binary from starting. `undefined` means nothing does.
+    executableProblem: jest.fn().mockReturnValue(undefined),
     canRunOnHost: jest.fn().mockReturnValue(true),
 }));
 
@@ -68,7 +70,8 @@ jest.unstable_mockModule('puppeteer-core', () => ({
 
 const { canDownload } = await import('@puppeteer/browsers');
 const { detectAvailableBrowser } = await import('../browser-detect.js');
-const { getBrowserInventory, hasUsableExecutable } = await import('../browser-inventory.js');
+const { getBrowserInventory, hasUsableExecutable, executableProblem } =
+    await import('../browser-inventory.js');
 const { browserInstall } = await import('../browser-install.js');
 const { browserCheck } = await import('../browser-check.js');
 const { WEBGL_PROBE_TIMEOUT_MS } = await import('../browser-facts.js');
@@ -138,6 +141,7 @@ beforeEach(() => {
 
     getBrowserInventory.mockResolvedValue([]);
     hasUsableExecutable.mockReturnValue(true);
+    executableProblem.mockReturnValue(undefined);
     launchMock.mockResolvedValue(fakeBrowser());
 });
 
@@ -711,6 +715,7 @@ describe('a machine that cannot', () => {
     test('lists a cached build whose binary is missing as unusable', async () => {
         getBrowserInventory.mockResolvedValue([CACHED_BUILD]);
         hasUsableExecutable.mockReturnValue(false);
+        executableProblem.mockReturnValue('missing');
         detectAvailableBrowser.mockResolvedValue(null);
 
         const report = await browserCheck(options());
@@ -721,6 +726,51 @@ describe('a machine that cannot', () => {
                 usable: false,
                 reason: expect.stringContaining('executable'),
             })
+        );
+    });
+});
+
+describe('a cached binary that lost its executable bit (issue #931)', () => {
+    const notExecutable = () => {
+        getBrowserInventory.mockResolvedValue([CACHED_BUILD]);
+        hasUsableExecutable.mockReturnValue(false);
+        executableProblem.mockReturnValue('not-executable');
+        detectAvailableBrowser.mockResolvedValue(null);
+    };
+
+    test('is listed as unusable, with the reason, and not as missing', async () => {
+        notExecutable();
+
+        const report = await browserCheck(options());
+
+        expect(report.cachedBrowsers[0]).toEqual(
+            expect.objectContaining({
+                // The file is there - saying otherwise sends the administrator to copy ~150 MB
+                // again when a permission is all that is wrong.
+                executableExists: true,
+                usable: false,
+                reason: expect.stringContaining('not marked as executable'),
+            })
+        );
+    });
+
+    test('still fails the check when it is the only thing wrong', async () => {
+        // The failure mode the comments in findings.js and browser-selection.js warn about: a
+        // third reason for a build being unusable that no check explains leaves every check
+        // reporting OK, the selection error demoting itself, and the command exiting 0 on a
+        // machine that cannot take a screenshot. Pinning the specific finding and its severity,
+        // not merely `ok`, for the reason the "nothing usable" test above gives.
+        notExecutable();
+
+        const report = await browserCheck(options());
+        const errors = report.findings.filter((finding) => finding.severity === 'error');
+
+        expect(report.ok).toBe(false);
+        expect(errors.map((finding) => finding.id)).toEqual(['BSI-BROWSER-029']);
+        // The command, not the prose, carries the fix - and only for bash, deliberately: Windows has no
+        // executable bit, so this finding cannot arise there.
+        expect(errors[0].remediation.map((step) => step.command?.bash ?? '').join(' ')).toContain(
+            'chmod -R u+x'
         );
     });
 });

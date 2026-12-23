@@ -35,9 +35,14 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 const { logger } = await import('../../../globals.js');
 
+// `accessSync` and `constants` because hasUsableExecutable() now also asks whether the binary is
+// executable (issue #931). A stub that does not throw reads as "executable", so existing tests keep
+// meaning what they meant; the cases about a lost executable bit make it throw.
 jest.unstable_mockModule('fs', () => ({
-    default: { existsSync: jest.fn() },
+    default: { existsSync: jest.fn(), accessSync: jest.fn(), constants: { X_OK: 1 } },
     existsSync: jest.fn(),
+    accessSync: jest.fn(),
+    constants: { X_OK: 1 },
 }));
 const fs = (await import('fs')).default;
 
@@ -66,6 +71,10 @@ beforeEach(() => {
     // exists, so `mockReturnValue(false)` for a missing *system* browser would delete the cached
     // entries too and prove the wrong thing.
     fs.existsSync.mockImplementation((candidate) => String(candidate).startsWith('/cache/'));
+
+    // Every binary executable unless a test says otherwise; reset because `clearMocks` keeps
+    // implementations and a throwing stub would leak into the tests after it.
+    fs.accessSync.mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -450,6 +459,61 @@ describe('detectAvailableBrowser — no resolved build id (offline fallback)', (
         const result = await detectAvailableBrowser({ browser: 'chrome' });
 
         expect(result.buildId).toBe('151.0.7922.109');
+    });
+});
+
+// POSIX only: Windows has no executable bit, so these cases cannot arise on the Windows runner.
+const testOnPosix = process.platform === 'win32' ? test.skip : test;
+
+describe('detectAvailableBrowser — a cached binary that lost its executable bit (issue #931)', () => {
+    const notExecutable = () =>
+        fs.accessSync.mockImplementation(() => {
+            throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        });
+
+    testOnPosix('does not offer a build it cannot start', async () => {
+        // Until now this was accepted, logged as "Using cached browser", and failed at launch
+        // with EACCES - the same "confident success, unrelated failure" #943 removed for
+        // foreign-platform builds.
+        getInstalledBrowsers.mockResolvedValue([cachedBrowser('chrome', '138.0.7204.94')]);
+        notExecutable();
+
+        expect(await detectAvailableBrowser({ browser: 'chrome' })).toBeNull();
+    });
+
+    testOnPosix('names the lost permission and how to restore it', async () => {
+        getInstalledBrowsers.mockResolvedValue([cachedBrowser('chrome', '138.0.7204.94')]);
+        notExecutable();
+
+        await detectAvailableBrowser({ browser: 'chrome' });
+
+        const warned = logger.warn.mock.calls.map(([msg]) => msg).join('\n');
+        expect(warned).toContain('not marked as executable');
+        expect(warned).toContain('chmod -R u+x');
+    });
+
+    testOnPosix('does not call a complete build incomplete', async () => {
+        // "copied without the browser binary" is the diagnosis for a missing file, and its remedy -
+        // copy everything again - is far more work than restoring a permission.
+        getInstalledBrowsers.mockResolvedValue([cachedBrowser('chrome', '138.0.7204.94')]);
+        notExecutable();
+
+        await detectAvailableBrowser({ browser: 'chrome' });
+
+        expect(logger.warn.mock.calls.map(([msg]) => msg).join('\n')).not.toContain(
+            'may be incomplete'
+        );
+    });
+
+    testOnPosix('says why each skipped build was skipped', async () => {
+        getInstalledBrowsers.mockResolvedValue([cachedBrowser('chrome', '138.0.7204.94')]);
+        notExecutable();
+
+        await detectAvailableBrowser({ browser: 'chrome' });
+
+        const verbose = logger.verbose.mock.calls.map(([msg]) => msg).join('\n');
+        expect(verbose).toContain('138.0.7204.94');
+        expect(verbose).toContain('not marked as executable');
     });
 });
 

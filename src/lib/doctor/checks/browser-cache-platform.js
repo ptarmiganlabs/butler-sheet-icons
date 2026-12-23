@@ -29,7 +29,14 @@ const PLATFORM_WIDTH = 18;
 const buildLine = (build) => {
     const name = `${build.browser} ${build.buildId}`.padEnd(NAME_WIDTH);
     const platform = `platform=${build.platform}`.padEnd(PLATFORM_WIDTH);
-    const executable = build.executableExists ? 'executable present' : 'executable MISSING';
+    let executable = 'executable present';
+
+    if (!build.executableExists) {
+        executable = 'executable MISSING';
+    } else if (build.executableProblem === 'not-executable') {
+        // Present but not runnable - said as such, because "present" alone reads as healthy.
+        executable = 'not executable';
+    }
 
     return `${name} ${platform} ${executable.padEnd(20)} ${build.usable ? 'usable' : `not usable (${build.reason})`}`;
 };

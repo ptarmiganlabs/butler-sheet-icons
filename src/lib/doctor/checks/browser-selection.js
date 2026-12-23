@@ -195,7 +195,12 @@ export const check = {
                         },
                     ],
                     evidence: { cacheDir: cache.dir, requested: detection.requested },
-                    supersededBy: ['BSI-BROWSER-006', 'BSI-BROWSER-009', 'BSI-BROWSER-019'],
+                    supersededBy: [
+                        'BSI-BROWSER-006',
+                        'BSI-BROWSER-009',
+                        'BSI-BROWSER-019',
+                        'BSI-BROWSER-029',
+                    ],
                     remediation: [
                         {
                             text: 'On a machine with internet access, and the same operating system as this one, run:',

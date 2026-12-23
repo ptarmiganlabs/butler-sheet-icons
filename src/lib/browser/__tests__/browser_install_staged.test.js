@@ -47,9 +47,14 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 const { logger } = await import('../../../globals.js');
 
+// `accessSync` and `constants` because hasUsableExecutable() now also asks whether the binary is
+// executable (issue #931). A stub that does not throw reads as "executable", so existing tests keep
+// meaning what they meant; the cases about a lost executable bit make it throw.
 jest.unstable_mockModule('fs', () => ({
-    default: { existsSync: jest.fn() },
+    default: { existsSync: jest.fn(), accessSync: jest.fn(), constants: { X_OK: 1 } },
     existsSync: jest.fn(),
+    accessSync: jest.fn(),
+    constants: { X_OK: 1 },
 }));
 const fs = (await import('fs')).default;
 
@@ -109,6 +114,9 @@ beforeEach(() => {
     // `clearMocks` keeps implementations, so the rejection one test installs would otherwise
     // make every later cleanup fail.
     uninstall.mockResolvedValue(undefined);
+    // Executable unless a test says otherwise. Reset here because `clearMocks` keeps
+    // implementations, so one test's throwing stub would leak into every test after it.
+    fs.accessSync.mockImplementation(() => undefined);
     install.mockResolvedValue({
         browser: 'chrome',
         buildId: RECOMMENDED,
@@ -268,5 +276,63 @@ describe('browserInstall — a build already staged in the cache', () => {
 
         await expect(browserInstall(OPTIONS)).resolves.toMatchObject({ buildId: RECOMMENDED });
         expect(install).toHaveBeenCalled();
+    });
+});
+
+// POSIX only: Windows has no executable bit, so executableProblem() never reports one there and
+// these cases cannot arise on the Windows runner.
+const testOnPosix = process.platform === 'win32' ? test.skip : test;
+
+describe('browserInstall — a staged build whose executable bit was lost (issue #931)', () => {
+    const loseExecutableBit = () => {
+        getInstalledBrowsers.mockResolvedValue([cached()]);
+        fs.accessSync.mockImplementation(() => {
+            throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        });
+    };
+
+    testOnPosix('does not delete a complete build just because it cannot be started', async () => {
+        // The browser files are all there. Removing the directory - the remedy for a build with
+        // no binary at all - would destroy a staged browser on an air-gapped machine to fix a
+        // permission, and the reinstall that follows cannot succeed there.
+        loseExecutableBit();
+
+        await browserInstall(OPTIONS).catch(() => undefined);
+
+        expect(uninstall).not.toHaveBeenCalled();
+    });
+
+    testOnPosix('does not report a build it cannot start as installed', async () => {
+        loseExecutableBit();
+
+        await expect(browserInstall(OPTIONS)).rejects.toThrow('not marked as executable');
+        expect(install).not.toHaveBeenCalled();
+        expect(canDownload).not.toHaveBeenCalled();
+    });
+
+    testOnPosix('says how to restore the permissions, and says it once', async () => {
+        loseExecutableBit();
+
+        await browserInstall(OPTIONS).catch(() => undefined);
+
+        const errors = logger.error.mock.calls.map(([msg]) => msg);
+        expect(errors.join('\n')).toContain('chmod -R u+x');
+        expect(errors.join('\n')).toContain('tar');
+        // Not followed by a generic "Error installing browser: ..." repeating it.
+        expect(errors.filter((msg) => msg.includes('not marked as executable'))).toHaveLength(1);
+        expect(errors.join('\n')).not.toContain('Error installing browser');
+    });
+
+    testOnPosix('is not mistaken for an unwritable cache directory', async () => {
+        // The underlying failure is an EACCES, and the install path translates EACCES into
+        // "Cannot write to the browser cache directory". That would send the reader to the wrong
+        // directory with the wrong fix.
+        loseExecutableBit();
+
+        await browserInstall(OPTIONS).catch(() => undefined);
+
+        expect(logger.error.mock.calls.map(([msg]) => msg).join('\n')).not.toContain(
+            'Cannot write to the browser cache directory'
+        );
     });
 });

@@ -6,14 +6,15 @@ import {
     resolveBrowserCacheDirForWriting,
     unwritableCacheDirMessage,
 } from './browser-paths.js';
-import { getBrowserInventory, hasUsableExecutable } from './browser-inventory.js';
+import { getBrowserInventory, executableProblem } from './browser-inventory.js';
 import cliProgress from 'cli-progress';
 import { activeLiveView, liveDownloadBar } from '../util/run-live.js';
 
 import { logger, setLoggingLevel, bsiExecutablePath, isSea, sleep } from '../../globals.js';
 import { redactOptions } from '../util/redact-secrets.js';
 import { resolveBrowserVersion } from './browser-version.js';
-import { alreadyReported } from '../util/reported-error.js';
+import { alreadyReported, markReported } from '../util/reported-error.js';
+import { BrowserNotFoundError } from '../util/errors.js';
 
 /**
  * Finds a build already in the cache that makes downloading unnecessary.
@@ -84,7 +85,38 @@ const findStagedBuild = async (options, buildId, platform) => {
         return null;
     }
 
-    if (!hasUsableExecutable(staged)) {
+    const problem = executableProblem(staged);
+
+    if (problem === 'not-executable') {
+        // Complete, but not runnable: every file survived the copy and lost its executable bit,
+        // which is what re-zipping a cache with PowerShell's Compress-Archive and several other zip
+        // tools does. The branch below is the wrong remedy for this - it deletes the directory and
+        // downloads again, which destroys a staged browser on the air-gapped machine this path
+        // exists for, and cannot reinstall it there. Falling through to install() is wrong too: it
+        // sees the binary on disk and reports success for a browser that cannot start.
+        //
+        // So stop, and say how to fix what is already there. Logged here and marked reported, so
+        // the catch below neither repeats it nor - since the root cause is an EACCES - rewrites it
+        // as "cannot write to the browser cache directory", which names the wrong directory and
+        // the wrong fix.
+        const message =
+            `The cached ${options.browser} ${buildId} at ${staged.path} is complete, but its browser executable is not marked as executable, so it cannot be started. ` +
+            `This happens when a browser cache is copied with a tool that drops file permissions - PowerShell's Compress-Archive and several zip tools do. ` +
+            `Copy the cache again with tar, which keeps permissions, or restore them in place with: chmod -R u+x "${staged.path}"`;
+
+        logger.error(message);
+
+        // A one-line summary as the error, not the paragraph above: the command layer prints the
+        // thrown message after everything logged here, and repeating the whole explanation is how
+        // one failure gets described twice. The same shape as an invalid --browser-version.
+        throw markReported(
+            new BrowserNotFoundError(
+                `Cached ${options.browser} ${buildId} cannot be started: its executable is not marked as executable`
+            )
+        );
+    }
+
+    if (problem === 'missing') {
         logger.warn(
             `A cached ${options.browser} ${buildId} directory exists at ${staged.path}, but the browser executable is missing from it. ` +
                 `Butler Sheet Icons will remove that directory and install the build again, which needs internet access.`

@@ -115,6 +115,7 @@ export const browserCheck = async (options = {}) => {
             platform: build.platform,
             executablePath: build.executablePath,
             executableExists: build.executableExists,
+            executableProblem: build.executableProblem,
             usable: build.usable,
             reason: build.reason,
         })),

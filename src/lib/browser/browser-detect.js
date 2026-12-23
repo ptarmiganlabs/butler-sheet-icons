@@ -1,5 +1,5 @@
 import { getVersionComparator, detectBrowserPlatform } from '@puppeteer/browsers';
-import { getBrowserInventory, hasUsableExecutable } from './browser-inventory.js';
+import { getBrowserInventory, executableProblem } from './browser-inventory.js';
 import {
     EXECUTABLE_SOURCE_LABELS,
     EXECUTABLE_SOURCE_REMOVAL,
@@ -71,7 +71,9 @@ const platformsOf = (browsers) => [...new Set(browsers.map((b) => b.platform))].
  * @param {string} [args.hostPlatform] - Platform this machine runs, if recognised.
  * @param {Array<object>} args.ofType - Entries matching the requested browser type.
  * @param {Array<object>} args.ofPlatform - Of those, the ones built for this machine.
- * @param {Array<object>} args.usable - Of those, the ones whose executable exists.
+ * @param {Array<object>} args.usable - Of those, the ones whose executable exists and can be run.
+ * @param {Array<object>} [args.notExecutable] - Of `ofPlatform`, the ones whose executable is on
+ * disk but not marked as executable.
  *
  * @returns {void}
  */
@@ -84,6 +86,7 @@ const reportEmptyFunnel = ({
     ofType,
     ofPlatform,
     usable,
+    notExecutable = [],
 }) => {
     if (ofType.length === 0) {
         logger.debug(`No cached browsers matching type "${browser}" found`);
@@ -103,11 +106,28 @@ const reportEmptyFunnel = ({
     }
 
     if (usable.length === 0) {
-        logger.warn(
-            `Found ${ofPlatform.length} cached ${browser} build(s) for this machine, but none has a usable executable. ` +
-                `The cache directory may be incomplete - for example copied without the browser binary, or left behind by a failed install. ` +
-                `Browser cache directory: ${cacheDir}`
-        );
+        // Two different obstacles, reported separately because their remedies are so different:
+        // a build whose files are all present needs a permission restored, not a fresh copy of
+        // ~150 MB. Both can be true of one cache, and then both are said.
+        const missing = ofPlatform.length - notExecutable.length;
+
+        if (notExecutable.length > 0) {
+            logger.warn(
+                `Found ${notExecutable.length} cached ${browser} build(s) for this machine whose browser executable is not marked as executable, so it cannot be started: ${notExecutable.map((b) => b.buildId).join(', ')}. ` +
+                    `This happens when a browser cache is copied with a tool that drops file permissions - PowerShell's Compress-Archive and several zip tools do. ` +
+                    `Copy the cache again with tar, which keeps permissions, or restore them in place with: chmod -R u+x "${cacheDir}". ` +
+                    `Browser cache directory: ${cacheDir}`
+            );
+        }
+
+        if (missing > 0) {
+            logger.warn(
+                `Found ${missing} cached ${browser} build(s) for this machine, but none has a usable executable. ` +
+                    `The cache directory may be incomplete - for example copied without the browser binary, or left behind by a failed install. ` +
+                    `Browser cache directory: ${cacheDir}`
+            );
+        }
+
         return;
     }
 
@@ -289,14 +309,28 @@ export const detectAvailableBrowser = async (options, resolvedBuildId, snapshot 
 
             // Shared with `browser install`, so the two cannot disagree about whether a cached
             // build is real - see hasUsableExecutable().
+            // Why each build was set aside, kept so the report below can name the real obstacle:
+            // a missing binary and a binary that lost its executable bit have different remedies.
+            const notExecutable = [];
+
             const usable = ofPlatform.filter((b) => {
-                if (hasUsableExecutable(b)) {
+                const problem = executableProblem(b);
+
+                if (problem === undefined) {
                     return true;
                 }
 
-                logger.verbose(
-                    `Skipping cached ${b.browser} ${b.buildId}: executable not found at ${b.executablePath}`
-                );
+                if (problem === 'not-executable') {
+                    notExecutable.push(b);
+                    logger.verbose(
+                        `Skipping cached ${b.browser} ${b.buildId}: the executable at ${b.executablePath} is not marked as executable`
+                    );
+                } else {
+                    logger.verbose(
+                        `Skipping cached ${b.browser} ${b.buildId}: executable not found at ${b.executablePath}`
+                    );
+                }
+
                 return false;
             });
 
@@ -328,6 +362,7 @@ export const detectAvailableBrowser = async (options, resolvedBuildId, snapshot 
                 ofType,
                 ofPlatform,
                 usable,
+                notExecutable,
             });
         } else {
             logger.debug('No cached browsers found');

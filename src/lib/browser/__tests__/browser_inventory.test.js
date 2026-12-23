@@ -1,5 +1,7 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 import path from 'path';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const getInstalledBrowsers = jest.fn();
 const detectBrowserPlatform = jest.fn(() => 'mac_arm');
@@ -28,7 +30,8 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     isSea: false,
 }));
 
-const { getBrowserInventory, canRunOnHost } = await import('../browser-inventory.js');
+const { getBrowserInventory, canRunOnHost, executableProblem, hasUsableExecutable } =
+    await import('../browser-inventory.js');
 const { redactValue } = await import('../../util/redact-secrets.js');
 
 /**
@@ -238,5 +241,51 @@ describe('canRunOnHost', () => {
         // Absence of evidence that a build is foreign is not evidence that it is.
         expect(canRunOnHost(undefined, 'win64')).toBe(true);
         expect(canRunOnHost('', 'linux_arm')).toBe(true);
+    });
+});
+
+// POSIX only. Windows has no executable bit for Node to read - `fs.access` with `X_OK` behaves as
+// an existence check there - so these cases cannot be constructed on the Windows runner.
+const testOnPosix = process.platform === 'win32' ? test.skip : test;
+
+describe('executableProblem', () => {
+    // Real files with real modes rather than a mocked `fs.accessSync`: a stub would only confirm
+    // what the stub was told to say.
+    let dir;
+
+    beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(tmpdir(), 'bsi-exec-bit-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const fileWithMode = (mode) => {
+        const file = path.join(dir, 'chrome');
+        fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
+        fs.chmodSync(file, mode);
+        return { executablePath: file };
+    };
+
+    test('reports a binary that is not on disk as missing', () => {
+        expect(executableProblem({ executablePath: path.join(dir, 'nope') })).toBe('missing');
+    });
+
+    testOnPosix('reports nothing wrong with an executable binary', () => {
+        expect(executableProblem(fileWithMode(0o755))).toBeUndefined();
+    });
+
+    testOnPosix('reports a binary that lost its executable bit', () => {
+        // What a tree re-zipped by PowerShell's Compress-Archive, or several other zip tools,
+        // produces: every file still there, none of them runnable.
+        expect(executableProblem(fileWithMode(0o644))).toBe('not-executable');
+    });
+
+    testOnPosix('treats a non-executable binary as unusable', () => {
+        // Detection, `browser install` and the doctor checks all decide through this one
+        // predicate, so it has to say no here - a launch would fail with EACCES.
+        expect(hasUsableExecutable(fileWithMode(0o644))).toBe(false);
+        expect(hasUsableExecutable(fileWithMode(0o755))).toBe(true);
     });
 });

@@ -347,6 +347,34 @@ const SCENARIOS = [
         severities: [SEVERITY.ERROR],
     },
     {
+        check: 'browser-cache-executable',
+        name: 'a cache whose binaries lost their executable bit',
+        // Every file survived the copy and none will run - what re-zipping a cache with
+        // PowerShell's Compress-Archive produces (issue #931). Distinct from the scenario above:
+        // the binary exists, so "copy it again" is the wrong remedy.
+        nothingSelected: true,
+        ctx: ctxWith({
+            cache: {
+                dir: '/opt/bsi/cache',
+                source: 'option',
+                sourceLabel: 'from --browser-cache-dir / BSI_BROWSER_CACHE_DIR',
+                exists: true,
+                inUse: true,
+                notConsultedReason: undefined,
+                builds: [
+                    {
+                        ...HEALTHY_BUILD,
+                        executableProblem: 'not-executable',
+                        usable: false,
+                        reason: 'executable is not marked as executable',
+                    },
+                ],
+            },
+        }),
+        ids: ['BSI-BROWSER-029'],
+        severities: [SEVERITY.ERROR],
+    },
+    {
         check: 'browser-selection',
         name: 'a browser was selected',
         ctx: ctxWith(),
@@ -427,7 +455,7 @@ const SCENARIOS = [
         }),
         ids: ['BSI-BROWSER-011'],
         severities: [SEVERITY.ERROR],
-        supersededBy: ['BSI-BROWSER-006', 'BSI-BROWSER-009', 'BSI-BROWSER-019'],
+        supersededBy: ['BSI-BROWSER-006', 'BSI-BROWSER-009', 'BSI-BROWSER-019', 'BSI-BROWSER-029'],
     },
     {
         check: 'browser-selection',
