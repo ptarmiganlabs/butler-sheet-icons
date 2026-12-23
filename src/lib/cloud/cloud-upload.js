@@ -20,12 +20,57 @@ import { logError } from '../util/log-error.js';
 const freeName = (fileName, namesInApp) => {
     const { name, ext } = path.parse(fileName);
     let candidate = fileName;
+    let number = 2;
 
-    for (let n = 2; namesInApp.has(candidate); n += 1) {
-        candidate = `${name}-${n}${ext}`;
+    while (namesInApp.has(candidate)) {
+        candidate = `${name}-${number}${ext}`;
+        number += 1;
     }
 
     return candidate;
+};
+
+/**
+ * Uploads the images of one sheet.
+ *
+ * @param {object} file - The sheet's object in `filesToUpload`, see `qscloudUploadToApp`.
+ * @param {string} imageFolder - Folder on disk that has the images.
+ * @param {Function} upload - Uploads the image with the file name it is given, and resolves to the
+ *     name the image has in the app.
+ *
+ * @returns {Promise<object|null>} A copy of the object, with the names the images have in the app.
+ *     Null if the file is not a thumbnail image, and then nothing was uploaded.
+ */
+const uploadSheetImages = async (file, imageFolder, upload) => {
+    // Get complete path for file
+    const fileFullPath = path.join(imageFolder, file.fileNameShort);
+    logger.debug(`fileFullPath: ${fileFullPath}`);
+
+    const fileStat = fs.statSync(fileFullPath);
+    logger.silly(`fileStat: ${JSON.stringify(fileStat, null, 2)}`);
+
+    if (
+        fileStat.isFile() &&
+        file.fileNameShort.substring(0, 10) === 'thumbnail-' &&
+        path.extname(file.fileNameShort) === '.png'
+    ) {
+        const uploadedFile = {
+            ...file,
+            fileNameShort: await upload(file.fileNameShort),
+        };
+
+        if (file.fileNameShortBlurred) {
+            uploadedFile.fileNameShortBlurred = await upload(file.fileNameShortBlurred);
+        }
+
+        return uploadedFile;
+    }
+
+    if (fileStat.isDirectory()) {
+        logger.verbose(`${fileFullPath} is a directory, skipping.`);
+    }
+
+    return null;
 };
 
 /**
@@ -118,30 +163,10 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options, namesInA
             // Each file is isolated so one bad image does not skip the ones after it.
             // Failures are counted rather than ignored - see the throw below the loop.
             try {
-                // Get complete path for file
-                const fileFullPath = path.join(iconFolderAbsolute, file.fileNameShort);
-                logger.debug(`fileFullPath: ${fileFullPath}`);
+                const uploadedFile = await uploadSheetImages(file, iconFolderAbsolute, upload);
 
-                const fileStat = fs.statSync(fileFullPath);
-                logger.silly(`fileStat: ${JSON.stringify(fileStat, null, 2)}`);
-
-                if (
-                    fileStat.isFile() &&
-                    file.fileNameShort.substring(0, 10) === 'thumbnail-' &&
-                    path.extname(file.fileNameShort) === '.png'
-                ) {
-                    const uploadedFile = {
-                        ...file,
-                        fileNameShort: await upload(file.fileNameShort),
-                    };
-
-                    if (file.fileNameShortBlurred) {
-                        uploadedFile.fileNameShortBlurred = await upload(file.fileNameShortBlurred);
-                    }
-
+                if (uploadedFile) {
                     uploadedFiles.push(uploadedFile);
-                } else if (fileStat.isDirectory()) {
-                    logger.verbose(`${fileFullPath} is a directory, skipping.`);
                 }
             } catch (err) {
                 // The interrupt cut a wait short (see `cloud-repo-request.js`). Not a failure.
