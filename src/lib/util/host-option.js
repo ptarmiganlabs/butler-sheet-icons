@@ -64,6 +64,7 @@ const OTHER_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
  * None of the messages repeat the value. On the command line Commander already
  * quotes it, in the wizard it is on the line above, and a message that echoed a
  * value with credentials in it would be the leak the last point exists to avoid.
+ * Commander quotes such a value too, and `redactRefusal` takes it out again.
  *
  * **A blank value is refused too.** Both options this serves are mandatory with
  * no default, and Commander's missing-mandatory check does not catch a variable

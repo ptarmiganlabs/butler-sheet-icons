@@ -105,6 +105,31 @@ describe('butler-sheet-icons CLI', () => {
         expect(result.stderr).toMatch(/^butler-sheet-icons \S+\nerror: required option /);
     });
 
+    // Issue #1267. Spawned for the same reason. The last one goes through the wizard's own copy of
+    // Commander's sentence: `-i` is a value there, but it is enough to make the wizard take over.
+    test.each([
+        ['--host', 'qseow', '--host', {}],
+        ['BSI_QSEOW_CST_HOST', 'qseow', null, { envVar: 'BSI_QSEOW_CST_HOST' }],
+        ['--tenanturl', 'qscloud', '--tenanturl', {}],
+        ['BSI_QSCLOUD_CST_TENANTURL', 'qscloud', null, { envVar: 'BSI_QSCLOUD_CST_TENANTURL' }],
+        ['--host, and -i given as a value', 'qseow', '--host', { more: ['--appid', '-i'] }],
+    ])(
+        'a refused address does not print the password in it: %s',
+        (_name, platform, flag, { envVar, more = [] }) => {
+            const password = 'hunter2';
+            const address = `admin:${password}@sense.example.com`;
+            const result = execCLI(
+                [platform, 'create-sheet-thumbnails', ...(flag ? [flag, address] : []), ...more],
+                { env: { ...process.env, ...(envVar && { [envVar]: address }) } }
+            );
+
+            expect(result.status).toBe(1);
+            expect(result.stderr).toContain("'[REDACTED]'");
+            expect(result.stderr).toContain('Credentials are not part of the host');
+            expect(`${result.stdout}${result.stderr}`).not.toContain(password);
+        }
+    );
+
     test('a run that reaches its header carries no stamp', () => {
         const result = execCLI(['browser', 'list-installed'], { timeout: 20000 });
 
