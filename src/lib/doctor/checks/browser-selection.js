@@ -169,7 +169,7 @@ export const check = {
                             },
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 })
             );
         } else {
@@ -217,7 +217,7 @@ export const check = {
                             text: 'Or, if Chrome or Edge is already installed here, point at it with --browser-executable-path or BSI_BROWSER_EXECUTABLE_PATH.',
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 })
             );
         }
@@ -291,7 +291,7 @@ export const check = {
                             text: 'Or use "recommended", which resolves from a value compiled into Butler Sheet Icons and needs no lookup at all.',
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 })
             );
         }

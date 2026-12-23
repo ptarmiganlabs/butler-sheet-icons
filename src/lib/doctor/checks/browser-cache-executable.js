@@ -107,7 +107,7 @@ export const check = {
                             text: 'Or copy the browser cache again with tar, which keeps file permissions, rather than a zip tool. On Windows, PowerShell Compress-Archive is the usual cause.',
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 })
             );
         }
@@ -154,7 +154,7 @@ export const check = {
                         },
                     },
                 ],
-                docs: 'guide/advanced/air-gapped-installation',
+                docs: 'guide/advanced/air-gapped',
             })
         );
 

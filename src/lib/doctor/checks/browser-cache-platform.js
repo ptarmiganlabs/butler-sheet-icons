@@ -125,7 +125,7 @@ export const check = {
                             text: 'Or move the browser cache somewhere the service account can read, and point Butler Sheet Icons at it with --browser-cache-dir or BSI_BROWSER_CACHE_DIR.',
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 }),
             ];
         }
@@ -214,7 +214,7 @@ export const check = {
                         text: 'Or, if Chrome or Edge is already installed on this machine, point Butler Sheet Icons at it with --browser-executable-path or BSI_BROWSER_EXECUTABLE_PATH.',
                     },
                 ],
-                docs: 'guide/advanced/air-gapped-installation',
+                docs: 'guide/advanced/air-gapped',
             }),
         ];
     },
