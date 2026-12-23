@@ -84,7 +84,7 @@ const removeSheetIconsCloudApp = async (appId, saasInstance, options, report = n
 
         // Configure Enigma.js
         const configEnigma = setupEnigmaConnection(appId, options);
-        await withEngineSession(
+        const sheetCount = await withEngineSession(
             configEnigma,
             {
                 logPrefix: 'CLOUD REMOVE SHEET ICONS',
@@ -132,6 +132,8 @@ const removeSheetIconsCloudApp = async (appId, saasInstance, options, report = n
                     { logPrefix: 'CLOUD REMOVE SHEET ICONS', appId },
                     sheetRun?.changed ?? 0
                 );
+
+                return sheets.length;
             }
         );
         logger.verbose(
@@ -147,10 +149,9 @@ const removeSheetIconsCloudApp = async (appId, saasInstance, options, report = n
         // direction. The result is irreversible: sheets showing a broken image
         // where they previously had a working icon.
         //
-        // Only for the interrupt. A genuine per-sheet failure still falls
-        // through, deliberately - see `assertAllProcessed()` at the end of this
-        // function, which is deferred precisely so the sheets that did work are
-        // finished off first.
+        // Only for the interrupt. After a genuine per-sheet failure the images
+        // stay too, but that is decided below, and the error is thrown by the
+        // `assertAllProcessed()` at the end of this function.
         //
         // The `processCloudApp` twin got this guard and this one did not, which
         // is the repo's standing failure shape.
@@ -163,34 +164,47 @@ const removeSheetIconsCloudApp = async (appId, saasInstance, options, report = n
         // existed - broken icons on every sheet, where the old behaviour of saving per
         // sheet had at least persisted the ones processed before the failure. Clearing the
         // reference and then removing the file is the order that degrades safely.
-        // Shared with the capture run's pre-flight and with the dry run below, so all three
-        // agree on what counts as an existing thumbnail.
-        const existingThumbnails = await listExistingCloudThumbnails(
-            appId,
-            saasInstance,
-            logger,
-            'REMOVE SHEET ICONS'
-        );
-        let mediaFilesDeleted = 0;
+        //
+        // And only once every icon is gone. A sheet that could not be processed - it refused the
+        // change, or the engine session was lost - may still show one of these images, and without
+        // it that sheet has a broken thumbnail (issue #1217). An image nobody uses does no harm,
+        // and the next run that removes every icon deletes it.
+        const sheetsLeft = sheetCount - (sheetRun?.changed ?? 0) - (sheetRun?.skipped ?? 0);
 
-        for (const thumbnailImg of existingThumbnails) {
-            const result = await saasInstance.Delete(
-                `apps/${appId}/media/files/thumbnails/${thumbnailImg.name}`
+        if (sheetsLeft > 0) {
+            logger.info(
+                `  kept the thumbnail media files in the app media library, as ${sheetsLeft} sheet(s) may still use them`
             );
-            logger.debug(
-                `Deleted existing file ${JSON.stringify(
-                    thumbnailImg.name
-                )}, result=${JSON.stringify(result)}`
+        } else {
+            // Shared with the capture run's clean-up and with the dry run below, so all three
+            // agree on what counts as an existing thumbnail.
+            const existingThumbnails = await listExistingCloudThumbnails(
+                appId,
+                saasInstance,
+                logger,
+                'REMOVE SHEET ICONS'
             );
-            mediaFilesDeleted += 1;
-        }
+            let mediaFilesDeleted = 0;
 
-        if (appEntry) {
-            appEntry.mediaFilesDeleted = mediaFilesDeleted;
+            for (const thumbnailImg of existingThumbnails) {
+                const result = await saasInstance.Delete(
+                    `apps/${appId}/media/files/thumbnails/${thumbnailImg.name}`
+                );
+                logger.debug(
+                    `Deleted existing file ${JSON.stringify(
+                        thumbnailImg.name
+                    )}, result=${JSON.stringify(result)}`
+                );
+                mediaFilesDeleted += 1;
+            }
+
+            if (appEntry) {
+                appEntry.mediaFilesDeleted = mediaFilesDeleted;
+            }
+            logger.info(
+                `  deleted ${mediaFilesDeleted} thumbnail media file(s) from the app media library`
+            );
         }
-        logger.info(
-            `  deleted ${mediaFilesDeleted} thumbnail media file(s) from the app media library`
-        );
 
         // The run card's verdict now closes the run; this line stays for
         // anyone debugging at verbose.
