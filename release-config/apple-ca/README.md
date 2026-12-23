@@ -29,11 +29,16 @@ maintainer's own machine.
 
 ## Why they are committed rather than fetched
 
-`scripts/lib/macos-signing-keychain.sh` imports both into the throwaway signing keychain on every
-signing run. Nothing is installed on the machine itself. Committing them has two effects:
+`scripts/lib/macos-signing-keychain.sh` imports both into the throwaway signing keychain every time
+`scripts/sign-macos.sh` signs. Nothing is installed on the machine itself. Committing them has two
+effects:
 
-- a release does not depend on apple.com being reachable at the moment it is cut;
+- that script does not depend on apple.com being reachable at the moment it signs;
 - the signing keychain is self-contained, so the Mac needs no preparation.
+
+`.github/workflows/sign-macos.yaml` cannot read this folder: the job that signs takes nothing from
+the repository. It downloads both from the URLs above, and refuses them unless they have the hashes
+above. `src/__tests__/macos-signing-workflow.test.js` checks that those are the hashes of these files.
 
 Before this folder existed, `scripts/insider-build-mac.sh` downloaded the intermediate on every
 build, and `scripts/release-macos.sh` relied on the runner image having it.
@@ -48,4 +53,5 @@ shasum -a 256 release-config/apple-ca/*.cer
 openssl x509 -inform DER -in release-config/apple-ca/DeveloperIDG2CA.cer -noout -subject -enddate
 ```
 
-Replace the intermediate from Apple's URL before it expires, and update its hash above.
+Replace the intermediate from Apple's URL before it expires, and update its hash above and in
+`.github/workflows/sign-macos.yaml`.

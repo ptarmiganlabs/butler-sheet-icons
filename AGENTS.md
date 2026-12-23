@@ -132,9 +132,9 @@ The section above is about the browser BSI drives. This one is about the browser
 ## SEA (Single Executable App)
 
 - SEA config: `build-script/sea-config.json` — bundles `build.cjs` and enigma.js JSON schemas as assets
-- `scripts/release-*.sh` / `scripts/release-*.ps1` build the release binaries, **all three unsigned**: `scripts/sign-macos.sh` signs and notarizes the macOS one in a step of its own, `sign-win64` in `ci.yaml` signs Windows, and Linux is not signed (see below)
-- `scripts/insider-build-*.sh` / `scripts/insider-build-*.ps1` produce insider builds, unsigned. The macOS one is then signed and notarized by `scripts/sign-macos.sh`, as a release is; Windows and Linux insiders stay unsigned
-- The macOS binary is tested after it is signed, by `npm run test:binary`, in the release job, the insider build and the signing canary; the macOS leg of `pr-unit-tests` builds one, signs it ad hoc with the hardened runtime and `release-config/butler-sheet-icons.entitlements`, and tests that. A missing JIT entitlement makes the binary die at start (exit 133). No step that runs the binary or npm holds the Apple secrets: they are on the signing step alone
+- `scripts/release-*.sh` / `scripts/release-*.ps1` build the release binaries, **all three unsigned**: `sign-macos.yaml` signs and notarizes the macOS one, `sign-win64` in `ci.yaml` signs Windows, and Linux is not signed (see below)
+- `scripts/insider-build-*.sh` / `scripts/insider-build-*.ps1` produce insider builds, unsigned. The macOS one is then signed and notarized by `sign-macos.yaml`, as a release is; Windows and Linux insiders stay unsigned
+- The macOS binary is tested after it is signed, by `npm run test:binary`, in `sign-macos.yaml`, for a release, an insider build and the signing canary alike; the macOS leg of `pr-unit-tests` builds one, signs it ad hoc with the hardened runtime and `release-config/butler-sheet-icons.entitlements`, and tests that. A missing JIT entitlement makes the binary die at start (exit 133). No job that runs the binary or npm holds the Apple secrets: they are in the signing job alone
 - The macOS binary is signed with the identifier `com.ptarmiganlabs.butler-sheet-icons`, releases and insider builds alike, as homing and xray sign with theirs. It goes into the designated requirement, which is how macOS recognises a later build as the same program, so it never changes. `src/__tests__/binary.test.js` pins it, and under a Developer ID signature the whole requirement, team included. Builds up to 5.2.0 were named after the file
 - In SEA binaries, `__dirname`/`__filename` are unavailable; use the helpers in `src/lib/util/import-meta-url.js` (injected at build time)
 - Always clean up `build.cjs` and `sea-prep.blob` after builds
@@ -153,22 +153,25 @@ Releases are signed through **Azure Artifact Signing**, on GitHub-hosted runners
 
 ### macOS code signing
 
-Releases, insider builds and the weekly `macos-signing-canary` are signed with the Developer ID on GitHub-hosted `macos-15`, in two steps of one job. Building and signing are separate scripts so that the Apple secrets are only ever in the environment of the step that signs, and no dependency code runs in that step.
+Releases, insider builds and the weekly `macos-signing-canary` are signed with the Developer ID on GitHub-hosted `macos-15`, by one workflow they all call, `sign-macos.yaml`. As for Windows, the job that holds the signing credentials runs no repository code.
 
-- `scripts/release-macos.sh`, or `scripts/insider-build-mac.sh`, builds the binary and signs it ad hoc. It holds no secret.
-- `scripts/sign-macos.sh <binary> <zip>` signs it with the Developer ID and verifies the signature. It then zips it as `butler-sheet-icons/butler-sheet-icons`, the layout every release has had, and has Apple notarize the zip, refusing any verdict but `Accepted`. It runs no npm and never runs the binary.
-- **The signing step trusts nothing earlier steps could have changed.**
-  - It runs privileged bash, drops every variable but the six secrets and the few it names, and uses the system `PATH`.
-  - It refuses to sign if the signing kit differs from a digest recorded before `npm ci`. The kit is the script, its keychain library, the entitlements and `release-config/apple-ca/`.
-  - **Do not give the secrets back to the job or to the build step**, and change the three signing steps together.
+- **The caller's build job** runs `scripts/release-macos.sh`, or `scripts/insider-build-mac.sh`, which leaves the binary with an ad hoc signature, uploads it as `macos-arm64-unsigned`, and reports its SHA-256 as an output of the job. It holds no secret.
+- **`sign`** checks that it got the binary with that digest, signs in the `release-signing` environment, and verifies the signature: the identifier, the team, the hardened runtime and the timestamp. Then it zips the binary as `butler-sheet-icons/butler-sheet-icons`, the layout every release has had, and has Apple notarize that zip, refusing any verdict but `Accepted`. **It must never gain an `actions/checkout`, an `npm` step or a `./scripts` call, and must never run the binary.** Everything it needs is written out in the workflow, the entitlements included. A step that needs the repository belongs in the caller's build job or in `test`.
+- **`test`** runs `npm run test:binary` on the binary, out of that zip, beside the source it was built from.
+- **`publish-macos-arm64`**, in `ci.yaml`, checks that it has the zip that was notarized, and attaches it to the draft release.
+- **The caller passes the five Apple secrets by name.** A called workflow gets no secret it is not passed, those of its own environment included. `sign-macos.yaml` declares them as required, so a run whose caller leaves one out is refused at its start.
+- `src/__tests__/macos-signing-workflow.test.js` holds the workflows to all this, and runs the steps' own shell against stand-ins for Apple's tools on every pull request. Apple's side, a real signature and notarization, is the canary's to prove. Run it after changing `sign-macos.yaml` or `scripts/release-macos.sh`: `gh workflow run macos-signing-canary.yaml -R ptarmiganlabs/butler-sheet-icons --ref main`.
+
+**The signing kit is for variant builds.** `scripts/sign-macos.sh <binary> <zip>` signs, zips and notarizes a binary that is already built, the same way and with the same identifier. No workflow in this repository runs it, but a variant build does, so do not remove it, its keychain library, `release-config/butler-sheet-icons.entitlements` or `release-config/apple-ca/`.
+
 - `scripts/lib/macos-signing-keychain.sh` makes a throwaway keychain in a folder of the run's own, with a password made per run, and imports Apple's CAs into it from `release-config/apple-ca/`.
   - It never writes the default keychain.
   - It refuses when the search list cannot be read.
   - It writes the list back exactly as it found it, minus only its own `bsi-signing-*` entries.
 
-  That is what makes the scripts safe on a persistent Mac, such as a self-hosted runner or a maintainer's own machine, and not only on a runner that is thrown away.
+  That is what makes the kit safe on a persistent Mac, such as a self-hosted runner or a maintainer's own machine, and not only on a runner that is thrown away. `scripts/diag/macos-keychain-check.sh` audits such a Mac, by hand.
 - Notarization authenticates from that keychain (`notarytool store-credentials`, then `--keychain-profile`), so the twenty-minute wait carries no password on its command line. `PROD_MACOS_CI_KEYCHAIN_PWD` is no longer read.
-- `src/__tests__/macos-signing-kit.test.js` runs the kit against stand-ins for Apple's tools on every pull request. Apple's side, a real signature and notarization, is the canary's to prove. Run it after changing any of these: `gh workflow run macos-signing-canary.yaml -R ptarmiganlabs/butler-sheet-icons --ref main`.
+- `src/__tests__/macos-signing-kit.test.js` runs the kit against stand-ins for Apple's tools on every pull request.
 
 ### CI runners
 

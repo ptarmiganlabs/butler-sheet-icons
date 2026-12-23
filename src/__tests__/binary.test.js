@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 // Windows and Linux, and until this suite nothing ran the macOS one after it was signed: a signature
 // with the hardened runtime and an entitlement short of what V8 needs makes the binary die at
 // start, exit 133, and that would have shipped. `npm run test:binary` runs it, on the binary
-// BSI_BINARY names: the release, the insider build and the macOS leg of pr-unit-tests each run it
-// on the binary they sign, after signing.
+// BSI_BINARY names: sign-macos.yaml and the macOS leg of pr-unit-tests each run it on the binary
+// they sign, after signing.
 //
 // Without BSI_BINARY the suite skips, which is what `npm run test:unit` sees. REQUIRE_BINARY=1
 // turns that skip into a failure, so a job meant to test a binary cannot pass by testing nothing.
@@ -23,10 +23,10 @@ const ENTITLEMENTS = [
     'com.apple.security.cs.allow-unsigned-executable-memory',
 ];
 
-// The identifier scripts/sign-macos.sh signs release and insider builds with, and the
-// designated requirement codesign writes for it under a Developer ID signature, team included. macOS
-// recognises a later build as the same program by that requirement, so it is pinned: a script that
-// drops or changes the identifier, or a signing secret swapped for another team's identity, fails
+// The identifier sign-macos.yaml signs release and insider builds with, and the designated
+// requirement codesign writes for it under a Developer ID signature, team included. macOS
+// recognises a later build as the same program by that requirement, so it is pinned: a change that
+// drops or renames the identifier, or a signing secret swapped for another team's identity, fails
 // here rather than shipping. homing and xray pin theirs the same way.
 const IDENTIFIER = 'com.ptarmiganlabs.butler-sheet-icons';
 const REQUIREMENT = `identifier "${IDENTIFIER}" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "8DSHWRDQ8C"`;

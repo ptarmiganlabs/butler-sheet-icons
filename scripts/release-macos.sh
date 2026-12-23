@@ -2,9 +2,9 @@
 set -euo pipefail
 
 # Builds the release binary, ./${DIST_FILE_NAME}, and signs it ad hoc so that it runs. Nothing
-# more: the Developer ID signature and the notarization are scripts/sign-macos.sh's, run as a step
-# of its own. This script runs npm dependencies - esbuild and postject - so it is the half that must
-# never have the Apple secrets in its environment, and it reads none.
+# more: the Developer ID signature and the notarization come afterwards, in sign-macos.yaml, from a
+# job of its own. This script runs npm dependencies - esbuild and postject - so it is the half that
+# must never have the Apple secrets in its environment, and it reads none.
 
 # Create build directory if it doesn't exist
 mkdir -p ./build
@@ -25,7 +25,7 @@ codesign --remove-signature ${DIST_FILE_NAME}
 node scripts/bundle.mjs inject ${DIST_FILE_NAME}
 
 # arm64 macOS will not execute an unsigned binary at all. The ad hoc signature is what lets the
-# binary run before it is signed, and scripts/sign-macos.sh replaces it with the Developer ID's.
+# binary run before it is signed, and signing it replaces that with the Developer ID's.
 codesign --sign - --force "${DIST_FILE_NAME}"
 
 # Clean up
