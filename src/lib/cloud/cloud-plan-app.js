@@ -23,12 +23,8 @@ import { appProgressLine } from '../util/run-report-render.js';
  * list, the rank sort, and the exclude and blur rules - and records a decision
  * per sheet instead of acting on it.
  *
- * What it deliberately does not do is longer here than on QSEoW, because
- * `processCloudApp` performs a write surprisingly early: it deletes the app's
- * existing thumbnail media files before opening the engine session. A dry run
- * must not - so this function never touches `apps/{id}/media` beyond the
- * metadata read, never creates the image directory, and never launches a
- * browser, captures, uploads, or updates sheets.
+ * What it deliberately does not do: touch `apps/{id}/media`, create the image
+ * directory, launch a browser, capture, upload, or update sheets.
  *
  * @param {string} appId - The Cloud app to plan.
  * @param {import('./cloud-test-connection.js').QlikSaasInstance} saasInstance - QlikSaas object.
@@ -40,8 +36,7 @@ import { appProgressLine } from '../util/run-report-render.js';
  */
 export const cloudPlanApp = async (appId, saasInstance, options, report) => {
     // The same read the real run makes - shared rather than copied, so the two modes cannot
-    // drift apart. Clearing existing thumbnails is deliberately not done here: planning an app
-    // must not change it.
+    // drift apart.
     const { appMetadata, appIsPublished } = await readCloudAppContext(appId, saasInstance);
 
     const configEnigma = setupEnigmaConnection(appId, options);

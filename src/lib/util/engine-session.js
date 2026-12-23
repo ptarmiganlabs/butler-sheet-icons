@@ -40,9 +40,9 @@ import { isJsonRun } from './run-report-json.js';
  *       paths and the two icon-removal commands. The default log level is `info`, so this is the
  *       line that tells an operator the run reached their app.
  *     - A step re-opening an app already reported by the caller above it logs at `'verbose'`.
- *       Only the two `*-updatesheets` modules qualify: they are called solely from the
- *       screenshot paths, which have already announced the same app. Repeating it at `info`
- *       would print every app twice on a default-level run.
+ *       Only the two `*-updatesheets` modules and `cloud-delete-thumbnails.js` qualify: they are
+ *       called solely from the screenshot paths, which have already announced the same app.
+ *       Repeating it at `info` would print every app more than once on a default-level run.
  *
  *     Each module's `Opened app …` line follows the same rule, so the two lines in a module
  *     always agree. The removal commands used to mix them - session at `verbose`, `Opened app`

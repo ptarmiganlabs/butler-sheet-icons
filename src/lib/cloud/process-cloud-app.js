@@ -4,7 +4,7 @@ import { setupEnigmaConnection } from './cloud-enigma.js';
 import { logger } from '../../globals.js';
 import { qscloudUploadToApp } from './cloud-upload.js';
 import { qscloudUpdateSheetThumbnails } from './cloud-updatesheets.js';
-import { clearExistingCloudThumbnails } from './cloud-delete-thumbnails.js';
+import { deleteUnusedCloudThumbnails } from './cloud-delete-thumbnails.js';
 import { readCloudAppContext } from './cloud-app-context.js';
 import { takeSheetScreenshot } from './sheet-screenshot.js';
 import { CloudError } from '../util/errors.js';
@@ -62,10 +62,7 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
         ErrorClass: CloudError,
     });
     try {
-        // Clearing the old images is a Cloud-only side effect; the read below is shared with
-        // the dry-run planner so the two modes cannot drift apart.
-        await clearExistingCloudThumbnails(appId, saasInstance, logger);
-
+        // Shared with the dry-run planner so the two modes cannot drift apart.
         const { appMetadata, appIsPublished } = await readCloudAppContext(appId, saasInstance);
 
         // Configure Enigma.js
@@ -331,8 +328,20 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
             sheetRun.assertAllProcessed();
         }
 
+        // Up to this point the app has only been looked at, so a run that failed or was stopped
+        // has changed nothing in it. From here on, an image that a sheet shows is neither deleted
+        // nor replaced: the new ones are added next to them, and then the sheets are switched over.
+        // Whatever goes wrong on the way, every sheet has a thumbnail (issue #1217).
+        const namesInApp = await deleteUnusedCloudThumbnails(
+            createdFiles,
+            appId,
+            saasInstance,
+            options,
+            logger
+        );
+
         // Upload to QS Cloud app
-        await qscloudUploadToApp(createdFiles, appId, options);
+        const uploadedFiles = await qscloudUploadToApp(createdFiles, appId, options, namesInApp);
 
         // Update sheets in app
         let sheetsUpdated;
@@ -342,7 +351,7 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
         // that follows would otherwise skip `recordAppOutcome` below and the
         // verdict would report zero for work that was done.
         try {
-            sheetsUpdated = await qscloudUpdateSheetThumbnails(createdFiles, appId, options);
+            sheetsUpdated = await qscloudUpdateSheetThumbnails(uploadedFiles, appId, options);
         } catch (err) {
             recordAppOutcome(appEntry, {
                 sheetsUpdated: err?.sheetsUpdated ?? 0,

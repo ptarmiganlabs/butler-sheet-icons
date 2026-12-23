@@ -4,10 +4,36 @@ import path from 'path';
 import { logger, setLoggingLevel } from '../../globals.js';
 import { CloudError } from '../util/errors.js';
 import QlikSaas from './cloud-repo.js';
+import { isAbortArtifact } from '../util/abort-artifact.js';
+import { interruptAbortSignal, isInterrupted } from '../util/interrupt.js';
 import { logError } from '../util/log-error.js';
 
 /**
+ * Picks the name an image gets in the app: its own if that is free, otherwise the first one that is
+ * with a number added, such as `thumbnail-3-2.png`.
+ *
+ * @param {string} fileName - Short name of the file on disk.
+ * @param {Set<string>} namesInApp - Names of the images that are in the app already.
+ *
+ * @returns {string} The name.
+ */
+const freeName = (fileName, namesInApp) => {
+    const { name, ext } = path.parse(fileName);
+    let candidate = fileName;
+
+    for (let n = 2; namesInApp.has(candidate); n += 1) {
+        candidate = `${name}-${n}${ext}`;
+    }
+
+    return candidate;
+};
+
+/**
  * Uploads image files to a Qlik Sense Cloud app.
+ *
+ * The images that are in the app already stay as they are, because sheets are showing them. Qlik
+ * Cloud would not have it any other way: an upload to a name that is taken is refused. So an image
+ * whose name is taken gets another one, and the sheets have to be given the names this returns.
  *
  * @param {Array<object>} filesToUpload - Array of objects describing the files to be
  *     uploaded, each file represented as an object with properties `fileNameShort`
@@ -22,14 +48,17 @@ import { logError } from '../util/log-error.js';
  *     - `tenanturl` (string): URL of the Qlik Sense Cloud tenant.
  *     - `apikey` (string): API key for authentication.
  *     - `imagedir` (string): Directory path for storing image thumbnails.
+ * @param {Set<string>} [namesInApp] - Names of the images that are in the app already.
  *
- * @returns {Promise<void>} Resolves only when every qualifying file was uploaded.
+ * @returns {Promise<Array<object>>} The files that were uploaded, with the names they have in the
+ *     app. Resolves only when every qualifying file was uploaded.
  *
  * @throws {CloudError} When any file failed to upload, or the upload could not be set up
- *     at all. The caller must not go on to point sheets at images that are not there.
+ *     at all, or the run was interrupted. The caller must not go on to point sheets at images
+ *     that are not there.
  */
-export const qscloudUploadToApp = async (filesToUpload, appId, options) => {
-    let uploadedCount = 0;
+export const qscloudUploadToApp = async (filesToUpload, appId, options, namesInApp = new Set()) => {
+    const uploadedFiles = [];
     let failedCount = 0;
 
     try {
@@ -54,12 +83,41 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options) => {
         logger.debug(`Files to be uploaded to Qlik Sense Cloud`);
         filesToUpload.forEach((file) => logger.debug(JSON.stringify(file)));
 
+        /**
+         * Uploads one image.
+         *
+         * @param {string} fileName - Short name of the file on disk.
+         *
+         * @returns {Promise<string>} The name the image has in the app.
+         */
+        const upload = async (fileName) => {
+            const fileData = fs.readFileSync(path.join(iconFolderAbsolute, fileName));
+            const nameInApp = freeName(fileName, namesInApp);
+
+            const apiUrl = `apps/${appId}/media/files/thumbnails/${nameInApp}`;
+            logger.verbose(`Uploading file: ${fileName}, named ${nameInApp} in the app`);
+            logger.debug(`Thumbnail image upload URL: ${apiUrl}`);
+
+            const result = await saasInstance.Put({
+                path: apiUrl,
+                data: fileData,
+                contentType: 'application/octet-stream',
+            });
+            logger.debug(`QS Cloud image upload result=${JSON.stringify(result)}`);
+
+            return nameInApp;
+        };
+
         for (const file of filesToUpload) {
+            // No sheet has been changed yet, so stopping here leaves the app with the thumbnails
+            // it had.
+            if (isInterrupted()) {
+                break;
+            }
+
             // Each file is isolated so one bad image does not skip the ones after it.
             // Failures are counted rather than ignored - see the throw below the loop.
             try {
-                logger.verbose(`Uploading file: ${file.fileNameShort}`);
-
                 // Get complete path for file
                 const fileFullPath = path.join(iconFolderAbsolute, file.fileNameShort);
                 logger.debug(`fileFullPath: ${fileFullPath}`);
@@ -72,46 +130,25 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options) => {
                     file.fileNameShort.substring(0, 10) === 'thumbnail-' &&
                     path.extname(file.fileNameShort) === '.png'
                 ) {
-                    const apiUrl = `apps/${appId}/media/files/thumbnails/${file.fileNameShort}`;
-                    logger.debug(`Thumbnail image upload URL: ${apiUrl}`);
-
-                    const fileData = fs.readFileSync(fileFullPath);
-
-                    const result = await saasInstance.Put({
-                        path: apiUrl,
-                        data: fileData,
-                        contentType: 'application/octet-stream',
-                    });
-
-                    logger.debug(`QS Cloud image upload result=${JSON.stringify(result)}`);
-                    logger.verbose(`Image upload done.`);
+                    const uploadedFile = {
+                        ...file,
+                        fileNameShort: await upload(file.fileNameShort),
+                    };
 
                     if (file.fileNameShortBlurred) {
-                        const blurredFileFullPath = path.join(
-                            iconFolderAbsolute,
-                            file.fileNameShortBlurred
-                        );
-                        const blurredApiUrl = `apps/${appId}/media/files/thumbnails/${file.fileNameShortBlurred}`;
-                        logger.debug(`Blurred thumbnail upload URL: ${blurredApiUrl}`);
-
-                        const blurredFileData = fs.readFileSync(blurredFileFullPath);
-                        const blurredResult = await saasInstance.Put({
-                            path: blurredApiUrl,
-                            data: blurredFileData,
-                            contentType: 'application/octet-stream',
-                        });
-
-                        logger.debug(
-                            `QS Cloud blurred image upload result=${JSON.stringify(blurredResult)}`
-                        );
-                        logger.verbose(`Blurred image upload done.`);
+                        uploadedFile.fileNameShortBlurred = await upload(file.fileNameShortBlurred);
                     }
 
-                    uploadedCount += 1;
+                    uploadedFiles.push(uploadedFile);
                 } else if (fileStat.isDirectory()) {
                     logger.verbose(`${fileFullPath} is a directory, skipping.`);
                 }
             } catch (err) {
+                // The interrupt cut a wait short (see `cloud-repo-request.js`). Not a failure.
+                if (isInterrupted() && isAbortArtifact(err)) {
+                    break;
+                }
+
                 failedCount += 1;
                 logError('CLOUD UPLOAD 1', err);
             }
@@ -130,11 +167,24 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options) => {
     // working icons keep them, rather than being pointed at images that are not there.
     if (failedCount > 0) {
         throw new CloudError(
-            `Failed to upload ${failedCount} of ${failedCount + uploadedCount} thumbnail image(s) to Qlik Sense Cloud app ${appId}`
+            `Failed to upload ${failedCount} of ${failedCount + uploadedFiles.length} thumbnail image(s) to Qlik Sense Cloud app ${appId}`
+        );
+    }
+
+    // After the failures, which are still there when the run is started again. The cause is what
+    // makes this count as an app that was stopped, and not one that failed (issue #1210).
+    if (isInterrupted()) {
+        throw new CloudError(
+            `App ${appId} was abandoned when the run was interrupted, before any sheet had been given its new thumbnail`,
+            { cause: interruptAbortSignal().reason }
         );
     }
 
     // The countable line the per-file lines above used to approximate. Counted
     // per sheet - each upload carries its blurred variant alongside.
-    logger.info(`  uploaded thumbnails for ${uploadedCount} sheet(s) to the app's media library`);
+    logger.info(
+        `  uploaded thumbnails for ${uploadedFiles.length} sheet(s) to the app's media library`
+    );
+
+    return uploadedFiles;
 };

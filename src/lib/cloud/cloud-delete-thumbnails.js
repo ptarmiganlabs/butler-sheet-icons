@@ -1,44 +1,20 @@
-import { logError } from '../util/log-error.js';
+import { setupEnigmaConnection } from './cloud-enigma.js';
+import { withEngineSession } from '../util/engine-session.js';
+import { isInterrupted } from '../util/interrupt.js';
+import { logError, describeWithCauses } from '../util/log-error.js';
+import { getSheetList } from '../util/sheet-list.js';
 
 /**
- * Deletes a single thumbnail image from a Qlik Sense Cloud app's media library.
- *
- * @param {object} thumbnailImg - Thumbnail image object from the media library list.
- * @param {string} appId - App ID of the app to which the thumbnail belongs.
- * @param {object} saasInstance - Instance of the QlikSaas class, with the Qlik Sense Cloud tenant configured.
- * @param {object} logger - Logger instance.
- *
- * @returns {Promise<void>} Resolves when the thumbnail has been deleted (or has already been removed).
+ * The names BSI gives its images, with the sheet's number as the first group: `thumbnail-3.png` and
+ * `thumbnail-3-blurred.png` for sheet 3, and either with a number added when that name was taken
+ * (see `cloud-upload.js`).
  */
-export async function deleteCloudAppThumbnail(thumbnailImg, appId, saasInstance, logger) {
-    try {
-        logger.verbose(
-            `Deleting existing thumbnail "${thumbnailImg.name}" for app ${appId}, media path is "apps/${appId}/media/files/thumbnails/${thumbnailImg.name}"`
-        );
-        const result = await saasInstance.Delete(
-            `apps/${appId}/media/files/thumbnails/${thumbnailImg.name}`
-        );
-        logger.debug(
-            `Deleted existing file ${thumbnailImg.name}, result=${JSON.stringify(result)}`
-        );
-    } catch (err) {
-        // Applies the same split as `logError` in ../util/log-error.js, but through the logger
-        // this function is given rather than the global one. The injected logger is this
-        // function's contract with its caller, so the shared helper is deliberately not used.
-        logger.error(
-            `CREATE THUMBNAILS 3: Error deleting existing thumbnail: ${err?.message ?? err}`
-        );
-        if (err?.stack) {
-            logger.debug(err.stack);
-        }
-        throw new Error('Error deleting existing thumbnail', { cause: err });
-    }
-}
+const OWN_IMAGE_NAME = /^thumbnail-(\d+)(-blurred)?(-\d+)?\.png$/;
 
 /**
  * Lists the thumbnail images already in an app's media library.
  *
- * Three places needed this: the pre-flight clear before a capture run, the delete pass in
+ * Three places needed this: the clean-up in a capture run, the delete pass in
  * `cloud-remove-sheet-icons.js`, and that command's dry-run counterpart. All three carried their own
  * copy of the same folder predicate and the same two endpoints, and the last two are a real-run and
  * planner pair - so the dry run and the run it predicts could come to disagree about how many files
@@ -89,34 +65,139 @@ export const listExistingCloudThumbnails = async (appId, saasInstance, logger, l
 };
 
 /**
- * Removes every thumbnail already in an app's media library, before new ones are captured.
+ * Reads the address of the thumbnail each sheet in an app shows.
  *
- * Cloud clears the old images and QSEoW does not - a real difference between the platforms, not an
- * oversight, and one ptarmiganlabs/butler-sheet-icons#1091 records as staying per-platform. Pulled
- * out of `process-cloud-app.js` so that module's pre-flight is two named calls rather than forty
- * inline lines, which is what #1091 step 3 assumed was already true.
- *
- * The dry-run planner deliberately does not call this: planning an app must not change it.
+ * Sheet by sheet, from the properties: the thumbnail in the sheet list has no address in it (see
+ * `test-helpers/sheet-icon-state.js`).
  *
  * @param {string} appId - Qlik Sense app ID.
+ * @param {object} options - The run's options, for the engine connection.
+ *
+ * @returns {Promise<string[]>} One address per sheet, empty for a sheet without a thumbnail.
+ */
+const readSheetThumbnailUrls = async (appId, options) =>
+    withEngineSession(
+        setupEnigmaConnection(appId, options),
+        {
+            logPrefix: 'CLOUD SHEET THUMBNAILS',
+            loglevel: options.loglevel,
+            connectionLabel: `Qlik Sense Cloud tenant ${options.tenanturl}`,
+        },
+        async (global) => {
+            const app = await global.openDoc(appId, '', '', '', false);
+            const urls = [];
+
+            for (const sheet of await getSheetList(app)) {
+                const sheetObj = await app.getObject(sheet.qInfo.qId);
+                const properties = await sheetObj.getProperties();
+                urls.push(properties?.thumbnail?.qStaticContentUrlDef?.qUrl ?? '');
+            }
+
+            return urls;
+        }
+    );
+
+/**
+ * Whether any sheet shows an image as its thumbnail.
+ *
+ * @param {string} name - The image's file name.
+ * @param {string[]} thumbnailUrls - From {@link readSheetThumbnailUrls}.
+ *
+ * @returns {boolean} True when one does.
+ */
+const isShownBySheet = (name, thumbnailUrls) =>
+    thumbnailUrls.some((url) => url.includes(`/${name}`));
+
+/**
+ * Makes room in an app for new images, by deleting old ones that no sheet shows.
+ *
+ * To be called when all new images have been captured, right before they are uploaded. An image that
+ * a sheet shows is never deleted: a run can fail or be stopped at any point, and until the sheet has
+ * its new image there would be nothing left to show (issue #1217).
+ *
+ * The others are only deleted when they belong to a sheet that has a new image coming, or to a sheet
+ * the app no longer has. BSI does not see every sheet: other people's private copies of a sheet
+ * show the same images as the original, and are not in the list. An image that looks unused may be
+ * one of theirs. The names freed here are used again within seconds, so such a copy gets a new
+ * picture rather than none. For the same reason, the image a sheet showed until this run is not
+ * deleted at the end of it, but here, in the next run.
+ *
+ * An old image does no harm, so not being able to delete one is a warning and no more.
+ *
+ * @param {Array<object>} createdFiles - The new images, each with the number of its sheet as
+ *     `sheetPos`.
+ * @param {string} appId - Qlik Sense app ID.
  * @param {object} saasInstance - QlikSaas instance for the tenant.
+ * @param {object} options - The run's options, for the engine connection.
  * @param {object} logger - Logger instance.
  *
- * @returns {Promise<number>} How many thumbnail images were deleted.
+ * @returns {Promise<Set<string>>} The names of the images that are in the app now. The new ones have
+ *     to have other names: Qlik Cloud refuses an upload to a name that is taken.
  *
- * @throws {Error} When the existing thumbnails cannot be listed or a delete fails.
+ * @throws {Error} When the images in the app cannot be listed.
  */
-export const clearExistingCloudThumbnails = async (appId, saasInstance, logger) => {
-    const existingThumbnails = await listExistingCloudThumbnails(
+export const deleteUnusedCloudThumbnails = async (
+    createdFiles,
+    appId,
+    saasInstance,
+    options,
+    logger
+) => {
+    if (createdFiles.length === 0) {
+        return new Set();
+    }
+
+    const images = await listExistingCloudThumbnails(
         appId,
         saasInstance,
         logger,
         'CREATE THUMBNAILS 2'
     );
+    const namesInApp = new Set(images.map((image) => image.name));
 
-    for (const thumbnailImg of existingThumbnails) {
-        await deleteCloudAppThumbnail(thumbnailImg, appId, saasInstance, logger);
+    let thumbnailUrls;
+    try {
+        thumbnailUrls = namesInApp.size > 0 ? await readSheetThumbnailUrls(appId, options) : [];
+    } catch (err) {
+        logger.warn(
+            `CLOUD APP: Could not see which thumbnail images the sheets in app ${appId} use, so no old ones are deleted. The next run tries again. ${describeWithCauses(err)}`
+        );
+        return namesInApp;
     }
 
-    return existingThumbnails.length;
+    const capturedNumbers = new Set(createdFiles.map((file) => file.sheetPos));
+    const unusedNames = [...namesInApp].filter((name) => {
+        // Not a number for an image BSI did not make, and then neither of the first two holds.
+        const sheetNumber = Number(OWN_IMAGE_NAME.exec(name)?.[1]);
+
+        return (
+            (capturedNumbers.has(sheetNumber) || sheetNumber > thumbnailUrls.length) &&
+            !isShownBySheet(name, thumbnailUrls)
+        );
+    });
+    const failures = [];
+
+    for (const name of unusedNames) {
+        if (isInterrupted()) {
+            break;
+        }
+
+        try {
+            await saasInstance.Delete(`apps/${appId}/media/files/thumbnails/${name}`);
+            namesInApp.delete(name);
+            logger.verbose(
+                `Deleted thumbnail image "${name}", which no sheet in app ${appId} uses`
+            );
+        } catch (err) {
+            failures.push(err);
+        }
+    }
+
+    if (failures.length > 0 && !isInterrupted()) {
+        logger.warn(
+            `CLOUD APP: Could not delete ${failures.length} of ${unusedNames.length} old thumbnail images in app ${appId}. They do no harm there, and the next run tries again. ${describeWithCauses(failures[0])}`
+        );
+    }
+
+    return namesInApp;
 };

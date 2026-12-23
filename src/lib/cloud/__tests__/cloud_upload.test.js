@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 import path from 'path';
 
 import { CloudError } from '../../util/errors.js';
@@ -35,6 +35,8 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 
 const { logger } = await import('../../../globals.js');
 const { qscloudUploadToApp } = await import('../cloud-upload.js');
+const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
+const { isAbortArtifact } = await import('../../util/abort-artifact.js');
 
 const APP_ID = 'test-app-id';
 
@@ -168,6 +170,104 @@ describe('qscloudUploadToApp', () => {
             await qscloudUploadToApp([{ fileNameShort: 'thumbnail-1.png' }], APP_ID, BASE_OPTIONS);
 
             expect(Put).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe('names in the app', () => {
+        /** One sheet's images, as the capture step describes them. */
+        const SHEET_3 = {
+            sheetPos: 3,
+            fileNameShort: 'thumbnail-3.png',
+            blurred: true,
+            fileNameShortBlurred: 'thumbnail-3-blurred.png',
+        };
+
+        beforeEach(() => {
+            withFiles(['thumbnail-3.png', 'thumbnail-3-blurred.png']);
+        });
+
+        test('are the file names when those are free', async () => {
+            const uploaded = await qscloudUploadToApp([SHEET_3], APP_ID, BASE_OPTIONS, new Set());
+
+            expect(uploaded).toEqual([SHEET_3]);
+        });
+
+        test('get a number added when they are not, and are returned for the sheets', async () => {
+            const uploaded = await qscloudUploadToApp(
+                [SHEET_3],
+                APP_ID,
+                BASE_OPTIONS,
+                new Set(['thumbnail-3.png', 'thumbnail-3-2.png', 'thumbnail-3-blurred.png'])
+            );
+
+            expect(uploaded).toEqual([
+                {
+                    ...SHEET_3,
+                    fileNameShort: 'thumbnail-3-3.png',
+                    fileNameShortBlurred: 'thumbnail-3-blurred-2.png',
+                },
+            ]);
+            expect(uploadedPaths()).toEqual([
+                'apps/test-app-id/media/files/thumbnails/thumbnail-3-3.png',
+                'apps/test-app-id/media/files/thumbnails/thumbnail-3-blurred-2.png',
+            ]);
+            // Still the pictures from the files on disk, which have kept their names.
+            expect(Put.mock.calls.map((call) => String(call[0].data))).toEqual([
+                'bytes-of:thumbnail-3.png',
+                'bytes-of:thumbnail-3-blurred.png',
+            ]);
+        });
+    });
+
+    describe('when the run is interrupted', () => {
+        const TWO_SHEETS = [
+            { fileNameShort: 'thumbnail-1.png' },
+            { fileNameShort: 'thumbnail-2.png' },
+        ];
+
+        beforeEach(() => {
+            withFiles(['thumbnail-1.png', 'thumbnail-2.png']);
+        });
+
+        afterEach(() => {
+            resetInterruptState();
+        });
+
+        test('stops before the next sheet, and rejects so that no sheet is changed', async () => {
+            Put.mockImplementationOnce(async () => {
+                markInterrupted('SIGINT');
+                return { statusCode: 201 };
+            });
+
+            const err = await qscloudUploadToApp(TWO_SHEETS, APP_ID, BASE_OPTIONS).catch((e) => e);
+
+            expect(Put).toHaveBeenCalledTimes(1);
+            expect(err).toBeInstanceOf(CloudError);
+            expect(isAbortArtifact(err)).toBe(true);
+        });
+
+        test('an upload the interrupt cut short is not a failed one', async () => {
+            Put.mockImplementationOnce(async () => {
+                markInterrupted('SIGINT');
+                throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+            });
+
+            const err = await qscloudUploadToApp(TWO_SHEETS, APP_ID, BASE_OPTIONS).catch((e) => e);
+
+            expect(isAbortArtifact(err)).toBe(true);
+            expect(logger.error).not.toHaveBeenCalled();
+        });
+
+        test('an upload that had failed before it is still reported as that', async () => {
+            Put.mockImplementationOnce(async () => {
+                markInterrupted('SIGINT');
+                throw new Error('413 Payload Too Large');
+            });
+
+            const err = await qscloudUploadToApp(TWO_SHEETS, APP_ID, BASE_OPTIONS).catch((e) => e);
+
+            expect(err.message).toContain('Failed to upload 1 of 1 thumbnail image(s)');
+            expect(isAbortArtifact(err)).toBe(false);
         });
     });
 

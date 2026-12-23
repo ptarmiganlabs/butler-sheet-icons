@@ -8,8 +8,7 @@
  * question the other way: `readQseowAppContext` exists precisely "so the two modes cannot drift
  * apart", and this is Cloud adopting that.
  *
- * Deliberately a read and nothing else. Clearing the app's existing thumbnails is a side effect the
- * real run performs and the planner must not - see `clearExistingCloudThumbnails`.
+ * Deliberately a read and nothing else, because the planner must not change anything.
  *
  * @param {string} appId - Qlik Sense app ID.
  * @param {object} saasInstance - QlikSaas instance for the tenant.
