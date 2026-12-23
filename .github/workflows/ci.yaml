@@ -1042,6 +1042,8 @@ jobs:
     # build-win64 or publish-win64.
     runs-on: windows-latest
     timeout-minutes: 15
+    # Nothing a cache holds may reach this job: a cache is written by jobs that run npm code.
+    cache-mode: none
     # This line is what binds the OIDC subject, and the subject is not the obvious string. With the
     # immutable subject switched on, GitHub presents the owner and repository ids:
     #
