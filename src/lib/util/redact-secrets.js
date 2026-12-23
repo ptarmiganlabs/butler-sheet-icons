@@ -37,7 +37,8 @@
  *   let every all-lowercase password through *and* ate the capitalised word in
  *   `see --auth Options for details`, which is issue #949 exactly.
  * - Nothing in Butler Sheet Icons feeds a raw command line into this function.
- *   `process.argv` is never logged (it reaches Commander and nowhere else), and
+ *   `process.argv` is never logged (it reaches Commander and nowhere else), what
+ *   Commander repeats of it in an error goes through `redact-refusal.js`, and
  *   the one place a command line is rendered for a user - the interactive
  *   wizard's `formatCommandLine()` - redacts by *option key*, which is reliable
  *   because it knows which option is a secret rather than guessing from shape.

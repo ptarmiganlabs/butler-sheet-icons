@@ -138,4 +138,23 @@ describe('stampCommandErrors', () => {
         expect(() => root.parse(['qseow', 'create-sheet-thumbnails'], { from: 'user' })).toThrow();
         expect(written.join('')).toBe("error: required option '--host <host>' not specified\n");
     });
+
+    // Issue #1267. What is hidden, and what is not, is tested with `redactRefusal`.
+    test('keeps what looks like a secret out of the error', () => {
+        const written = [];
+        const root = buildTree(written);
+
+        stampCommandErrors(root, {
+            stamp: 'bsi 1.0.0',
+            isTerminal: () => false,
+            announce: createVersionNotice().announceEarlyStop,
+        });
+
+        expect(() =>
+            root.parse(['qseow', 'create-sheet-thumbnails', '--host', 'x', '--apikye=NotAKey'], {
+                from: 'user',
+            })
+        ).toThrow();
+        expect(written.join('')).toBe("bsi 1.0.0\nerror: unknown option '--apikye=[REDACTED]'\n");
+    });
 });

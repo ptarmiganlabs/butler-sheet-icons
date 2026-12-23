@@ -1,3 +1,5 @@
+import { redactRefusal } from './redact-refusal.js';
+
 /**
  * The version, said once, even when a run stops before its header.
  *
@@ -99,7 +101,8 @@ const notice = createVersionNotice();
 export const { noteVersionShown, announceEarlyStop } = notice;
 
 /**
- * Put the version ahead of every error Commander reports, on every command in the tree.
+ * Put the version ahead of every error Commander reports, on every command in the tree, and keep
+ * secrets out of that error (see `redactRefusal`).
  *
  * Commander does not pass output settings down to commands attached with `addCommand`, which is how
  * every command here is attached, so the whole tree is walked. Call it once the tree is complete -
@@ -125,7 +128,7 @@ export const stampCommandErrors = (
                 writeRaw: write,
                 writeLine: (line) => write(`${line}\n`),
             });
-            write(text);
+            write(redactRefusal(text));
         },
     });
 
