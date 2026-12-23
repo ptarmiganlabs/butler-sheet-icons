@@ -1,7 +1,13 @@
 import { test, expect } from '@jest/globals';
 import 'dotenv/config';
 
+import { logger } from '../../../globals.js';
 import { qscloudCreateThumbnails } from '../cloud-create-thumbnails.js';
+import { resolveCloudAppSelection } from '../cloud-app-selection.js';
+import { listExistingCloudThumbnails } from '../cloud-delete-thumbnails.js';
+import { setupEnigmaConnection } from '../cloud-enigma.js';
+import QlikSaas from '../cloud-repo.js';
+import { readSheetIconState } from '../../test-helpers/sheet-icon-state.js';
 import { browserInstalled } from '../../browser/browser-installed.js';
 import { browserUninstallAll } from '../../browser/browser-uninstall.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
@@ -87,6 +93,37 @@ test(
         const data = await qscloudCreateThumbnails(options);
 
         expect(resultExitCode(data)).toBe(0);
+
+        // Every sheet shows an image that exists. Only the tenant can answer this: it refuses an
+        // upload to a name that is taken, so a run over an app that already has thumbnails puts the
+        // new images beside the old ones and then switches the sheets over (issue #1217).
+        const saasInstance = new QlikSaas({ url: options.tenanturl, token: options.apikey });
+        const { appIds } = await resolveCloudAppSelection(saasInstance, options);
+        const logPrefix = 'CLOUD CREATE THUMBNAILS TEST';
+        let sheetsChecked = 0;
+
+        for (const appId of new Set(appIds)) {
+            const folder = `/api/v1/apps/${appId}/media/files/thumbnails/`;
+            const images = await listExistingCloudThumbnails(
+                appId,
+                saasInstance,
+                logger,
+                logPrefix
+            );
+            const sheets = await readSheetIconState(setupEnigmaConnection(appId, options), appId, {
+                logPrefix,
+                loglevel: options.loglevel,
+                connectionLabel: `Qlik Sense Cloud tenant ${options.tenanturl}`,
+            });
+            const shown = sheets
+                .filter((sheet) => sheet.iconUrl.startsWith(folder))
+                .map((sheet) => sheet.iconUrl.slice(folder.length));
+
+            expect(images.map((image) => image.name)).toEqual(expect.arrayContaining(shown));
+            sheetsChecked += shown.length;
+        }
+
+        expect(sheetsChecked).toBeGreaterThan(0);
     },
     defaultTestTimeout
 );

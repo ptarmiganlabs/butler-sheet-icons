@@ -194,14 +194,14 @@ test(
             Object.values(state).some((sheets) => sheetIdsWithIcon(sheets).length > 0);
 
         // An app whose sheets carry icons but whose media library holds none of the files
-        // behind them is arranged, not asserted against. That state is reachable without
-        // anything being broken: creating thumbnails on Cloud deletes the old media before
-        // uploading the new, so a create run that failed in between leaves sheets pointing at
-        // files that no longer exist. This test used to assert the pairing here and fail on
-        // it, which made it depend on the tenant's history and on which test had run before
-        // it - it failed on exactly this the first time it ran in CI, and the create-thumbnails
-        // test later in the same job repaired the tenant behind it. Creating thumbnails
-        // restores both halves, so arranging covers this case as naturally as the no-icons one.
+        // behind them is arranged, not asserted against. BSI up to 6.0.1 could leave an app
+        // like that: it deleted the old media before it had made the new, so a create run that
+        // failed in between left sheets pointing at files that no longer existed (issue #1217).
+        // This test used to assert the pairing here and fail on it, which made it depend on the
+        // tenant's history and on which test had run before it - it failed on exactly this the
+        // first time it ran in CI, and the create-thumbnails test later in the same job repaired
+        // the tenant behind it. Creating thumbnails restores both halves, so arranging covers
+        // this case as naturally as the no-icons one.
         const iconsWithoutMedia = appIds.filter(
             (appId) => sheetIdsWithIcon(iconsBefore[appId]).length > 0 && mediaBefore[appId] === 0
         );
@@ -321,13 +321,13 @@ test(
             // no way round it, because one sheet of the CI app is always excluded (hidden by a
             // show condition): the app never reaches "every sheet has an icon", and the arrange
             // would run a full create pass on every run - the cost the comment above warns about.
-            // The URLs are not compared: they are derived from the app id and the sheet number,
-            // so they say nothing a fresh upload would not.
+            // The URLs are not compared: a sheet's image gets a name that is free in the app, so
+            // the restored one can have another name than the one that was removed.
             expect(sheetTitlesMissingIcon(iconsBefore[appId], iconsRestored[appId])).toEqual([]);
 
             // And the media files are back. Not compared to `mediaBefore`: removal deletes every
-            // image in the folder, including ones left by earlier runs with different blur
-            // options, so a restored count is legitimately lower than the count it replaced.
+            // image in the folder, including ones left by earlier runs, so a restored count is
+            // legitimately lower than the count it replaced.
             if (sheetIdsWithIcon(iconsBefore[appId]).length > 0) {
                 expect(mediaRestored[appId]).toBeGreaterThan(0);
             }

@@ -27,8 +27,10 @@ jest.unstable_mockModule('../../../globals.js', () => ({
         error: jest.fn(),
         warn: jest.fn(),
     },
+    sleep: jest.fn().mockResolvedValue(undefined),
 }));
 
+const { sleep } = await import('../../../globals.js');
 const request = (await import('../cloud-repo-request.js')).default;
 
 const MAIN_CONFIG = { baseURL: 'https://tenant.eu.qlikcloud.com', version: '1', token: 'tkn' };
@@ -120,6 +122,115 @@ describe('cloud-repo-request pagination', () => {
         axios.mockResolvedValueOnce({ status: 200, data: { data: 'oops' } });
 
         await expect(get()).resolves.toEqual({ data: 'oops' });
+    });
+});
+
+describe('a request that was one too many', () => {
+    /**
+     * What a request that Qlik Cloud turned away rejects with, as the interceptor passes it on.
+     *
+     * @param {string} [retryAfter] - Seconds to wait, as sent in the `Retry-After` header.
+     *
+     * @returns {Promise<object>} The rejection.
+     */
+    const tooMany = (retryAfter) =>
+        interceptors
+            .rejected(
+                Object.assign(new Error('Request failed with status code 429'), {
+                    response: {
+                        status: 429,
+                        headers: retryAfter ? { 'retry-after': retryAfter } : {},
+                    },
+                })
+            )
+            .catch((e) => e);
+
+    test('is sent again once the time Qlik Cloud asked for has passed', async () => {
+        axios
+            .mockRejectedValueOnce(await tooMany('13'))
+            .mockResolvedValueOnce({ status: 200, data: { data: [{ id: 1 }] } });
+
+        expect(await get()).toEqual([{ id: 1 }]);
+        expect(sleep.mock.calls).toEqual([[13000]]);
+    });
+
+    test('is sent again after ten seconds when Qlik Cloud does not say how long', async () => {
+        axios
+            .mockRejectedValueOnce(await tooMany())
+            .mockResolvedValueOnce({ status: 200, data: { data: [] } });
+
+        await get();
+
+        expect(sleep.mock.calls).toEqual([[10000]]);
+    });
+
+    test('uploads the whole file again, not what the first attempt left of it', async () => {
+        const uploaded = [];
+        /**
+         * Reads the body to the end, as sending it does.
+         *
+         * @param {object} config - The axios config.
+         *
+         * @returns {Promise<void>} Resolves when the body has been read.
+         */
+        const send = async (config) => {
+            const chunks = [];
+            for await (const chunk of config.data) chunks.push(chunk);
+            uploaded.push(Buffer.concat(chunks).toString());
+        };
+        const rejection = await tooMany('1');
+        axios
+            .mockImplementationOnce(async (config) => {
+                await send(config);
+                throw rejection;
+            })
+            .mockImplementationOnce(async (config) => {
+                await send(config);
+                return { status: 200 };
+            });
+
+        await request(
+            MAIN_CONFIG,
+            'apps/1/media/files/thumbnails/thumbnail-1.png',
+            'put',
+            Buffer.from('the image'),
+            'application/octet-stream'
+        );
+
+        expect(uploaded).toEqual(['the image', 'the image']);
+    });
+
+    test('fails when it is still one too many after five more attempts', async () => {
+        const rejection = await tooMany('1');
+        axios.mockImplementation(async () => {
+            throw rejection;
+        });
+
+        await expect(get()).rejects.toBe(rejection);
+
+        expect(axios).toHaveBeenCalledTimes(6);
+        expect(sleep).toHaveBeenCalledTimes(5);
+        axios.mockReset();
+    });
+
+    test('stops waiting when the run is interrupted', async () => {
+        const aborted = Object.assign(new Error('The operation was aborted'), {
+            name: 'AbortError',
+        });
+        axios.mockRejectedValueOnce(await tooMany('60'));
+        sleep.mockRejectedValueOnce(aborted);
+
+        await expect(get()).rejects.toBe(aborted);
+        expect(axios).toHaveBeenCalledTimes(1);
+    });
+
+    test('no other failure is tried again', async () => {
+        axios.mockRejectedValueOnce({ status: 503, message: 'Service Unavailable' });
+
+        await expect(get()).rejects.toMatchObject({ status: 503 });
+
+        expect(axios).toHaveBeenCalledTimes(1);
+        expect(sleep).not.toHaveBeenCalled();
     });
 });
 

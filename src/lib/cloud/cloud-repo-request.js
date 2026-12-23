@@ -1,7 +1,13 @@
 import axios from 'axios';
 import FormData from 'form-data';
 import { Readable } from 'stream';
-import { logger } from '../../globals.js';
+import { logger, sleep } from '../../globals.js';
+
+/** How many times a request is sent again after Qlik Cloud has said there were too many. */
+const MAX_RATE_LIMIT_RETRIES = 5;
+
+/** How long to wait before that, in seconds, should Qlik Cloud not say. */
+const DEFAULT_RATE_LIMIT_WAIT = 10;
 
 axios.interceptors.response.use(
     async (response) => {
@@ -47,6 +53,8 @@ axios.interceptors.response.use(
             message: e?.message ?? String(e),
             code: e?.code,
             response: e?.response ? { status: e.response.status } : undefined,
+            // How many seconds to wait before trying again. Qlik Cloud sends it with a 429.
+            retryAfter: e?.response?.headers?.['retry-after'],
         })
 );
 
@@ -135,7 +143,7 @@ async function makeRequest(config, data = []) {
 }
 
 /**
- * Makes a request to the Qlik Cloud Repository API.
+ * Makes a request to the Qlik Cloud Repository API, once.
  *
  * @param {object} mainConfig - Configuration object for Qlik Cloud.
  * @param {string} path - Path to make the request to.
@@ -147,7 +155,7 @@ async function makeRequest(config, data = []) {
  *
  * @returns {Promise<object|Array>} The response data.
  */
-const request = async (
+const sendRequest = async (
     mainConfig,
     path,
     type,
@@ -195,6 +203,38 @@ const request = async (
     if (response.data) return response.data;
     if (type === 'post') return response.status;
     return response;
+};
+
+/**
+ * Makes a request to the Qlik Cloud Repository API, and makes it again when Qlik Cloud turned it
+ * away for being one too many.
+ *
+ * Qlik Cloud takes 100 uploads and deletes a minute from one user, and answers the rest with a 429
+ * that says how long to wait. BSI gets there: a sheet can take four of them, two old images to
+ * delete and two new ones to upload, at some 0.2 seconds each. That is an app with 25 sheets.
+ *
+ * An interrupt ends the wait at once: `sleep` rejects, and so does the request.
+ *
+ * @param {...unknown} args - As for {@link sendRequest}.
+ *
+ * @returns {Promise<object|Array>} The response data.
+ */
+const request = async (...args) => {
+    for (let retries = 0; ; retries += 1) {
+        try {
+            return await sendRequest(...args);
+        } catch (err) {
+            if (err?.status !== 429 || retries === MAX_RATE_LIMIT_RETRIES) {
+                throw err;
+            }
+
+            const seconds = Number(err.retryAfter) || DEFAULT_RATE_LIMIT_WAIT;
+            logger.info(
+                `Qlik Sense Cloud limits how many requests it takes per minute. Waiting ${seconds} seconds before going on.`
+            );
+            await sleep(seconds * 1000);
+        }
+    }
 };
 
 export default request;

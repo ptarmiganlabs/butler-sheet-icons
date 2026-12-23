@@ -1,10 +1,13 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
-import {
-    deleteCloudAppThumbnail,
-    clearExistingCloudThumbnails,
-    listExistingCloudThumbnails,
-} from '../cloud-delete-thumbnails.js';
+const enigmaCreate = jest.fn();
+
+jest.unstable_mockModule('enigma.js', () => ({ default: { create: enigmaCreate } }));
+jest.unstable_mockModule('../cloud-enigma.js', () => ({ setupEnigmaConnection: () => ({}) }));
+
+const { listExistingCloudThumbnails, deleteUnusedCloudThumbnails } =
+    await import('../cloud-delete-thumbnails.js');
+const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
 
 const mockLogger = {
     info: jest.fn(),
@@ -15,149 +18,9 @@ const mockLogger = {
 };
 
 const APP_ID = 'test-app-id';
-const THUMBNAIL = { name: 'thumbnail-1.png', type: 'image' };
 
 beforeEach(() => {
     jest.clearAllMocks();
-});
-
-describe('deleteCloudAppThumbnail', () => {
-    test('deletes the thumbnail from the app media library', async () => {
-        const saasInstance = { Delete: jest.fn().mockResolvedValue({ statusCode: 204 }) };
-
-        await deleteCloudAppThumbnail(THUMBNAIL, APP_ID, saasInstance, mockLogger);
-
-        expect(saasInstance.Delete).toHaveBeenCalledWith(
-            'apps/test-app-id/media/files/thumbnails/thumbnail-1.png'
-        );
-    });
-
-    test('resolves without a value on success', async () => {
-        const saasInstance = { Delete: jest.fn().mockResolvedValue({ statusCode: 204 }) };
-
-        await expect(
-            deleteCloudAppThumbnail(THUMBNAIL, APP_ID, saasInstance, mockLogger)
-        ).resolves.toBeUndefined();
-    });
-
-    test('builds the path from the thumbnail name it is given', async () => {
-        const saasInstance = { Delete: jest.fn().mockResolvedValue({}) };
-
-        await deleteCloudAppThumbnail(
-            { name: 'thumbnail-7-blurred.png' },
-            'other-app',
-            saasInstance,
-            mockLogger
-        );
-
-        expect(saasInstance.Delete).toHaveBeenCalledWith(
-            'apps/other-app/media/files/thumbnails/thumbnail-7-blurred.png'
-        );
-    });
-
-    test('rejects when the delete fails', async () => {
-        const saasInstance = { Delete: jest.fn().mockRejectedValue(new Error('403 Forbidden')) };
-
-        await expect(
-            deleteCloudAppThumbnail(THUMBNAIL, APP_ID, saasInstance, mockLogger)
-        ).rejects.toThrow('Error deleting existing thumbnail');
-    });
-
-    test('keeps the API failure as the error cause', async () => {
-        const apiError = new Error('403 Forbidden');
-        const saasInstance = { Delete: jest.fn().mockRejectedValue(apiError) };
-
-        let thrown;
-        try {
-            await deleteCloudAppThumbnail(THUMBNAIL, APP_ID, saasInstance, mockLogger);
-        } catch (err) {
-            thrown = err;
-        }
-
-        expect(thrown.cause).toBe(apiError);
-    });
-
-    test('logs the failure before rethrowing', async () => {
-        const saasInstance = { Delete: jest.fn().mockRejectedValue(new Error('403 Forbidden')) };
-
-        await expect(
-            deleteCloudAppThumbnail(THUMBNAIL, APP_ID, saasInstance, mockLogger)
-        ).rejects.toThrow();
-
-        expect(mockLogger.error).toHaveBeenCalled();
-    });
-});
-
-describe('clearExistingCloudThumbnails', () => {
-    /**
-     * Builds a saas stub whose media library contains the given entries.
-     *
-     * @param {object} [opts] - Stub behaviour.
-     * @param {Array} [opts.mediaList] - What `media/list` returns.
-     * @param {Array} [opts.thumbnails] - What `media/list/thumbnails` returns.
-     *
-     * @returns {object} A saas-shaped object with `Get` and `Delete`.
-     */
-    const createSaas = ({ mediaList = [], thumbnails = [] } = {}) => ({
-        Get: jest.fn((path) =>
-            Promise.resolve(path.endsWith('/thumbnails') ? thumbnails : mediaList)
-        ),
-        Delete: jest.fn().mockResolvedValue({ statusCode: 204 }),
-    });
-
-    const THUMBNAIL_FOLDER = { type: 'directory', name: 'thumbnails' };
-
-    test('does nothing when the app has no thumbnails folder', async () => {
-        const saasInstance = createSaas({ mediaList: [{ type: 'directory', name: 'other' }] });
-
-        await clearExistingCloudThumbnails(APP_ID, saasInstance, mockLogger);
-
-        expect(saasInstance.Get).toHaveBeenCalledTimes(1);
-        expect(saasInstance.Delete).not.toHaveBeenCalled();
-    });
-
-    test('deletes every image in the thumbnails folder', async () => {
-        const saasInstance = createSaas({
-            mediaList: [THUMBNAIL_FOLDER],
-            thumbnails: [
-                { type: 'image', name: 'thumbnail-1.png' },
-                { type: 'image', name: 'thumbnail-2.png' },
-            ],
-        });
-
-        await clearExistingCloudThumbnails(APP_ID, saasInstance, mockLogger);
-
-        expect(saasInstance.Delete).toHaveBeenCalledTimes(2);
-    });
-
-    test('leaves entries that are not images alone', async () => {
-        const saasInstance = createSaas({
-            mediaList: [THUMBNAIL_FOLDER],
-            thumbnails: [
-                { type: 'image', name: 'thumbnail-1.png' },
-                { type: 'directory', name: 'nested' },
-            ],
-        });
-
-        await clearExistingCloudThumbnails(APP_ID, saasInstance, mockLogger);
-
-        expect(saasInstance.Delete).toHaveBeenCalledTimes(1);
-    });
-
-    test('throws when the existing thumbnails cannot be listed', async () => {
-        // Capturing over an app whose old images are in an unknown state is worse than stopping.
-        const saasInstance = createSaas({ mediaList: [THUMBNAIL_FOLDER] });
-        saasInstance.Get.mockImplementation((path) =>
-            path.endsWith('/thumbnails')
-                ? Promise.reject(new Error('403 Forbidden'))
-                : Promise.resolve([THUMBNAIL_FOLDER])
-        );
-
-        await expect(
-            clearExistingCloudThumbnails(APP_ID, saasInstance, mockLogger)
-        ).rejects.toThrow('Error getting existing thumbnails');
-        expect(saasInstance.Delete).not.toHaveBeenCalled();
-    });
 });
 
 describe('listExistingCloudThumbnails', () => {
@@ -216,25 +79,178 @@ describe('listExistingCloudThumbnails', () => {
     });
 });
 
-describe('clearExistingCloudThumbnails return value', () => {
-    test('reports how many images it deleted, for the caller to record', async () => {
-        const saasInstance = {
-            Get: jest.fn((path) =>
-                Promise.resolve(
-                    path.endsWith('/thumbnails')
-                        ? [
-                              { type: 'image', name: 'a.png' },
-                              { type: 'image', name: 'b.png' },
-                              { type: 'directory', name: 'nested' },
-                          ]
-                        : [{ type: 'directory', name: 'thumbnails' }]
-                )
-            ),
-            Delete: jest.fn().mockResolvedValue({ statusCode: 204 }),
+/**
+ * What this leaves the sheets with is covered in cloud_thumbnails_survive_failures.test.js, over
+ * whole runs. Here: what it does besides, and what it says.
+ */
+describe('deleteUnusedCloudThumbnails', () => {
+    const OPTIONS = { tenanturl: 'tenant.eu.qlikcloud.com', loglevel: 'info' };
+
+    /** The new images of an app whose only sheet has been captured. */
+    const NEW_IMAGES = [{ sheetPos: 1, fileNameShort: 'thumbnail-1.png' }];
+
+    /**
+     * Builds a saas stub for an app with the given images.
+     *
+     * @param {string[]} names - Names of the images in the app's thumbnails folder.
+     *
+     * @returns {object} A saas-shaped object with `Get` and `Delete`.
+     */
+    const createSaas = (names) => ({
+        Get: jest.fn(async (path) =>
+            path.endsWith('/thumbnails')
+                ? names.map((name) => ({ type: 'image', name }))
+                : [{ type: 'directory', name: 'thumbnails' }]
+        ),
+        Delete: jest.fn().mockResolvedValue({ statusCode: 204 }),
+    });
+
+    /**
+     * Wires the engine mock to an app with one sheet, which shows the given image.
+     *
+     * @param {string} name - Name of the image.
+     *
+     * @returns {void}
+     */
+    const withSheetShowing = (name) => {
+        const qUrl = `/api/v1/apps/${APP_ID}/media/files/thumbnails/${name}`;
+        const app = {
+            createSessionObject: async () => ({
+                getLayout: async () => ({
+                    qAppObjectList: { qItems: [{ qInfo: { qId: 'sheet-1' } }] },
+                }),
+            }),
+            getObject: async () => ({
+                getProperties: async () => ({ thumbnail: { qStaticContentUrlDef: { qUrl } } }),
+            }),
         };
 
-        const deleted = await clearExistingCloudThumbnails(APP_ID, saasInstance, mockLogger);
+        enigmaCreate.mockResolvedValue({
+            on: () => {},
+            open: async () => ({
+                engineVersion: async () => ({ qComponentVersion: '12.0.0' }),
+                openDoc: async () => app,
+            }),
+            close: async () => true,
+        });
+    };
 
-        expect(deleted).toBe(2);
+    afterEach(() => {
+        resetInterruptState();
+    });
+
+    test('does not even look at an app in which no sheet was captured', async () => {
+        const saas = createSaas(['thumbnail-1.png']);
+
+        const names = await deleteUnusedCloudThumbnails([], APP_ID, saas, OPTIONS, mockLogger);
+
+        expect(names).toEqual(new Set());
+        expect(saas.Get).not.toHaveBeenCalled();
+        expect(enigmaCreate).not.toHaveBeenCalled();
+    });
+
+    test('opens no engine session for an app that has no images', async () => {
+        const saas = createSaas([]);
+
+        const names = await deleteUnusedCloudThumbnails(
+            NEW_IMAGES,
+            APP_ID,
+            saas,
+            OPTIONS,
+            mockLogger
+        );
+
+        expect(names).toEqual(new Set());
+        expect(enigmaCreate).not.toHaveBeenCalled();
+    });
+
+    test('deletes what no sheet shows, and returns the names that are left', async () => {
+        withSheetShowing('thumbnail-1-2.png');
+        const saas = createSaas([
+            'thumbnail-1.png',
+            'thumbnail-1-2.png',
+            'thumbnail-1-blurred.png',
+            'logo.png',
+        ]);
+
+        const names = await deleteUnusedCloudThumbnails(
+            NEW_IMAGES,
+            APP_ID,
+            saas,
+            OPTIONS,
+            mockLogger
+        );
+
+        expect(saas.Delete.mock.calls).toEqual([
+            [`apps/${APP_ID}/media/files/thumbnails/thumbnail-1.png`],
+            [`apps/${APP_ID}/media/files/thumbnails/thumbnail-1-blurred.png`],
+        ]);
+        expect(names).toEqual(new Set(['thumbnail-1-2.png', 'logo.png']));
+    });
+
+    test('throws when the images cannot be listed, since the names that are taken are unknown', async () => {
+        const saas = createSaas([]);
+        saas.Get.mockRejectedValue(new Error('503 Service Unavailable'));
+
+        await expect(
+            deleteUnusedCloudThumbnails(NEW_IMAGES, APP_ID, saas, OPTIONS, mockLogger)
+        ).rejects.toThrow('503 Service Unavailable');
+    });
+
+    test('goes on past an image it cannot delete, and says how many there were and why', async () => {
+        withSheetShowing('thumbnail-1-2.png');
+        const saas = createSaas([
+            'thumbnail-1.png',
+            'thumbnail-1-2.png',
+            'thumbnail-1-blurred.png',
+        ]);
+        saas.Delete.mockRejectedValueOnce(new Error('403 Forbidden'));
+
+        const names = await deleteUnusedCloudThumbnails(
+            NEW_IMAGES,
+            APP_ID,
+            saas,
+            OPTIONS,
+            mockLogger
+        );
+
+        expect(names).toEqual(new Set(['thumbnail-1.png', 'thumbnail-1-2.png']));
+        expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+            expect.stringMatching(/Could not delete 1 of 2 .* test-app-id.* 403 Forbidden/)
+        );
+    });
+
+    test('deletes nothing, and says why, when it cannot see which images are in use', async () => {
+        enigmaCreate.mockRejectedValue(new Error('Socket closed'));
+        const saas = createSaas(['thumbnail-1.png']);
+
+        const names = await deleteUnusedCloudThumbnails(
+            NEW_IMAGES,
+            APP_ID,
+            saas,
+            OPTIONS,
+            mockLogger
+        );
+
+        expect(names).toEqual(new Set(['thumbnail-1.png']));
+        expect(saas.Delete).not.toHaveBeenCalled();
+        expect(mockLogger.warn).toHaveBeenCalledWith(
+            expect.stringMatching(/Could not see .* test-app-id .* Socket closed/)
+        );
+    });
+
+    test('stops at once when the run is interrupted, with nothing to warn about', async () => {
+        withSheetShowing('thumbnail-1-2.png');
+        const saas = createSaas(['thumbnail-1.png', 'thumbnail-1-blurred.png']);
+        saas.Delete.mockImplementation(async () => {
+            markInterrupted('SIGINT');
+            throw Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
+        });
+
+        await deleteUnusedCloudThumbnails(NEW_IMAGES, APP_ID, saas, OPTIONS, mockLogger);
+
+        expect(saas.Delete).toHaveBeenCalledTimes(1);
+        expect(mockLogger.warn).not.toHaveBeenCalled();
     });
 });

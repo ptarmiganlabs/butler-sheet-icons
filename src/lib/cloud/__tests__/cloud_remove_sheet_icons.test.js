@@ -464,6 +464,64 @@ describe('qscloudRemoveSheetIcons', () => {
         });
     });
 
+    describe('the image files when some sheet may still show one (issue #1217)', () => {
+        beforeEach(() => {
+            Get.mockImplementation(async (path) => {
+                if (path.endsWith('/media/list')) {
+                    return [{ type: 'directory', name: 'thumbnails' }];
+                }
+                if (path.endsWith('/media/list/thumbnails')) {
+                    return [
+                        { type: 'image', name: 'thumbnail-1.png' },
+                        { type: 'image', name: 'thumbnail-2.png' },
+                    ];
+                }
+                return [];
+            });
+        });
+
+        test('are kept when a sheet refuses the change', async () => {
+            const sheets = [makeSheet('sheet-1', 1), makeSheet('sheet-2', 2)];
+            const { app } = wireEnigma(sheets);
+            sheets[1].obj.setProperties.mockRejectedValue(new Error('Access denied'));
+
+            await qscloudRemoveSheetIcons({ ...BASE_OPTIONS });
+
+            expect(app.doSave).toHaveBeenCalledTimes(1);
+            expect(Delete).not.toHaveBeenCalled();
+            const infos = logger.info.mock.calls.map((call) => String(call[0])).join('\n');
+            expect(infos).toContain('kept the thumbnail media files');
+            expect(infos).toContain('1 sheet(s) may still use them');
+        });
+
+        test('are kept when the engine session is lost before any icon was removed', async () => {
+            // Counted apart from a failed sheet, because it is no fault of the sheet's.
+            const sheets = [makeSheet('sheet-1', 1), makeSheet('sheet-2', 2)];
+            wireEnigma(sheets);
+            sheets[0].obj.getProperties.mockRejectedValue(new Error('Not connected'));
+
+            expect(resultExitCode(await qscloudRemoveSheetIcons({ ...BASE_OPTIONS }))).toBe(1);
+
+            expect(Delete).not.toHaveBeenCalled();
+        });
+
+        test('are deleted when the only other sheets are ones without an icon', async () => {
+            wireEnigma([makeSheet('sheet-1', 1), makeSheet('sheet-2', 2, '')]);
+
+            await qscloudRemoveSheetIcons({ ...BASE_OPTIONS });
+
+            expect(Delete).toHaveBeenCalledTimes(2);
+        });
+
+        test('are deleted from an app that has no sheets', async () => {
+            wireEnigma([]);
+
+            await qscloudRemoveSheetIcons({ ...BASE_OPTIONS });
+
+            expect(Delete).toHaveBeenCalledTimes(2);
+        });
+    });
+
     describe('existing thumbnail images in the media library', () => {
         test('deletes every image in the thumbnails folder', async () => {
             wireEnigma([makeSheet('sheet-1', 1)]);

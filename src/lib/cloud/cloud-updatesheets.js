@@ -17,9 +17,10 @@ import { determineSheetBlurStatus } from './determine-sheet-blur-status.js';
  * Updates sheet thumbnails in a Qlik Sense Cloud app.
  *
  * @param {Array<object>} createdFiles - Array of objects describing the files
- * that were created during the thumbnail creation step. Each object includes
- * properties `fileNameShort` (short name of the file), and `fileNameShortBlurred`
- * (short name of the blurred file).
+ * that were created during the thumbnail creation step and then uploaded. Each object
+ * includes properties `fileNameShort` (short name of the file), and `fileNameShortBlurred`
+ * (short name of the blurred file). Both are the names the images have in the app, which
+ * `qscloudUploadToApp` returns, and not always the names of the files on disk.
  * @param {string} appId - The ID of the Qlik Sense Cloud app to process.
  * @param {object} options - Configuration options for updating the app.
  * @param {string} options.tenanturl - URL of the Qlik Sense Cloud tenant.
