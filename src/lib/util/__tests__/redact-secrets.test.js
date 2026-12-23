@@ -219,6 +219,25 @@ describe('redactSensitivePatterns', () => {
         expect(redactSensitivePatterns('logonpwd=hunter2')).toBe('logonpwd=[REDACTED]');
     });
 
+    test.each([
+        'logonpwd',
+        'password',
+        'passwd',
+        'pwd',
+        'secret',
+        'token',
+        'apiKey',
+        'api_token',
+        'access-key',
+        'auth',
+        'passphrase',
+        'client_secret',
+    ])('redacts %s in each form that it takes in text', (name) => {
+        expect(redactSensitivePatterns(`${name}=hunter2`)).toBe(`${name}=[REDACTED]`);
+        expect(redactSensitivePatterns(`--${name} "my pass"`)).toBe(`--${name} "[REDACTED]"`);
+        expect(redactSensitivePatterns(`{"${name}": "hunter2"}`)).toBe(`{"${name}": "[REDACTED]"}`);
+    });
+
     test('redacts a quoted secret value, spaces and all', () => {
         // Rule 3's value class excludes quote characters, so it stops at the opening quote -
         // and a password containing spaces, which is the only reason anyone quotes one,
@@ -295,5 +314,24 @@ describe('redactSensitivePatterns', () => {
         expect(redactSensitivePatterns('connected to qlik.example.com')).toBe(
             'connected to qlik.example.com'
         );
+        // Nothing stands between the `://` and the `@`, so there is nothing to hide.
+        expect(redactSensitivePatterns('connected to https://@qlik.example.com')).toBe(
+            'connected to https://@qlik.example.com'
+        );
+    });
+
+    // Issue #1270. These took from one to five seconds, because a rule started over at every
+    // position in the text. The limit is wide, so that a busy computer does not fail the test.
+    test.each([
+        ['one long word, as in a key', 'deadbeef01234567'.repeat(6250)],
+        ['addresses with no space between them', '"https://sense.example.com/x",'.repeat(3400)],
+        ['spaces after the name of a secret', `token${' '.repeat(100_000)}x`],
+    ])('is quick on 100 KB of text: %s', (_name, text) => {
+        const start = performance.now();
+        const out = redactSensitivePatterns(text);
+        const milliseconds = performance.now() - start;
+
+        expect(out).toBe(text);
+        expect(milliseconds).toBeLessThan(500);
     });
 });

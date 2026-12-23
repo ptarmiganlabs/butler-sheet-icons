@@ -109,6 +109,25 @@ describe('writeCrashDump', () => {
         expect(parsed.error.stack).not.toContain('/Users/admin/secret');
     });
 
+    test('a long error with no spaces in it does not hold up the dump (issue #1270)', async () => {
+        // As when an image is part of the error. 100 KB took almost six seconds, and a run that
+        // crashed stood still for that long before it could stop.
+        const image = 'iVBORw0KGgo/AAAA'.repeat(6250);
+        const err = new Error('boom');
+        err.stack = `Error: ${image}\n    at run (/Users/admin/private/src/foo.js:1:1)`;
+
+        const start = performance.now();
+        await writeCrashDump(err, 'manual');
+        const milliseconds = performance.now() - start;
+
+        const files = await listDumps();
+        const jsonFile = files.find((f) => f.endsWith('.json'));
+        const parsed = JSON.parse(await fs.promises.readFile(path.join(tmpDir, jsonFile), 'utf8'));
+
+        expect(parsed.error.stack).toBe(`Error: ${image}\n    at run (src/foo.js:1:1)`);
+        expect(milliseconds).toBeLessThan(1000);
+    });
+
     test('text dump contains the human-readable sections', async () => {
         const err = new Error('boom');
         await writeCrashDump(err, 'manual');
