@@ -30,6 +30,7 @@ jest.unstable_mockModule('../../util/engine-session.js', () => ({
 
 const { qseowPlanApp } = await import('../qseow-plan-app.js');
 const { createRunReport } = await import('../../util/run-report.js');
+const { logger } = await import('../../../globals.js');
 
 const sheetItem = (qId, rank, { title = `Sheet ${qId}` } = {}) => ({
     qInfo: { qId },
@@ -94,6 +95,32 @@ describe('qseowPlanApp', () => {
             { n: 1, id: 'a', title: 'Sheet a', action: 'update', reason: null },
             { n: 2, id: 'b', title: 'Sheet b', action: 'blur', reason: '--blur-sheet-tag' },
         ]);
+    });
+
+    test('names the numbers and titles that match no sheet (issue #1280)', async () => {
+        wireApp([sheetItem('b', 2, { title: 'Margins' }), sheetItem('a', 1, { title: 'Drafts' })]);
+        const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: true });
+
+        await qseowPlanApp(
+            'app-1',
+            {
+                ...OPTIONS,
+                // `Drafts` is excluded, so no blur rule ever sees it. It is still a sheet that
+                // exists, and must not be reported as a mistake.
+                excludeSheetTitle: ['Drafts'],
+                blurSheetTitle: ['Drafts', 'Margins', 'Salse'],
+                blurSheetNumber: ['2', '3'],
+            },
+            report
+        );
+
+        expect(report.apps[0].unmatchedSheetSelectors).toEqual([
+            { option: 'blur-sheet-number', value: '3' },
+            { option: 'blur-sheet-title', value: 'Salse' },
+        ]);
+        expect(logger.info).toHaveBeenCalledWith(
+            '  no sheet matches --blur-sheet-number 3 or --blur-sheet-title "Salse"'
+        );
     });
 
     test('exclude wins over blur, with the responsible option named', async () => {

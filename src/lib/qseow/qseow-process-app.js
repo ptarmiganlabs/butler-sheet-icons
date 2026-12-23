@@ -21,7 +21,12 @@ import { withEngineSession } from '../util/engine-session.js';
 import { assertNoSenseErrorDialog } from '../util/sense-error-dialog.js';
 import { createAppImageDir } from '../util/image-dir.js';
 import { activeLiveView } from '../util/run-live.js';
-import { addAppToReport, recordPlannedSheet, recordAppOutcome } from '../util/run-report.js';
+import {
+    addAppToReport,
+    recordPlannedSheet,
+    recordAppOutcome,
+    recordUnmatchedSheetSelectors,
+} from '../util/run-report.js';
 import { appProgressLine, sheetProgressLine } from '../util/run-report-render.js';
 import { captureSheetImage, blurSheetImage } from './sheet-screenshot.js';
 import { buildQseowLogoutOptions, qseowLogoutQuietly } from './qseow-logout.js';
@@ -148,6 +153,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                         name: appMetadata[0].name,
                         sheetCount: sheets.length,
                     });
+                    recordUnmatchedSheetSelectors(appEntry, sheets, options);
                 }
 
                 if (sheets.length > 0) {

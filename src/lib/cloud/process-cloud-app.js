@@ -22,7 +22,12 @@ import { createAppImageDir } from '../util/image-dir.js';
 import { activeLiveView } from '../util/run-live.js';
 import { determineSheetExcludeStatus } from './determine-sheet-exclude-status.js';
 import { determineSheetBlurStatus } from './determine-sheet-blur-status.js';
-import { addAppToReport, recordPlannedSheet, recordAppOutcome } from '../util/run-report.js';
+import {
+    addAppToReport,
+    recordPlannedSheet,
+    recordAppOutcome,
+    recordUnmatchedSheetSelectors,
+} from '../util/run-report.js';
 import { appProgressLine, sheetProgressLine } from '../util/run-report-render.js';
 import { logAppFailure, describeWithCauses } from '../util/log-error.js';
 import { openCloudAppOverviewPage, captureCloudOverviewAfter } from './cloud-app-session.js';
@@ -106,6 +111,7 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                         name: appMetadata.attributes.name,
                         sheetCount: sheets.length,
                     });
+                    recordUnmatchedSheetSelectors(appEntry, sheets, options);
                 }
 
                 if (sheets.length > 0) {

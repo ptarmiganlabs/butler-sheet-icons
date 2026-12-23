@@ -2,6 +2,7 @@ import { verdictCounts } from './run-report-render.js';
 import { redactSensitivePatterns, redactValue } from './redact-secrets.js';
 import { interruptSignal, interruptSource, isInterrupted } from './interrupt.js';
 import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
+import { unmatchedInEveryApp } from './unmatched-sheet-selectors.js';
 
 /**
  * The run report as JSON, for programs that run Butler Sheet Icons (issue #1090).
@@ -466,6 +467,9 @@ export const buildRunReportDocument = ({
             },
             sheets: verdictCounts({ apps: report?.apps ?? [] }),
         },
+        // Null rather than an empty list when no app's sheets were checked (issue #1280): an empty
+        // list tells a program that every value matched, which such a run cannot know.
+        unmatchedSheetSelectors: unmatchedInEveryApp(report?.apps ?? []).selectors,
         apps,
     };
 

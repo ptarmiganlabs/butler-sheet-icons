@@ -10,7 +10,11 @@ import {
     isRemovalReport,
     logRunHeader,
     dryRunOwnerLine,
+    appUnmatchedLine,
+    unmatchedSheetLines,
+    renderUnmatchedRows,
 } from './run-report-render.js';
+import { findUnmatchedSheetSelectors } from './unmatched-sheet-selectors.js';
 import { selectRung, rendersAsBoard, RUNG } from './select-rung.js';
 import {
     boardContext,
@@ -794,6 +798,32 @@ export const addAppToReport = (report, app) => {
 };
 
 /**
+ * Record which of the sheet numbers and titles given for blurring and excluding match no sheet in
+ * this app, and name them in the log (issue #1280).
+ *
+ * For the processors and planners of both platforms, as soon as the app's sheets are listed: what
+ * matches is known then, whether or not the sheets can be captured later. An entry without the
+ * list, because its app never got this far, says nothing about the run as a whole.
+ *
+ * At `info`, since one app without the sheet is normal. The run's summary has the values that
+ * matched nowhere.
+ *
+ * @param {object} appEntry - From {@link addAppToReport}.
+ * @param {object[]} sheets - All sheets of the app, in any order.
+ * @param {object} options - The command's options bag.
+ *
+ * @returns {void}
+ */
+export const recordUnmatchedSheetSelectors = (appEntry, sheets, options) => {
+    const unmatched = findUnmatchedSheetSelectors(sheets, options);
+    appEntry.unmatchedSheetSelectors = unmatched;
+
+    if (unmatched.length > 0) {
+        logger.info(appUnmatchedLine(unmatched));
+    }
+};
+
+/**
  * Record one sheet's decision.
  *
  * @param {object} appEntry - From {@link addAppToReport}.
@@ -1050,6 +1080,10 @@ export const renderDryRunReport = (report, log = logger) => {
             );
         }
 
+        for (const line of unmatchedSheetLines(report)) {
+            log.info(`NO MATCH: ${line}.`);
+        }
+
         // The invitation to apply is earned, not automatic: a dry run that
         // could not plan everything must send the operator to the errors, not
         // to the real run.
@@ -1213,12 +1247,25 @@ export const emitRunVerdictOnce = () => {
     emitBlockOnRung({
         rung,
         plainEmit: () => {
+            // The one part of the block that is a warning (issue #1280), so that a scheduled run at
+            // `--loglevel warn`, which prints nothing else here, still says that a sheet it was
+            // told to blur does not exist.
+            const warnings = new Set(renderUnmatchedRows(report));
+
             for (const line of renderRunVerdictLines(report)) {
-                logger.info(line);
+                logger[warnings.has(line) ? 'warn' : 'info'](line);
             }
         },
         renderBoardBlock: () => renderBoardVerdict(report, ctx),
     });
+
+    // `BSI_OUTPUT=off` is for log collectors that cannot read framed blocks. It leaves out the
+    // block, but not what the operator has to act on: this is an ordinary one-line warning.
+    if (rung === RUNG.OFF) {
+        for (const line of unmatchedSheetLines(report)) {
+            logger.warn(`NO MATCH: ${line}.`);
+        }
+    }
 
     return true;
 };

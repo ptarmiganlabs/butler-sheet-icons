@@ -11,7 +11,11 @@ import {
     SHEET_LIST_FIELDS_WITH_SHOW_CONDITION,
 } from '../util/sheet-list.js';
 import { CloudError } from '../util/errors.js';
-import { addAppToReport, recordPlannedSheet } from '../util/run-report.js';
+import {
+    addAppToReport,
+    recordPlannedSheet,
+    recordUnmatchedSheetSelectors,
+} from '../util/run-report.js';
 import { appProgressLine } from '../util/run-report-render.js';
 
 /**
@@ -72,6 +76,7 @@ export const cloudPlanApp = async (appId, saasInstance, options, report) => {
                 name: appMetadata.attributes.name,
                 sheetCount: sheets.length,
             });
+            recordUnmatchedSheetSelectors(appEntry, sheets, options);
 
             // Same order the real run processes in - the number rules count
             // positions in this order, not the engine's.
