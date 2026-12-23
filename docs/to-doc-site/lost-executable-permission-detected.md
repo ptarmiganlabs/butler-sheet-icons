@@ -1,17 +1,18 @@
-# A copied browser that lost its executable permission is now caught before it is used
+# A copied browser that cannot be started is now caught before it is used
 
 **Target pages:**
 
-- `guide/advanced/air-gapped.md`: the new **platform-must-match** callout (§1), and a corrected
-  row in the troubleshooting table near the end of the page (§2).
-- `guide/troubleshooting.md`: one new entry (§3).
+- `guide/advanced/air-gapped.md`: the new **platform-must-match** callout (§1), and two new rows and
+  one corrected row in the table under "When `browser check` fails" (§2).
+- `guide/troubleshooting.md`: two new entries under "A cached browser was rejected" (§3).
+- `guide/concepts/browser-detection-and-environment-variables.md`, "Cached browser": the check that
+  the browser program is present now also covers that it can be started (§3).
 
-**Version gate:** not in 6.0.1. This is a `fix`, so it ships in 6.0.2 if it is merged before that
-release (release pull request #1301), and in the release after it otherwise. Check which one lists
-it, and add `::: warning Requires BSI X.Y.Z or later` with that number above the new
-troubleshooting entry.
+**Version gate:** not in 6.0.1. This is a `fix`, so it ships in the first release after 6.0.1 that is
+cut with it merged. Check which release lists it, and use that number where the texts below say
+X.Y.Z.
 
-Both parts come from issue #931, the last open items on making a copied browser cache safe.
+All of it comes from issue #931, the last open items on making a copied browser cache safe.
 
 ---
 
@@ -42,76 +43,145 @@ build on Apple Silicon.
 Verify the quoted message against `guide/troubleshooting.md`, which already carries it verbatim,
 so the two pages stay word-for-word identical.
 
-## 2. Correct the air-gapped troubleshooting row about `EACCES`
+## 2. The table under "When `browser check` fails"
 
-The table near the end of `air-gapped.md` currently says, for `the browser could not be started`:
+Two new rows, above the one for `the browser could not be started`:
+
+| The `Result:` line says | Why | What to do |
+| --- | --- | --- |
+| `cached browsers have lost their executable permission` | Route B on Linux or macOS: the browser was copied with a tool that drops file permissions. PowerShell's `Compress-Archive` and several zip tools do. | Run the `chmod -R a+x` command that the report prints, or copy the folder again with `tar` |
+| `this account is not allowed to run the cached browsers` | Route B on Linux or macOS: the browser may be run by other accounts, but not by the one that runs Butler Sheet Icons. Or the folder is on a disk mounted with the `noexec` option, which stops every program on it. | Give that account permission to read and run the files in the browser cache, or keep the cache on another disk and name it with `--browser-cache-dir` |
+
+The row for `the browser could not be started` says today:
 
 > On Linux or macOS, `EACCES` in the message means the executable bit was lost in the copy.
 
-That was the only symptom until now: the copy looked usable, and the failure surfaced only when
-the browser was launched. Butler Sheet Icons now catches it before it gets that far, so the row
-should say so. Add this row above the existing one:
+A copied browser cache no longer gets that far. What is left is Route A, a browser named with
+`--browser-executable-path`, so the sentence should become:
 
-| Symptom                                                 | Cause                                                                                                                           | Fix                                                                |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `cached browsers have lost their executable permission` | The browser cache was copied with a tool that drops file permissions — PowerShell's `Compress-Archive` and several zip tools do | `chmod -R u+x` on the cache directory, or copy it again with `tar` |
+> On Linux or macOS, `EACCES` in the message means that this account is not allowed to run the
+> browser named with `--browser-executable-path`.
 
-Leave the existing `EACCES` row in place. It still covers a browser started from somewhere
-Butler Sheet Icons does not inspect, such as `--browser-executable-path`.
+Its advice "or copy it again with `tar`" goes with it: the thing to do is to give the account
+permission to run that browser.
 
-## 3. Troubleshooting entry: "not marked as executable"
+## 3. Two entries under "A cached browser was rejected"
 
-**Symptom.** On Linux or macOS, `browser check` or `doctor` reports:
+Three sentences in the introduction of that section need a small change first:
 
-```
-Result: FAILED - cached browsers have lost their executable permission
-```
+- "with the browser program actually present" becomes "with a browser program that is present and can
+  be started". The same goes for the list on the page "Cached browser" that it links to.
+- "The three messages below are the ones you will see" becomes "The messages below are the ones you
+  will see".
+- The version box says that the messages were added in 5.0.0. The two below were added in X.Y.Z.
+  Before that, such a browser was accepted, and the run failed when it was started.
 
-A screenshot run logs this:
+Place the two entries after "The cache is incomplete".
+
+### Entry: "The browser lost its execute permission"
 
 ```
 Found 1 cached chrome build(s) for this machine whose browser executable is not marked as
 executable, so it cannot be started: 157.0.8103.50. This happens when a browser cache is copied
 with a tool that drops file permissions - PowerShell's Compress-Archive and several zip tools
 do. Copy the cache again with tar, which keeps permissions, or restore them in place with:
-chmod -R u+x "/opt/bsi/browser-cache". Browser cache directory: /opt/bsi/browser-cache
+chmod -R a+x "/opt/bsi/browser-cache". Browser cache directory: /opt/bsi/browser-cache
 ```
 
-`browser install` reports this for a build that is already in the cache:
+This happens on Linux and macOS. The browser program is there, but the file has lost its _execute_
+permission on the way, and without it the operating system refuses to start the program.
 
-```
-The cached chrome 157.0.8103.50 at /opt/bsi/browser-cache/chrome/linux-157.0.8103.50 is
-complete, but its browser executable is not marked as executable, so it cannot be started.
-```
-
-**Cause.** Every file of the browser made it across, but the files lost their _executable_
-permission on the way. Without it the operating system refuses to start the browser. Zip-based
-tools are the usual cause, PowerShell's `Compress-Archive` in particular, when a cache is packed
-on Windows and unpacked on Linux.
-
-**Fix.** Nothing needs to be downloaded or copied again. Restore the permission on the files that
-are already there, using the command the message prints:
+**Solution:** restore the permission, with the command that the message prints:
 
 ```bash
-chmod -R u+x "/opt/bsi/browser-cache"
+chmod -R a+x "/opt/bsi/browser-cache"
 ```
 
-Then run `browser check` again to confirm. If you copy the cache again later, use `tar`, which
-keeps permissions.
+Then run `browser check` to see that the browser starts. If you copy the cache again later, pack it
+with `tar`, which keeps permissions.
 
-**What Butler Sheet Icons does not do.** It does not delete such a browser and download a new
-one, which is what it does when the browser files are actually missing. Here the files are fine,
-and on a server without internet access a fresh download is not possible anyway. It stops and
-tells you how to fix the copy you already have.
+`browser install` does not download a new browser over one that is already in the cache. It stops
+with the same explanation:
 
-For scripts, the finding is `BSI-BROWSER-029`.
+```
+The cached chrome 157.0.8103.50 at /opt/bsi/browser-cache/chrome/linux-157.0.8103.50 cannot be
+started: its browser executable is not marked as executable.
+```
 
-Windows has no executable permission, so this cannot happen there.
+### Entry: "This account is not allowed to run the browser"
+
+```
+Found 1 cached chrome build(s) for this machine whose browser executable this account is not
+allowed to run: 157.0.8103.50. Check who owns the file and who may run it, and whether its disk
+is mounted with the noexec option, which stops every program on it. Browser cache directory:
+/opt/bsi/browser-cache
+```
+
+This happens on Linux and macOS. The browser program has an execute permission, and the operating
+system still does not let this account run it. There are two reasons for that:
+
+- **The permission is for somebody else.** The browser was installed by an administrator, for
+  example, and Butler Sheet Icons runs as a service account.
+- **The disk is mounted with the `noexec` option.** No program on such a disk can be started,
+  whatever the permissions of its file say.
+
+**Solution:** look at the owner and the permissions of the browser program first. `browser check`
+prints the command, with the full path filled in:
+
+```bash
+ls -l "/opt/bsi/browser-cache/chrome/linux-157.0.8103.50/chrome-linux64/chrome"
+```
+
+If the account that runs Butler Sheet Icons may not run the file, give it permission to read and run
+the files in the browser cache. If it may, look at the disk. On Linux, this shows its options:
+
+```bash
+findmnt --target "/opt/bsi/browser-cache/chrome/linux-157.0.8103.50/chrome-linux64/chrome"
+```
+
+If `noexec` is among them, keep the browser cache on another disk, and point Butler Sheet Icons at it
+with `--browser-cache-dir` or `BSI_BROWSER_CACHE_DIR`.
+
+### For both entries: when another browser build in the cache works
+
+An upgrade can leave two builds in the cache: the old one, which works, and the new one, which was
+copied in without its permission. Butler Sheet Icons then names the build it needs, and the one that
+could be used until the copy is repaired:
+
+```
+This run needs --browser-version "recommended" (build 157.0.8103.50). Other cached chrome builds
+that this machine can run: 156.0.8078.47. Set --browser-version to one of those build ids to use it
+instead.
+```
+
+It does not use the other build unless it is told to.
+
+## 4. For scripts that read the JSON report
+
+`doctor check --outputformat json` runs the same checks as `browser check`, among others, and prints
+its report as JSON. For a script that looks at the findings:
+
+| Finding | Meaning |
+| --- | --- |
+| `BSI-BROWSER-029` | Browsers in the cache have lost their execute permission |
+| `BSI-BROWSER-030` | This account is not allowed to run browsers in the cache |
+| `BSI-BROWSER-031` | The build that is needed is in the cache, but cannot be started |
+
+- `BSI-BROWSER-009` (browser program missing), `-029` and `-030` are errors only when the build that
+  is needed has the fault, or when it is not known which build is needed. When another build in the
+  cache has it, they are warnings, and the `Result:` line is about the build that is needed.
+- The `docs` field of the findings about staged browsers named a page that does not exist. It is
+  `guide/advanced/air-gapped` now.
 
 ## Note for the publishing pass
 
-Every message above was copied from a real run against a staged cache whose browser binary had
-mode `644`; only the directory and platform in the paths were changed. The printed `chmod` command was then run as written, and `browser check` went from
+Windows has no execute permission of this kind, so neither message can appear there.
+
+Every message above comes from a real run on macOS, against copies of a browser cache: one whose
+files had lost the permission (mode `644`), one whose browser program everybody but its owner may run
+(mode `655`), and one on a disk mounted `noexec`. Only the directory, the platform and the older build
+id were changed. The printed `chmod` command was run as written, and `browser check` then went from
 `FAILED` to `OK`. Verify the wording against `src/lib/browser/browser-detect.js`,
-`src/lib/browser/browser-install.js` and `src/lib/doctor/checks/browser-cache-executable.js`
-before publishing, since a paraphrase is worse than no entry.
+`src/lib/browser/browser-inventory.js`, `src/lib/browser/browser-install.js` and
+`src/lib/doctor/checks/browser-cache-executable.js` before publishing, since a paraphrase is worse
+than no entry.
