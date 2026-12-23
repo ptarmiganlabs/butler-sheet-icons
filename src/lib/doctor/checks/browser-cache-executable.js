@@ -1,5 +1,11 @@
 import { SEVERITY, finding } from '../findings.js';
-import { failedTheRun } from './cache-severity.js';
+import { stoppedTheRun } from './cache-severity.js';
+
+// Which builds a finding is about, in words for its detail and as data for its evidence.
+const named = (builds) =>
+    builds.map((build) => `${build.browser} ${build.buildId} (${build.executablePath})`).join('; ');
+const asEvidence = (builds) =>
+    builds.map(({ browser, buildId, executablePath }) => ({ browser, buildId, executablePath }));
 
 /**
  * Whether the cached builds have a browser behind them.
@@ -10,10 +16,14 @@ import { failedTheRun } from './cache-severity.js';
  * The directory listing looks right, `browser list-installed` looks right, and the run fails at
  * launch.
  *
- * The second way a binary can be present and useless is to have lost its executable bit, which is
- * what re-zipping a cache with PowerShell's `Compress-Archive` and several other zip tools does
- * (issue #931). That is reported separately, as BSI-BROWSER-029, because the remedy is different
- * and much cheaper: restore a permission, not copy ~150 MB again.
+ * A binary can also be present and useless, in two ways that are reported separately because their
+ * remedies are different, and much cheaper than copying ~150 MB again (issue #931):
+ *
+ * - BSI-BROWSER-029: no execute permission is left on it, which is what re-zipping a cache with
+ *   PowerShell's `Compress-Archive` and several other zip tools does. `chmod` repairs it.
+ * - BSI-BROWSER-030: it has an execute permission, and this account may still not run it, because
+ *   the permission is for somebody else or the disk is mounted `noexec`. Which of the two it is
+ *   cannot be told from here, so the advice is how to find out, never a repair.
  *
  * Renders under the same heading as {@link ./browser-cache-platform.js}, which carries the cache
  * overview facts. This check adds only its verdict.
@@ -24,7 +34,7 @@ export const check = {
     section: 'Browser cache',
     area: 'browser',
     needsNetwork: false,
-    findingIds: ['BSI-BROWSER-008', 'BSI-BROWSER-009', 'BSI-BROWSER-029'],
+    findingIds: ['BSI-BROWSER-008', 'BSI-BROWSER-009', 'BSI-BROWSER-029', 'BSI-BROWSER-030'],
 
     // Applies only when there is a build whose binary is the *remaining* question: of the
     // requested browser, and able to run here. Everything else is the platform check's subject.
@@ -48,8 +58,8 @@ export const check = {
      *
      * @param {object} ctx - The check context.
      *
-     * @returns {Promise<import('../findings.js').Finding[]>} One finding, or two when a cache has
-     * both kinds of fault.
+     * @returns {Promise<import('../findings.js').Finding[]>} One finding, or one for each kind of
+     * fault when a cache has several.
      */
     run: async (ctx) => {
         const { cache } = ctx;
@@ -62,10 +72,11 @@ export const check = {
         );
         const incomplete = ofType.filter((build) => !build.executableExists);
         const notExecutable = ofType.filter(
-            (build) => build.executableExists && build.executableProblem === 'not-executable'
+            (build) => build.executableProblem === 'not-executable'
         );
+        const notPermitted = ofType.filter((build) => build.executableProblem === 'not-permitted');
 
-        if (incomplete.length === 0 && notExecutable.length === 0) {
+        if (incomplete.length + notExecutable.length + notPermitted.length === 0) {
             return [
                 finding({
                     id: 'BSI-BROWSER-008',
@@ -84,27 +95,55 @@ export const check = {
                 finding({
                     id: 'BSI-BROWSER-029',
                     // Same policy as BSI-BROWSER-009 below: only a failure when it is why the run
-                    // could not proceed, a warning when a usable build sat beside it.
-                    severity: failedTheRun(ctx) ? SEVERITY.ERROR : SEVERITY.WARNING,
+                    // could not proceed, a warning when the fault is in a build it did not need.
+                    severity: stoppedTheRun(ctx, notExecutable) ? SEVERITY.ERROR : SEVERITY.WARNING,
                     title: 'cached browsers have lost their executable permission',
-                    detail: `${notExecutable.length} of ${ofType.length} cached ${requestedBrowser} build(s) in ${cache.dir} have their browser binary on disk, but it is not marked as executable, so it cannot be started: ${notExecutable.map((build) => `${build.browser} ${build.buildId} (${build.executablePath})`).join('; ')}. This happens when a browser cache is copied with a tool that drops file permissions - PowerShell's Compress-Archive and several zip tools do.`,
+                    detail: `${notExecutable.length} of ${ofType.length} cached ${requestedBrowser} build(s) in ${cache.dir} have their browser binary on disk, but it is not marked as executable, so it cannot be started: ${named(notExecutable)}. This happens when a browser cache is copied with a tool that drops file permissions - PowerShell's Compress-Archive and several zip tools do.`,
                     evidence: {
                         cacheDir: cache.dir,
-                        notExecutable: notExecutable.map((build) => ({
-                            browser: build.browser,
-                            buildId: build.buildId,
-                            executablePath: build.executablePath,
-                        })),
+                        notExecutable: asEvidence(notExecutable),
                     },
                     remediation: [
                         {
-                            text: 'Restore the permissions on the files that are already there - every file in the build was copied, it just will not run:',
+                            text: 'Restore the permission on the files that are already there:',
                             command: {
-                                bash: `chmod -R u+x "${cache.dir}"`,
+                                bash: `chmod -R a+x "${cache.dir}"`,
                             },
                         },
                         {
-                            text: 'Or copy the browser cache again with tar, which keeps file permissions, rather than a zip tool. On Windows, PowerShell Compress-Archive is the usual cause.',
+                            text: 'Or copy the browser cache again with tar, which keeps file permissions, rather than with a zip tool.',
+                        },
+                    ],
+                    docs: 'guide/advanced/air-gapped',
+                })
+            );
+        }
+
+        if (notPermitted.length > 0) {
+            const [{ executablePath }] = notPermitted;
+
+            findings.push(
+                finding({
+                    id: 'BSI-BROWSER-030',
+                    severity: stoppedTheRun(ctx, notPermitted) ? SEVERITY.ERROR : SEVERITY.WARNING,
+                    title: 'this account is not allowed to run the cached browsers',
+                    detail: `${notPermitted.length} of ${ofType.length} cached ${requestedBrowser} build(s) in ${cache.dir} have a browser binary that is marked as executable, but that the account this runs as (${ctx.host.user}) is not allowed to run: ${named(notPermitted)}.`,
+                    evidence: {
+                        cacheDir: cache.dir,
+                        notPermitted: asEvidence(notPermitted),
+                    },
+                    remediation: [
+                        {
+                            text: `If ${ctx.host.user} may not run the browser file, give that account permission to read and run the files in the browser cache. This shows who owns the file and who may run it:`,
+                            command: {
+                                bash: `ls -l "${executablePath}"`,
+                            },
+                        },
+                        {
+                            text: 'If the permissions do allow it, the disk may be mounted with the noexec option, which stops every program on it. Keep the browser cache on another disk then, and point Butler Sheet Icons at it with --browser-cache-dir or BSI_BROWSER_CACHE_DIR. On Linux, this shows the options of the disk:',
+                            command: {
+                                bash: `findmnt --target "${executablePath}"`,
+                            },
                         },
                     ],
                     docs: 'guide/advanced/air-gapped',
@@ -130,16 +169,12 @@ export const check = {
                 // The real run's own policy, from browser-detect.js: "a healthy run with one stale
                 // directory beside a usable build stays quiet, because warnings that fire on
                 // success get ignored."
-                severity: failedTheRun(ctx) ? SEVERITY.ERROR : SEVERITY.WARNING,
+                severity: stoppedTheRun(ctx, incomplete) ? SEVERITY.ERROR : SEVERITY.WARNING,
                 title: 'cached browsers are missing their executable files',
                 detail: `${incomplete.length} of ${ofType.length} cached ${requestedBrowser} build(s) in ${cache.dir} have no browser binary where one should be: ${incomplete.map((build) => `${build.browser} ${build.buildId} (expected at ${build.executablePath})`).join('; ')}. The cache directory is incomplete - copied without the browser binary, or left behind by a failed install.`,
                 evidence: {
                     cacheDir: cache.dir,
-                    incomplete: incomplete.map((build) => ({
-                        browser: build.browser,
-                        buildId: build.buildId,
-                        executablePath: build.executablePath,
-                    })),
+                    incomplete: asEvidence(incomplete),
                 },
                 remediation: [
                     {

@@ -30,7 +30,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     isSea: false,
 }));
 
-const { getBrowserInventory, canRunOnHost, executableProblem, hasUsableExecutable } =
+const { getBrowserInventory, canRunOnHost, executableAdvice, executableProblem } =
     await import('../browser-inventory.js');
 const { redactValue } = await import('../../util/redact-secrets.js');
 
@@ -247,6 +247,8 @@ describe('canRunOnHost', () => {
 // POSIX only. Windows has no executable bit for Node to read - `fs.access` with `X_OK` behaves as
 // an existence check there - so these cases cannot be constructed on the Windows runner.
 const testOnPosix = process.platform === 'win32' ? test.skip : test;
+// Root may run any file that has one execute bit, so nothing is forbidden to it by a mode.
+const testAsOrdinaryUser = process.getuid?.() === 0 ? test.skip : testOnPosix;
 
 describe('executableProblem', () => {
     // Real files with real modes rather than a mocked `fs.accessSync`: a stub would only confirm
@@ -282,10 +284,31 @@ describe('executableProblem', () => {
         expect(executableProblem(fileWithMode(0o644))).toBe('not-executable');
     });
 
-    testOnPosix('treats a non-executable binary as unusable', () => {
-        // Detection, `browser install` and the doctor checks all decide through this one
-        // predicate, so it has to say no here - a launch would fail with EACCES.
-        expect(hasUsableExecutable(fileWithMode(0o644))).toBe(false);
-        expect(hasUsableExecutable(fileWithMode(0o755))).toBe(true);
+    testAsOrdinaryUser(
+        'tells a permission this account does not have from one that is lost',
+        () => {
+            // Everybody may run this file except its owner, who is the account running this test. It
+            // stands in for a browser that belongs to somebody else: `chmod` has nothing to restore.
+            expect(executableProblem(fileWithMode(0o655))).toBe('not-permitted');
+        }
+    );
+});
+
+describe('executableAdvice', () => {
+    test('restores a lost permission for every account, not only for the owner', () => {
+        // Staged by an administrator and run by a service account, `u+x` would leave the browser
+        // closed to the second one.
+        const advice = executableAdvice('not-executable', '/opt/bsi/browser-cache');
+
+        expect(advice).toContain('chmod -R a+x "/opt/bsi/browser-cache"');
+        expect(advice).toContain('tar');
+    });
+
+    test('offers no command where it might change nothing', () => {
+        const advice = executableAdvice('not-permitted', '/opt/bsi/browser-cache');
+
+        expect(advice).not.toContain('chmod');
+        expect(advice).toContain('who owns the file');
+        expect(advice).toContain('noexec');
     });
 });

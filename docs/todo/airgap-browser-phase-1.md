@@ -730,7 +730,7 @@ Where the cache directory is decided now:
 | Module | What it does |
 | --- | --- |
 | `src/lib/browser/browser-paths.js` | Owns every decision. `resolveBrowserCacheDir` for reading, `resolveBrowserCacheDirForWriting` for installing, `resolveExecutablePathOverride` for a named browser. |
-| `src/lib/browser/browser-inventory.js` | The one place that turns a cache directory into inspectable entries, including `canRunHere` and `hasUsableExecutable`. |
+| `src/lib/browser/browser-inventory.js` | The one place that turns a cache directory into inspectable entries, including `canRunHere` and `executableProblem`. |
 
 The original table, for reference only — every line number in it is stale:
 

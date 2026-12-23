@@ -149,12 +149,17 @@ const unusableReason = (build, requestedBrowser) => {
         return 'executable not found on disk';
     }
 
-    // After the missing check, because a file that is not there has no permissions to lose. A
-    // third reason, which is exactly the case the comments in findings.js and browser-selection.js
-    // warn about: it is explained by BSI-BROWSER-029, and that id is in browser-selection's
-    // `supersededBy`, so the "nothing usable" error is demoted only when 024 actually fired.
+    // After the missing check, because a file that is not there has no permissions to lose. Two
+    // more reasons, which is exactly the case the comments in findings.js and browser-selection.js
+    // warn about: they are explained by BSI-BROWSER-029 and BSI-BROWSER-030, and both ids are in
+    // browser-selection's `supersededBy`, so the "nothing usable" error is demoted only when one
+    // of the two actually fired.
     if (build.executableProblem === 'not-executable') {
         return 'executable is not marked as executable';
+    }
+
+    if (build.executableProblem === 'not-permitted') {
+        return 'this account is not allowed to run the executable';
     }
 
     return undefined;

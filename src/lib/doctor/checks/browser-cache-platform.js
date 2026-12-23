@@ -33,9 +33,10 @@ const buildLine = (build) => {
 
     if (!build.executableExists) {
         executable = 'executable MISSING';
-    } else if (build.executableProblem === 'not-executable') {
-        // Present but not runnable - said as such, because "present" alone reads as healthy.
-        executable = 'not executable';
+    } else if (build.executableProblem) {
+        // On disk and still not runnable - said as such, because "present" alone reads as healthy.
+        // Which of the two reasons it is stands in the brackets at the end of the line.
+        executable = 'cannot be started';
     }
 
     return `${name} ${platform} ${executable.padEnd(20)} ${build.usable ? 'usable' : `not usable (${build.reason})`}`;
