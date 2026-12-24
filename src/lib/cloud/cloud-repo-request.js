@@ -2,6 +2,7 @@ import axios from 'axios';
 import FormData from 'form-data';
 import { Readable } from 'stream';
 import { logger, sleep } from '../../globals.js';
+import { redactValue } from '../util/redact-secrets.js';
 
 /** How many times a request is sent again after Qlik Cloud has said there were too many. */
 const MAX_RATE_LIMIT_RETRIES = 5;
@@ -92,10 +93,13 @@ async function makeRequest(config, data = []) {
             logger.debug(`CLOUD Got response 1 (statusText): ${response.statusText}`);
         if (response.data)
             logger.debug(`CLOUD Got response 1 (data): ${JSON.stringify(response.data, null, 2)}`);
-        if (response.headers)
-            logger.debug(
-                `CLOUD Got response 1 (headers): ${JSON.stringify(response.headers, null, 2)}`
-            );
+        if (response.headers) {
+            // A cookie can hold a session, which is as good as a password for as long as it lasts.
+            // `redactValue` hides cookies by the name of their header. It would hide all of the
+            // headers if it got them as axios keeps them, in an object of a class: hence the copy.
+            const headers = redactValue({ ...response.headers });
+            logger.debug(`CLOUD Got response 1 (headers): ${JSON.stringify(headers, null, 2)}`);
+        }
 
         // `response.data` is optional - the debug logging above already treats it as such - so
         // reading `.data` off it unguarded would throw on a response with no body.

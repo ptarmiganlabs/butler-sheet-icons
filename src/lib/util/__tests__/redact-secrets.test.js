@@ -29,6 +29,8 @@ describe('BSI_SECRET_KEYS', () => {
             'api_key',
             'clientSecret',
             'client_secret',
+            'cookie',
+            'set-cookie',
             'BSI_CLOUD_API_KEY',
             'BSI_QSEOW_CST_LOGON_PWD',
         ]) {
@@ -73,6 +75,20 @@ describe('redactValue / redactOptions', () => {
         expect(out.children[1].logonpwd).toBe('***redacted***');
         expect(out.children[0].name).toBe('a');
         expect(out.tenanturl).toBe('https://qs.example.com');
+    });
+
+    test('replaces the headers that hold a session, however many cookies there are', () => {
+        const out = redactValue({
+            'content-type': 'application/json',
+            'set-cookie': ['eas.sid=abc; Path=/; HttpOnly', '_csrfToken=def; Path=/'],
+            Cookie: 'eas.sid=abc; _csrfToken=def',
+        });
+
+        expect(out).toEqual({
+            'content-type': 'application/json',
+            'set-cookie': '***redacted***',
+            Cookie: '***redacted***',
+        });
     });
 
     test('does not mutate the input', () => {

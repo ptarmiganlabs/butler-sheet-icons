@@ -56,10 +56,10 @@
  * Names of option properties that should always be redacted in deep-cloned
  * option objects (regardless of value). Matched case-insensitively.
  *
- * Names cover both the commander option names (`logonpwd`, `apikey`, …) and
- * the canonical `BSI_*` env-var stems (`BSI_CLOUD_API_KEY`,
- * `BSI_QSEOW_CST_LOGON_PWD`, …). Add new names here when new secrets
- * enter the option bag.
+ * Names cover the commander option names (`logonpwd`, `apikey`, …), the
+ * canonical `BSI_*` env-var stems (`BSI_CLOUD_API_KEY`,
+ * `BSI_QSEOW_CST_LOGON_PWD`, …) and the HTTP headers that hold a session. Add
+ * new names here when new secrets enter the option bag.
  */
 export const BSI_SECRET_KEYS = [
     // CLI option names
@@ -81,6 +81,9 @@ export const BSI_SECRET_KEYS = [
     'access_key',
     'clientSecret',
     'client_secret',
+    // HTTP headers that hold a browser session
+    'cookie',
+    'set-cookie',
     // BSI env-var stems (the logger can include the env-var source name)
     'BSI_CLOUD_API_KEY',
     'BSI_QSEOW_CST_LOGON_PWD',

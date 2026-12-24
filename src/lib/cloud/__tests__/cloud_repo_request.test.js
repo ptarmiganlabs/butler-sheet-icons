@@ -30,7 +30,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     sleep: jest.fn().mockResolvedValue(undefined),
 }));
 
-const { sleep } = await import('../../../globals.js');
+const { logger, sleep } = await import('../../../globals.js');
 const request = (await import('../cloud-repo-request.js')).default;
 
 const MAIN_CONFIG = { baseURL: 'https://tenant.eu.qlikcloud.com', version: '1', token: 'tkn' };
@@ -122,6 +122,36 @@ describe('cloud-repo-request pagination', () => {
         axios.mockResolvedValueOnce({ status: 200, data: { data: 'oops' } });
 
         await expect(get()).resolves.toEqual({ data: 'oops' });
+    });
+});
+
+describe('what the log shows of an answer', () => {
+    // axios is replaced in this file, but the headers have to be what it really hands over: an
+    // object of a class of its own.
+    const { AxiosHeaders } = jest.requireActual('axios');
+
+    test('the headers, without the cookies among them', async () => {
+        axios.mockResolvedValueOnce({
+            status: 200,
+            headers: new AxiosHeaders({
+                'content-type': 'application/json',
+                'set-cookie': [
+                    'eas.sid=made-up-session; Path=/; HttpOnly; Secure',
+                    '_csrfToken=made-up-token; Path=/; Secure',
+                ],
+                'x-request-id': 'request-1',
+            }),
+            data: { data: [{ id: 1 }] },
+        });
+
+        await get();
+
+        const logged = Object.values(logger)
+            .flatMap((level) => level.mock.calls.flat())
+            .join('\n');
+        expect(logged).not.toContain('made-up');
+        expect(logged).toContain('"set-cookie": "***redacted***"');
+        expect(logged).toContain('"x-request-id": "request-1"');
     });
 });
 
