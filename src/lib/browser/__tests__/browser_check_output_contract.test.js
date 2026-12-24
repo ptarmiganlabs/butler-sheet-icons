@@ -64,7 +64,9 @@ jest.unstable_mockModule('../browser-detect.js', () => ({
 
 jest.unstable_mockModule('../browser-inventory.js', () => ({
     getBrowserInventory: jest.fn().mockResolvedValue([]),
-    hasUsableExecutable: jest.fn().mockReturnValue(true),
+    // `undefined` = nothing stops the binary starting. Needed since readCache() asks why a binary
+    // is unusable, not only whether (issue #931); ESM fails the whole suite if it is absent.
+    executableProblem: jest.fn().mockReturnValue(undefined),
     canRunOnHost: jest.fn().mockReturnValue(true),
 }));
 

@@ -1,5 +1,5 @@
 import { getVersionComparator, detectBrowserPlatform } from '@puppeteer/browsers';
-import { getBrowserInventory, hasUsableExecutable } from './browser-inventory.js';
+import { getBrowserInventory, executableAdvice, executableProblem } from './browser-inventory.js';
 import {
     EXECUTABLE_SOURCE_LABELS,
     EXECUTABLE_SOURCE_REMOVAL,
@@ -53,6 +53,23 @@ const sortNewestFirst = (browsers, browser) => {
 const platformsOf = (browsers) => [...new Set(browsers.map((b) => b.platform))].join(', ');
 
 /**
+ * Lists the build ids of a set of cache entries.
+ *
+ * @param {Array<object>} browsers - Installed browser entries.
+ *
+ * @returns {string} Comma-separated build ids.
+ */
+const buildIdsOf = (browsers) => browsers.map((b) => b.buildId).join(', ');
+
+// What the verbose log says about a build that was set aside, in front of the executable's path.
+// One entry for each answer that `executableProblem()` can give.
+const WHY_SET_ASIDE = Object.freeze({
+    missing: 'executable not found at',
+    'not-executable': 'no execute permission on',
+    'not-permitted': 'this account is not allowed to run',
+});
+
+/**
  * Explains why the cache yielded nothing usable.
  *
  * Called only once the funnel has emptied, and reports on the last stage that still had
@@ -71,7 +88,9 @@ const platformsOf = (browsers) => [...new Set(browsers.map((b) => b.platform))].
  * @param {string} [args.hostPlatform] - Platform this machine runs, if recognised.
  * @param {Array<object>} args.ofType - Entries matching the requested browser type.
  * @param {Array<object>} args.ofPlatform - Of those, the ones built for this machine.
- * @param {Array<object>} args.usable - Of those, the ones whose executable exists.
+ * @param {Array<object>} args.usable - Of those, the ones whose executable exists and can be run.
+ * @param {object} args.setAside - The rest of `ofPlatform`: one list for each answer that
+ * `executableProblem()` can give.
  *
  * @returns {void}
  */
@@ -84,6 +103,7 @@ const reportEmptyFunnel = ({
     ofType,
     ofPlatform,
     usable,
+    setAside,
 }) => {
     if (ofType.length === 0) {
         logger.debug(`No cached browsers matching type "${browser}" found`);
@@ -102,12 +122,43 @@ const reportEmptyFunnel = ({
         return;
     }
 
-    if (usable.length === 0) {
+    // A build that is on disk but cannot be started is in the way when nothing else is usable, and
+    // also when it is the very build this run needs, however many others would work. In that second
+    // case "no cached build matches" would deny what the administrator can see on disk, and promise
+    // a download that `browser install` refuses to make.
+    //
+    // Reported apart from a missing executable because the remedies are so different: a file that
+    // is there needs a permission, not a fresh copy of ~150 MB.
+    const inTheWay = (builds) =>
+        usable.length === 0 ? builds : builds.filter((b) => b.buildId === resolvedBuildId);
+    const notExecutable = inTheWay(setAside['not-executable']);
+    const notPermitted = inTheWay(setAside['not-permitted']);
+
+    if (notExecutable.length > 0) {
         logger.warn(
-            `Found ${ofPlatform.length} cached ${browser} build(s) for this machine, but none has a usable executable. ` +
-                `The cache directory may be incomplete - for example copied without the browser binary, or left behind by a failed install. ` +
+            `Found ${notExecutable.length} cached ${browser} build(s) for this machine whose browser executable is not marked as executable, so it cannot be started: ${buildIdsOf(notExecutable)}. ` +
+                `${executableAdvice('not-executable', cacheDir)}. ` +
                 `Browser cache directory: ${cacheDir}`
         );
+    }
+
+    if (notPermitted.length > 0) {
+        logger.warn(
+            `Found ${notPermitted.length} cached ${browser} build(s) for this machine whose browser executable this account is not allowed to run: ${buildIdsOf(notPermitted)}. ` +
+                `${executableAdvice('not-permitted', cacheDir)}. ` +
+                `Browser cache directory: ${cacheDir}`
+        );
+    }
+
+    if (usable.length === 0) {
+        if (setAside.missing.length > 0) {
+            logger.warn(
+                `Found ${setAside.missing.length} cached ${browser} build(s) for this machine, but none has a usable executable. ` +
+                    `The cache directory may be incomplete - for example copied without the browser binary, or left behind by a failed install. ` +
+                    `Browser cache directory: ${cacheDir}`
+            );
+        }
+
         return;
     }
 
@@ -124,6 +175,13 @@ const reportEmptyFunnel = ({
           }`
         : `build ${resolvedBuildId}`;
 
+    if (notExecutable.length + notPermitted.length > 0) {
+        logger.warn(
+            `This run needs ${asked}. Other cached ${browser} builds that this machine can run: ${buildIdsOf(usable)}. Set --browser-version to one of those build ids to use it instead.`
+        );
+        return;
+    }
+
     // No "use --browser-version latest to accept any of them" here: since issue #878 every
     // version, keyword included, resolves to exactly one build before the cache is searched, so
     // `latest` would miss in precisely the same way. Naming the build ids is the only advice
@@ -133,7 +191,7 @@ const reportEmptyFunnel = ({
     // downloading. The last sentence is what makes it actionable offline, where it will not.
     logger.warn(
         `No cached ${browser} build matches ${asked}. ` +
-            `Cached ${browser} builds that this machine can run: ${usable.map((b) => b.buildId).join(', ')}. Set --browser-version to one of those build ids to use it instead. ` +
+            `Cached ${browser} builds that this machine can run: ${buildIdsOf(usable)}. Set --browser-version to one of those build ids to use it instead. ` +
             `Butler Sheet Icons will now try to download ${browser} ${resolvedBuildId}, which needs internet access. On a machine without internet access this will fail.`
     );
 };
@@ -288,15 +346,22 @@ export const detectAvailableBrowser = async (options, resolvedBuildId, snapshot 
             });
 
             // Shared with `browser install`, so the two cannot disagree about whether a cached
-            // build is real - see hasUsableExecutable().
+            // build is real - see executableProblem(). What it answered is kept for the report
+            // below, because each problem has a remedy of its own.
+            const setAside = { missing: [], 'not-executable': [], 'not-permitted': [] };
+
             const usable = ofPlatform.filter((b) => {
-                if (hasUsableExecutable(b)) {
+                const problem = executableProblem(b);
+
+                if (problem === undefined) {
                     return true;
                 }
 
+                setAside[problem].push(b);
                 logger.verbose(
-                    `Skipping cached ${b.browser} ${b.buildId}: executable not found at ${b.executablePath}`
+                    `Skipping cached ${b.browser} ${b.buildId}: ${WHY_SET_ASIDE[problem]} ${b.executablePath}`
                 );
+
                 return false;
             });
 
@@ -328,6 +393,7 @@ export const detectAvailableBrowser = async (options, resolvedBuildId, snapshot 
                 ofType,
                 ofPlatform,
                 usable,
+                setAside,
             });
         } else {
             logger.debug('No cached browsers found');

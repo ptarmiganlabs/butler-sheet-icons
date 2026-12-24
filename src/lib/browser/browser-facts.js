@@ -8,7 +8,7 @@ import {
     SOURCE_LABELS,
     EXECUTABLE_SOURCE_LABELS,
 } from './browser-paths.js';
-import { getBrowserInventory, hasUsableExecutable } from './browser-inventory.js';
+import { getBrowserInventory, executableProblem } from './browser-inventory.js';
 import { detectAvailableBrowser } from './browser-detect.js';
 import {
     BROWSER_LAUNCH_TIMEOUT_MS,
@@ -130,7 +130,8 @@ const resolveBuildIdOffline = (options) => {
  * that cover these reasons in its `supersededBy`, and the runner demotes it only when one of them
  * actually fired - so a new reason added here fails safe rather than silently passing.
  *
- * @param {object} build - An inventory entry, with `executableExists` already computed.
+ * @param {object} build - An inventory entry, with `executableExists` and `executableProblem`
+ * already computed.
  * @param {string} requestedBrowser - The browser type a real run would look for.
  *
  * @returns {string|undefined} The reason, in the words the report prints.
@@ -146,6 +147,19 @@ const unusableReason = (build, requestedBrowser) => {
 
     if (!build.executableExists) {
         return 'executable not found on disk';
+    }
+
+    // After the missing check, because a file that is not there has no permissions to lose. Two
+    // more reasons, which is exactly the case the comments in findings.js and browser-selection.js
+    // warn about: they are explained by BSI-BROWSER-029 and BSI-BROWSER-030, and both ids are in
+    // browser-selection's `supersededBy`, so the "nothing usable" error is demoted only when one
+    // of the two actually fired.
+    if (build.executableProblem === 'not-executable') {
+        return 'executable is not marked as executable';
+    }
+
+    if (build.executableProblem === 'not-permitted') {
+        return 'this account is not allowed to run the executable';
     }
 
     return undefined;
@@ -415,7 +429,14 @@ const readCache = async (cacheDir, requestedBrowser) => {
         return {
             inventory,
             builds: inventory.map((build) => {
-                const withExistence = { ...build, executableExists: hasUsableExecutable(build) };
+                // `executableExists` stays "the file is on disk", because the report and the checks
+                // print and reason about that; `executableProblem` says what else is wrong with it.
+                const problem = executableProblem(build);
+                const withExistence = {
+                    ...build,
+                    executableExists: problem !== 'missing',
+                    executableProblem: problem,
+                };
                 const reason = unusableReason(withExistence, requestedBrowser);
 
                 return { ...withExistence, usable: !reason, reason };

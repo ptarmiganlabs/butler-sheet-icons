@@ -86,7 +86,7 @@ export const check = {
                             text: `Correct the path so it names a browser that exists on this machine, or remove the setting to let Butler Sheet Icons find a browser itself. On Windows, Google Chrome is usually at C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe and Microsoft Edge at C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe.`,
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 }),
             ];
         }

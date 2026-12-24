@@ -47,8 +47,17 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 const { logger } = await import('../../../globals.js');
 
+// `accessSync`, `statSync` and `constants` because executableProblem() asks whether the binary can
+// be run, and if not, whether any execute bit is left on it (issue #931). A stub that does not throw
+// reads as "executable", so existing tests keep meaning what they meant; the cases about a browser
+// that cannot be started make it throw.
 jest.unstable_mockModule('fs', () => ({
-    default: { existsSync: jest.fn() },
+    default: {
+        existsSync: jest.fn(),
+        accessSync: jest.fn(),
+        statSync: jest.fn(),
+        constants: { X_OK: 1 },
+    },
     existsSync: jest.fn(),
 }));
 const fs = (await import('fs')).default;
@@ -109,6 +118,9 @@ beforeEach(() => {
     // `clearMocks` keeps implementations, so the rejection one test installs would otherwise
     // make every later cleanup fail.
     uninstall.mockResolvedValue(undefined);
+    // Executable unless a test says otherwise. Reset here because `clearMocks` keeps
+    // implementations, so one test's throwing stub would leak into every test after it.
+    fs.accessSync.mockImplementation(() => undefined);
     install.mockResolvedValue({
         browser: 'chrome',
         buildId: RECOMMENDED,
@@ -268,5 +280,56 @@ describe('browserInstall — a build already staged in the cache', () => {
 
         await expect(browserInstall(OPTIONS)).resolves.toMatchObject({ buildId: RECOMMENDED });
         expect(install).toHaveBeenCalled();
+    });
+});
+
+// POSIX only: Windows has no executable bit, so executableProblem() never reports one there and
+// these cases cannot arise on the Windows runner.
+const describeOnPosix = process.platform === 'win32' ? describe.skip : describe;
+
+describeOnPosix.each([
+    {
+        name: 'whose executable bit was lost',
+        mode: 0o100644,
+        why: 'its browser executable is not marked as executable',
+        fix: `chmod -R a+x "/read-here/chrome/mac_arm-${RECOMMENDED}"`,
+    },
+    {
+        name: 'that only another account may run',
+        mode: 0o100700,
+        why: 'this account is not allowed to run its browser executable',
+        fix: 'who may run it, and whether its disk is mounted with the noexec option',
+    },
+])('browserInstall — a staged build $name (issue #931)', ({ mode, why, fix }) => {
+    beforeEach(() => {
+        getInstalledBrowsers.mockResolvedValue([cached()]);
+        fs.accessSync.mockImplementation(() => {
+            throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        });
+        fs.statSync.mockReturnValue({ mode });
+    });
+
+    test('is refused: neither deleted, nor downloaded, nor reported as installed', async () => {
+        // The browser is there. Removing the directory - the remedy for a build with no binary at
+        // all - would destroy a staged browser on an air-gapped machine to fix a permission, and
+        // the reinstall that follows cannot succeed there.
+        await expect(browserInstall(OPTIONS)).rejects.toThrow(
+            `Cached chrome ${RECOMMENDED} cannot be started: ${why}`
+        );
+        expect(uninstall).not.toHaveBeenCalled();
+        expect(canDownload).not.toHaveBeenCalled();
+        expect(install).not.toHaveBeenCalled();
+    });
+
+    test('is explained once, with what to do about it', async () => {
+        await browserInstall(OPTIONS).catch(() => undefined);
+
+        // Not followed by a generic "Error installing browser: ..." repeating it. Nor by "Cannot
+        // write to the browser cache directory", which is what the install path makes of an EACCES
+        // and would send the reader to the wrong directory with the wrong fix.
+        expect(logger.error.mock.calls).toEqual([
+            [expect.stringContaining(`cannot be started: ${why}. `)],
+        ]);
+        expect(logger.error.mock.calls[0][0]).toContain(fix);
     });
 });

@@ -35,8 +35,17 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 const { logger } = await import('../../../globals.js');
 
+// `accessSync`, `statSync` and `constants` because executableProblem() asks whether the binary can
+// be run, and if not, whether any execute bit is left on it (issue #931). A stub that does not throw
+// reads as "executable", so existing tests keep meaning what they meant; the cases about a browser
+// that cannot be started make it throw.
 jest.unstable_mockModule('fs', () => ({
-    default: { existsSync: jest.fn() },
+    default: {
+        existsSync: jest.fn(),
+        accessSync: jest.fn(),
+        statSync: jest.fn(),
+        constants: { X_OK: 1 },
+    },
     existsSync: jest.fn(),
 }));
 const fs = (await import('fs')).default;
@@ -66,6 +75,10 @@ beforeEach(() => {
     // exists, so `mockReturnValue(false)` for a missing *system* browser would delete the cached
     // entries too and prove the wrong thing.
     fs.existsSync.mockImplementation((candidate) => String(candidate).startsWith('/cache/'));
+
+    // Every binary executable unless a test says otherwise; reset because `clearMocks` keeps
+    // implementations and a throwing stub would leak into the tests after it.
+    fs.accessSync.mockImplementation(() => undefined);
 });
 
 afterEach(() => {
@@ -450,6 +463,113 @@ describe('detectAvailableBrowser — no resolved build id (offline fallback)', (
         const result = await detectAvailableBrowser({ browser: 'chrome' });
 
         expect(result.buildId).toBe('151.0.7922.109');
+    });
+});
+
+// POSIX only: Windows has no executable bit, so these cases cannot arise on the Windows runner.
+const testOnPosix = process.platform === 'win32' ? test.skip : test;
+
+describe('detectAvailableBrowser — a cached browser that cannot be started (issue #931)', () => {
+    // What is left of the permissions: none to execute, or one that is the owner's alone.
+    const LOST = 0o100644;
+    const SOMEBODY_ELSES = 0o100700;
+
+    /**
+     * Makes the operating system refuse to run cached browsers.
+     *
+     * @param {number} mode - The file mode those browsers have.
+     * @param {string} [buildId] - The only build it concerns. Every one of them when left out.
+     *
+     * @returns {void}
+     */
+    const refuse = (mode, buildId = '') => {
+        fs.accessSync.mockImplementation((file) => {
+            if (file.includes(buildId)) {
+                throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+            }
+        });
+        fs.statSync.mockReturnValue({ mode });
+    };
+
+    const said = (level) => logger[level].mock.calls.map(([msg]) => msg).join('\n');
+
+    testOnPosix.each([
+        ['that lost its executable bit', LOST],
+        ['that only another account may run', SOMEBODY_ELSES],
+    ])('does not offer a build %s', async (_what, mode) => {
+        // Until now this was accepted, logged as "Using cached browser", and failed at launch
+        // with EACCES - the same "confident success, unrelated failure" #943 removed for
+        // foreign-platform builds.
+        getInstalledBrowsers.mockResolvedValue([cachedBrowser('chrome', '138.0.7204.94')]);
+        refuse(mode);
+
+        expect(await detectAvailableBrowser({ browser: 'chrome' })).toBeNull();
+        expect(said('verbose')).toContain('Skipping cached chrome 138.0.7204.94');
+    });
+
+    testOnPosix('names the lost permission and how to restore it', async () => {
+        getInstalledBrowsers.mockResolvedValue([cachedBrowser('chrome', '138.0.7204.94')]);
+        refuse(LOST);
+
+        await detectAvailableBrowser({ browser: 'chrome' });
+
+        expect(said('warn')).toContain('not marked as executable');
+        expect(said('warn')).toContain('chmod -R a+x');
+        // "copied without the browser binary" is the diagnosis for a missing file, and its remedy -
+        // copy everything again - is far more work than restoring a permission.
+        expect(said('warn')).not.toContain('may be incomplete');
+    });
+
+    testOnPosix('does not call a permission lost that belongs to another account', async () => {
+        // The permission is there, so the command that restores one could leave everything as it
+        // was, and the same message would come back.
+        getInstalledBrowsers.mockResolvedValue([cachedBrowser('chrome', '138.0.7204.94')]);
+        refuse(SOMEBODY_ELSES);
+
+        await detectAvailableBrowser({ browser: 'chrome' });
+
+        expect(said('warn')).toContain('this account is not allowed to run: 138.0.7204.94');
+        expect(said('warn')).toContain('noexec');
+        expect(said('warn')).not.toContain('chmod');
+    });
+
+    testOnPosix('says that the needed build is there, however many others would work', async () => {
+        // The ordinary upgrade: the old browser works, and the new one was copied in beside it
+        // without its permission. "No cached build matches" would deny the copy that the
+        // administrator just made, and no download follows - `browser install` refuses it.
+        getInstalledBrowsers.mockResolvedValue([
+            cachedBrowser('chrome', '138.0.7204.94'),
+            cachedBrowser('chrome', '151.0.7922.71'),
+        ]);
+        refuse(LOST, '151.0.7922.71');
+
+        const found = await detectAvailableBrowser(
+            { browser: 'chrome', browserVersion: 'recommended' },
+            '151.0.7922.71'
+        );
+
+        expect(found).toBeNull();
+        expect(logger.warn.mock.calls.map(([msg]) => msg)).toEqual([
+            expect.stringMatching(/not marked as executable.*: 151\.0\.7922\.71\. .*chmod -R a\+x/),
+            'This run needs --browser-version "recommended" (build 151.0.7922.71). ' +
+                'Other cached chrome builds that this machine can run: 138.0.7204.94. ' +
+                'Set --browser-version to one of those build ids to use it instead.',
+        ]);
+    });
+
+    testOnPosix('keeps quiet about a build that the run did not need', async () => {
+        // The needed build is not here, and the download that this announces does happen.
+        getInstalledBrowsers.mockResolvedValue([
+            cachedBrowser('chrome', '138.0.7204.94'),
+            cachedBrowser('chrome', '137.0.7100.10'),
+        ]);
+        refuse(LOST, '137.0.7100.10');
+
+        await detectAvailableBrowser({ browser: 'chrome' }, '151.0.7922.71');
+
+        expect(said('warn')).toContain('No cached chrome build matches build 151.0.7922.71');
+        expect(said('warn')).toContain('will now try to download');
+        expect(said('warn')).not.toContain('137.0.7100.10');
     });
 });
 

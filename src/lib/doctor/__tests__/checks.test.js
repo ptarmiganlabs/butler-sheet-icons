@@ -38,6 +38,48 @@ const HEALTHY_BUILD = Object.freeze({
     reason: undefined,
 });
 
+/** A cached build whose binary lost its executable bit (issue #931). */
+const NOT_EXECUTABLE_BUILD = Object.freeze({
+    ...HEALTHY_BUILD,
+    executableProblem: 'not-executable',
+    usable: false,
+    reason: 'executable is not marked as executable',
+});
+
+/** A cached build whose binary has its executable bit, but not for the account running the check. */
+const NOT_PERMITTED_BUILD = Object.freeze({
+    ...HEALTHY_BUILD,
+    executableProblem: 'not-permitted',
+    usable: false,
+    reason: 'this account is not allowed to run the executable',
+});
+
+/** A cached build whose binary was left behind when the cache was copied. */
+const INCOMPLETE_BUILD = Object.freeze({
+    ...HEALTHY_BUILD,
+    executableExists: false,
+    executableProblem: 'missing',
+    usable: false,
+    reason: 'executable not found on disk',
+});
+
+/**
+ * A cache on Linux or macOS that is in use and holds these builds.
+ *
+ * @param {...object} builds - The builds.
+ *
+ * @returns {object} The cache part of a check context.
+ */
+const cacheHolding = (...builds) => ({
+    dir: '/opt/bsi/cache',
+    source: 'option',
+    sourceLabel: 'from --browser-cache-dir / BSI_BROWSER_CACHE_DIR',
+    exists: true,
+    inUse: true,
+    notConsultedReason: undefined,
+    builds,
+});
+
 /** A cache holding nothing. */
 const EMPTY_CACHE = Object.freeze({
     dir: 'C:\\bsi\\browser-cache',
@@ -347,6 +389,89 @@ const SCENARIOS = [
         severities: [SEVERITY.ERROR],
     },
     {
+        check: 'browser-cache-executable',
+        name: 'a cache whose binaries lost their executable bit',
+        // What re-zipping a cache with PowerShell's Compress-Archive produces (issue #931).
+        // Distinct from the scenario above: the binary exists, so "copy it again" is not the
+        // first remedy.
+        nothingSelected: true,
+        ctx: ctxWith({ cache: cacheHolding(NOT_EXECUTABLE_BUILD) }),
+        ids: ['BSI-BROWSER-029'],
+        severities: [SEVERITY.ERROR],
+    },
+    {
+        check: 'browser-cache-executable',
+        name: 'a cache whose binaries this account may not run',
+        // The permission is there, for somebody else, or the disk is mounted noexec. Distinct from
+        // the scenario above: there is nothing for chmod to restore.
+        nothingSelected: true,
+        ctx: ctxWith({ cache: cacheHolding(NOT_PERMITTED_BUILD) }),
+        ids: ['BSI-BROWSER-030'],
+        severities: [SEVERITY.ERROR],
+    },
+    {
+        check: 'browser-selection',
+        name: 'the requested build is here and cannot be started',
+        nothingSelected: true,
+        ctx: ctxWith({ cache: cacheHolding(NOT_EXECUTABLE_BUILD) }),
+        ids: ['BSI-BROWSER-031'],
+        severities: [SEVERITY.ERROR],
+        supersededBy: ['BSI-BROWSER-029', 'BSI-BROWSER-030'],
+    },
+    {
+        check: 'browser-selection',
+        // Nothing explains this one away: it is where the report says which other build works.
+        name: 'the requested build is here and cannot be started, but another one can',
+        nothingSelected: true,
+        ctx: ctxWith({
+            cache: cacheHolding(NOT_PERMITTED_BUILD, {
+                ...HEALTHY_BUILD,
+                buildId: '137.0.7100.10',
+            }),
+        }),
+        ids: ['BSI-BROWSER-031'],
+        severities: [SEVERITY.ERROR],
+        supersededBy: [],
+    },
+    {
+        check: 'browser-selection',
+        // Chrome's headless shell carries the same build ids, and other tools may share the cache.
+        name: 'the build id is here, but only for another browser',
+        nothingSelected: true,
+        ctx: ctxWith({
+            cache: cacheHolding({ ...NOT_EXECUTABLE_BUILD, browser: 'chrome-headless-shell' }),
+        }),
+        ids: ['BSI-BROWSER-011'],
+        severities: [SEVERITY.ERROR],
+    },
+    {
+        check: 'browser-selection',
+        // A browser for Windows has no executable bit on Linux either. Setting it would not help.
+        name: 'the requested build is here, but for another operating system',
+        nothingSelected: true,
+        ctx: ctxWith({
+            cache: cacheHolding({
+                ...NOT_EXECUTABLE_BUILD,
+                isCurrentPlatform: false,
+                canRunHere: false,
+            }),
+        }),
+        ids: ['BSI-BROWSER-011'],
+        severities: [SEVERITY.ERROR],
+    },
+    {
+        check: 'browser-selection',
+        // A run removes a build that has no binary and installs it again, so for this one the
+        // verdict stays what it was: a download.
+        name: 'the requested build has no binary, but another build works',
+        nothingSelected: true,
+        ctx: ctxWith({
+            cache: cacheHolding(INCOMPLETE_BUILD, { ...HEALTHY_BUILD, buildId: '137.0.7100.10' }),
+        }),
+        ids: ['BSI-BROWSER-017'],
+        severities: [SEVERITY.ERROR],
+    },
+    {
         check: 'browser-selection',
         name: 'a browser was selected',
         ctx: ctxWith(),
@@ -427,7 +552,13 @@ const SCENARIOS = [
         }),
         ids: ['BSI-BROWSER-011'],
         severities: [SEVERITY.ERROR],
-        supersededBy: ['BSI-BROWSER-006', 'BSI-BROWSER-009', 'BSI-BROWSER-019'],
+        supersededBy: [
+            'BSI-BROWSER-006',
+            'BSI-BROWSER-009',
+            'BSI-BROWSER-019',
+            'BSI-BROWSER-029',
+            'BSI-BROWSER-030',
+        ],
     },
     {
         check: 'browser-selection',
@@ -969,6 +1100,44 @@ describe('a cache problem that did not stop the run does not fail the run', () =
         );
 
         expect(entry.severity).toBe(SEVERITY.ERROR);
+    });
+});
+
+describe('a fault in a cached build is a failure only for a run that needs that build', () => {
+    const FAULTS = [
+        ['has no binary', INCOMPLETE_BUILD, 'BSI-BROWSER-009'],
+        ['lost its executable bit', NOT_EXECUTABLE_BUILD, 'BSI-BROWSER-029'],
+        ['may not be run by this account', NOT_PERMITTED_BUILD, 'BSI-BROWSER-030'],
+    ];
+
+    /**
+     * How serious the finding about the one cached build is, when nothing was selected.
+     *
+     * @param {object} build - The cached build.
+     * @param {string|undefined} resolvedBuildId - The build the run needs, if that is known.
+     *
+     * @returns {Promise<object>} The id and the severity of the finding.
+     */
+    const verdictOn = async (build, resolvedBuildId) => {
+        const ctx = ctxWith({ cache: cacheHolding(build) });
+        const [{ id, severity }] = await findingsOf('browser-cache-executable', {
+            ...ctx,
+            detection: { ...ctx.detection, selection: null, resolvedBuildId },
+        });
+
+        return { id, severity };
+    };
+
+    test.each(FAULTS)('a build that %s', async (_what, build, id) => {
+        expect(await verdictOn(build, build.buildId)).toEqual({ id, severity: SEVERITY.ERROR });
+        // Another build is needed and is not here. Repairing this one would change nothing, and
+        // as an error it would demote the finding that says so.
+        expect(await verdictOn(build, '151.0.7922.71')).toEqual({
+            id,
+            severity: SEVERITY.WARNING,
+        });
+        // `stable` without internet access: any build would have done.
+        expect(await verdictOn(build, undefined)).toEqual({ id, severity: SEVERITY.ERROR });
     });
 });
 

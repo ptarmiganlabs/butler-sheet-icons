@@ -1,5 +1,7 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 import path from 'path';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const getInstalledBrowsers = jest.fn();
 const detectBrowserPlatform = jest.fn(() => 'mac_arm');
@@ -28,7 +30,8 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     isSea: false,
 }));
 
-const { getBrowserInventory, canRunOnHost } = await import('../browser-inventory.js');
+const { getBrowserInventory, canRunOnHost, executableAdvice, executableProblem } =
+    await import('../browser-inventory.js');
 const { redactValue } = await import('../../util/redact-secrets.js');
 
 /**
@@ -238,5 +241,74 @@ describe('canRunOnHost', () => {
         // Absence of evidence that a build is foreign is not evidence that it is.
         expect(canRunOnHost(undefined, 'win64')).toBe(true);
         expect(canRunOnHost('', 'linux_arm')).toBe(true);
+    });
+});
+
+// POSIX only. Windows has no executable bit for Node to read - `fs.access` with `X_OK` behaves as
+// an existence check there - so these cases cannot be constructed on the Windows runner.
+const testOnPosix = process.platform === 'win32' ? test.skip : test;
+// Root may run any file that has one execute bit, so nothing is forbidden to it by a mode.
+const testAsOrdinaryUser = process.getuid?.() === 0 ? test.skip : testOnPosix;
+
+describe('executableProblem', () => {
+    // Real files with real modes rather than a mocked `fs.accessSync`: a stub would only confirm
+    // what the stub was told to say.
+    let dir;
+
+    beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(tmpdir(), 'bsi-exec-bit-'));
+    });
+
+    afterEach(() => {
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    const fileWithMode = (mode) => {
+        const file = path.join(dir, 'chrome');
+        fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
+        fs.chmodSync(file, mode);
+        return { executablePath: file };
+    };
+
+    test('reports a binary that is not on disk as missing', () => {
+        expect(executableProblem({ executablePath: path.join(dir, 'nope') })).toBe('missing');
+    });
+
+    testOnPosix('reports nothing wrong with an executable binary', () => {
+        expect(executableProblem(fileWithMode(0o755))).toBeUndefined();
+    });
+
+    testOnPosix('reports a binary that lost its executable bit', () => {
+        // What a tree re-zipped by PowerShell's Compress-Archive, or several other zip tools,
+        // produces: every file still there, none of them runnable.
+        expect(executableProblem(fileWithMode(0o644))).toBe('not-executable');
+    });
+
+    testAsOrdinaryUser(
+        'tells a permission this account does not have from one that is lost',
+        () => {
+            // Everybody may run this file except its owner, who is the account running this test. It
+            // stands in for a browser that belongs to somebody else: `chmod` has nothing to restore.
+            expect(executableProblem(fileWithMode(0o655))).toBe('not-permitted');
+        }
+    );
+});
+
+describe('executableAdvice', () => {
+    test('restores a lost permission for every account, not only for the owner', () => {
+        // Staged by an administrator and run by a service account, `u+x` would leave the browser
+        // closed to the second one.
+        const advice = executableAdvice('not-executable', '/opt/bsi/browser-cache');
+
+        expect(advice).toContain('chmod -R a+x "/opt/bsi/browser-cache"');
+        expect(advice).toContain('tar');
+    });
+
+    test('offers no command where it might change nothing', () => {
+        const advice = executableAdvice('not-permitted', '/opt/bsi/browser-cache');
+
+        expect(advice).not.toContain('chmod');
+        expect(advice).toContain('who owns the file');
+        expect(advice).toContain('noexec');
     });
 });

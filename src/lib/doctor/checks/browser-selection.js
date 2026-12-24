@@ -28,6 +28,7 @@ export const check = {
         'BSI-BROWSER-018',
         'BSI-BROWSER-022',
         'BSI-BROWSER-023',
+        'BSI-BROWSER-031',
     ],
     appliesTo: () => true,
 
@@ -44,6 +45,17 @@ export const check = {
         const findings = [];
         const usable = cache.builds.filter((build) => build.usable);
         const requestedBrowser = ctx.options.browser ?? 'chrome';
+        // The very build this run needs, when it is here and cannot be started. A build whose
+        // executable is missing is not one of these: a run replaces that one, like a build that is
+        // not here at all, and never replaces this one.
+        const blocked = cache.builds.find(
+            (build) =>
+                build.browser === requestedBrowser &&
+                build.buildId === detection.resolvedBuildId &&
+                build.canRunHere &&
+                build.executableExists &&
+                build.executableProblem
+        );
 
         // Whether `--browser-version` has any bearing on this run at all. It does not when a named
         // executable exists: `resolveBrowserExecutablePath` skips version resolution entirely in
@@ -121,6 +133,47 @@ export const check = {
                     ],
                 })
             );
+        } else if (blocked) {
+            // Neither of the two verdicts below: the build is not missing from the cache, and a
+            // real run would not download it. Why it cannot be started, and what repairs it, is
+            // the cache check's to say (BSI-BROWSER-029 and -030), so this adds the one thing that
+            // check cannot know - whether another build could be used instead - and otherwise
+            // leaves the advice to it.
+            const others = usable.map((build) => build.buildId);
+
+            findings.push(
+                finding({
+                    id: 'BSI-BROWSER-031',
+                    severity: SEVERITY.ERROR,
+                    title: 'the requested browser build is in the cache, but cannot be started',
+                    detail: `${detection.requested} was requested, and the copy in ${cache.dir} cannot be started: ${blocked.reason}. A real run would stop there: it does not replace that copy, and it does not use another build unless it is told to.`,
+                    facts: [
+                        { label: 'Requested', value: detection.requested },
+                        {
+                            label: 'Would use',
+                            value: 'nothing - the requested build is in the cache, but cannot be started',
+                        },
+                    ],
+                    evidence: {
+                        cacheDir: cache.dir,
+                        requested: detection.requested,
+                        executablePath: blocked.executablePath,
+                        usableBuildIds: others,
+                    },
+                    supersededBy: others.length > 0 ? [] : ['BSI-BROWSER-029', 'BSI-BROWSER-030'],
+                    remediation: [
+                        others.length > 0
+                            ? {
+                                  text: `Or use another build that is on this machine: set --browser-version to ${others.join(' or ')}, or set the matching BSI_*_BROWSER_VERSION environment variable.`,
+                                  command: rerunWith(ctx, `--browser-version ${others[0]}`),
+                              }
+                            : {
+                                  text: 'Repair the build that is in the browser cache, as described under "Browser cache" above, then run this check again.',
+                              },
+                    ],
+                    docs: 'guide/advanced/air-gapped',
+                })
+            );
         } else if (usable.length > 0) {
             // The difference between a lookup table and an investigator, and it is a distinct
             // condition rather than a variation on the one below: this machine has a browser it
@@ -169,7 +222,7 @@ export const check = {
                             },
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 })
             );
         } else {
@@ -195,7 +248,13 @@ export const check = {
                         },
                     ],
                     evidence: { cacheDir: cache.dir, requested: detection.requested },
-                    supersededBy: ['BSI-BROWSER-006', 'BSI-BROWSER-009', 'BSI-BROWSER-019'],
+                    supersededBy: [
+                        'BSI-BROWSER-006',
+                        'BSI-BROWSER-009',
+                        'BSI-BROWSER-019',
+                        'BSI-BROWSER-029',
+                        'BSI-BROWSER-030',
+                    ],
                     remediation: [
                         {
                             text: 'On a machine with internet access, and the same operating system as this one, run:',
@@ -212,7 +271,7 @@ export const check = {
                             text: 'Or, if Chrome or Edge is already installed here, point at it with --browser-executable-path or BSI_BROWSER_EXECUTABLE_PATH.',
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 })
             );
         }
@@ -286,7 +345,7 @@ export const check = {
                             text: 'Or use "recommended", which resolves from a value compiled into Butler Sheet Icons and needs no lookup at all.',
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 })
             );
         }

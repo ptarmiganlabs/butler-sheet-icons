@@ -6,14 +6,15 @@ import {
     resolveBrowserCacheDirForWriting,
     unwritableCacheDirMessage,
 } from './browser-paths.js';
-import { getBrowserInventory, hasUsableExecutable } from './browser-inventory.js';
+import { getBrowserInventory, executableAdvice, executableProblem } from './browser-inventory.js';
 import cliProgress from 'cli-progress';
 import { activeLiveView, liveDownloadBar } from '../util/run-live.js';
 
 import { logger, setLoggingLevel, bsiExecutablePath, isSea, sleep } from '../../globals.js';
 import { redactOptions } from '../util/redact-secrets.js';
 import { resolveBrowserVersion } from './browser-version.js';
-import { alreadyReported } from '../util/reported-error.js';
+import { alreadyReported, markReported } from '../util/reported-error.js';
+import { BrowserNotFoundError } from '../util/errors.js';
 
 /**
  * Finds a build already in the cache that makes downloading unnecessary.
@@ -36,9 +37,10 @@ import { alreadyReported } from '../util/reported-error.js';
  *   which is the right answer for "can I run this" and the wrong one here - `install()` would
  *   throw `Unable to detect browser platform` rather than accept a foreign build, so a
  *   `platform` of `undefined` must match nothing and fall through to that honest failure.
- * - **The executable has to exist.** Reporting "already installed" for a directory with no
- *   browser in it would reintroduce the false success that cached-browser detection stopped
- *   producing in issue #943.
+ * - **The executable has to exist, and has to be one this account can run.** Reporting "already
+ *   installed" for a directory with no browser in it would reintroduce the false success that
+ *   cached-browser detection stopped producing in issue #943, and one that cannot be started is no
+ *   better (issue #931).
  *
  * @param {object} options - Options object, carrying `browser` and any cache directory override.
  * @param {string} buildId - The exact build the caller is about to install.
@@ -84,7 +86,40 @@ const findStagedBuild = async (options, buildId, platform) => {
         return null;
     }
 
-    if (!hasUsableExecutable(staged)) {
+    const problem = executableProblem(staged);
+
+    if (problem === 'not-executable' || problem === 'not-permitted') {
+        // The browser is on disk and cannot be started: its executable lost its permission in a
+        // copy, or this account or this disk does not let it run. The branch below is the wrong
+        // remedy for both - it deletes the directory and downloads again, which destroys a staged
+        // browser on the air-gapped machine this path exists for, and cannot reinstall it there.
+        // Falling through to install() is wrong too: it sees the binary on disk and reports
+        // success for a browser that cannot start.
+        //
+        // So stop, and say how to fix what is already there. Logged here and marked reported, so
+        // the catch below neither repeats it nor - since the root cause is an EACCES - rewrites it
+        // as "cannot write to the browser cache directory", which names the wrong directory and
+        // the wrong fix.
+        const why =
+            problem === 'not-executable'
+                ? 'its browser executable is not marked as executable'
+                : 'this account is not allowed to run its browser executable';
+
+        logger.error(
+            `The cached ${options.browser} ${buildId} at ${staged.path} cannot be started: ${why}. ${executableAdvice(problem, staged.path)}`
+        );
+
+        // A one-line summary as the error, not the paragraph above: the command layer prints the
+        // thrown message after everything logged here, and repeating the whole explanation is how
+        // one failure gets described twice. The same shape as an invalid --browser-version.
+        throw markReported(
+            new BrowserNotFoundError(
+                `Cached ${options.browser} ${buildId} cannot be started: ${why}`
+            )
+        );
+    }
+
+    if (problem === 'missing') {
         logger.warn(
             `A cached ${options.browser} ${buildId} directory exists at ${staged.path}, but the browser executable is missing from it. ` +
                 `Butler Sheet Icons will remove that directory and install the build again, which needs internet access.`

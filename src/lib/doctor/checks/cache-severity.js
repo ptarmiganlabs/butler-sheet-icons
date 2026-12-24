@@ -24,3 +24,26 @@
  * @returns {boolean} `true` when the cache problem is why this machine has no browser.
  */
 export const failedTheRun = (ctx) => Boolean(ctx.cache.inUse) && !ctx.detection.selection;
+
+/**
+ * Whether a fault in these cached builds is why this run has no browser.
+ *
+ * Narrower than {@link failedTheRun}, which asks about the cache as a whole. A run needs one exact
+ * build, so a fault in another one did not stop it: with the needed build absent, repairing an
+ * older one beside it leaves the run where it was. Reported as an error all the same, the older
+ * build took over the `Result:` line and the first of the next steps, and silenced the finding that
+ * names the real obstacle.
+ *
+ * No build id is known for a version that only the internet can resolve, such as `stable`. Any
+ * build of the right type will do then, so a fault in any of them counts.
+ *
+ * @param {object} ctx - The check context.
+ * @param {object[]} builds - The cached builds that have the fault.
+ *
+ * @returns {boolean} `true` when the fault is why this machine has no browser.
+ */
+export const stoppedTheRun = (ctx, builds) => {
+    const needed = ctx.detection.resolvedBuildId;
+
+    return failedTheRun(ctx) && (!needed || builds.some((build) => build.buildId === needed));
+};

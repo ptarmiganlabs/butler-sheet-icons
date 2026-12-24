@@ -29,7 +29,15 @@ const PLATFORM_WIDTH = 18;
 const buildLine = (build) => {
     const name = `${build.browser} ${build.buildId}`.padEnd(NAME_WIDTH);
     const platform = `platform=${build.platform}`.padEnd(PLATFORM_WIDTH);
-    const executable = build.executableExists ? 'executable present' : 'executable MISSING';
+    let executable = 'executable present';
+
+    if (!build.executableExists) {
+        executable = 'executable MISSING';
+    } else if (build.executableProblem) {
+        // On disk and still not runnable - said as such, because "present" alone reads as healthy.
+        // Which of the two reasons it is stands in the brackets at the end of the line.
+        executable = 'cannot be started';
+    }
 
     return `${name} ${platform} ${executable.padEnd(20)} ${build.usable ? 'usable' : `not usable (${build.reason})`}`;
 };
@@ -118,7 +126,7 @@ export const check = {
                             text: 'Or move the browser cache somewhere the service account can read, and point Butler Sheet Icons at it with --browser-cache-dir or BSI_BROWSER_CACHE_DIR.',
                         },
                     ],
-                    docs: 'guide/advanced/air-gapped-installation',
+                    docs: 'guide/advanced/air-gapped',
                 }),
             ];
         }
@@ -207,7 +215,7 @@ export const check = {
                         text: 'Or, if Chrome or Edge is already installed on this machine, point Butler Sheet Icons at it with --browser-executable-path or BSI_BROWSER_EXECUTABLE_PATH.',
                     },
                 ],
-                docs: 'guide/advanced/air-gapped-installation',
+                docs: 'guide/advanced/air-gapped',
             }),
         ];
     },
