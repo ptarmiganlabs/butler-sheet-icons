@@ -1,4 +1,4 @@
-import { verdictCounts } from './run-report-render.js';
+import { objectsStillToGiveBack, verdictCounts } from './run-report-render.js';
 import { redactSensitivePatterns, redactValue } from './redact-secrets.js';
 import { interruptSignal, interruptSource, isInterrupted } from './interrupt.js';
 import { APP_OUTCOMES, RUN_OUTCOMES } from './run-outcome.js';
@@ -392,6 +392,43 @@ const selectionDocument = (selection) => {
 };
 
 /**
+ * What `--change-app-owner` did with each app's owner, as the document shows it (issue #1277).
+ *
+ * A run that is ended while an app has its temporary owner cannot give the app back, and a program
+ * that has stopped reading the log never sees the line that says who owned it. So each entry holds
+ * what giving the app back takes: who owned it (`from`), who may own it now (`to`), and which of
+ * `to`'s own objects to give back afterwards. The log's instructions for the QMC are left out:
+ * they are the same facts, written for a person.
+ *
+ * @param {object|null} report - The run report.
+ *
+ * @returns {object[]|null} One entry per app whose owner was looked at, in run order. Null when
+ *     the run did not use the option, or ended before it had a plan.
+ */
+const appOwnersDocument = (report) => {
+    const owners = report?.appOwners ?? [];
+
+    if (owners.length === 0 && !report?.plan?.appOwner) {
+        return null;
+    }
+
+    return owners.map((owner) => ({
+        appId: owner.appId,
+        appName: owner.appName,
+        state: owner.state,
+        from: owner.from,
+        // Null on a dry run that cannot tell: with --skip-login only a sign-in shows who it is.
+        to: owner.to,
+        notGivenBack: objectsStillToGiveBack(owner).map(({ id, name, objectType }) => ({
+            id,
+            // The load script and the data model, for example, have no name.
+            name: name || null,
+            objectType,
+        })),
+    }));
+};
+
+/**
  * Build the JSON report document. Pure: the caller supplies everything, including the time.
  *
  * @param {object} input - The run.
@@ -470,6 +507,7 @@ export const buildRunReportDocument = ({
         // Null rather than an empty list when no app's sheets were checked (issue #1280): an empty
         // list tells a program that every value matched, which such a run cannot know.
         unmatchedSheetSelectors: unmatchedInEveryApp(report?.apps ?? []).selectors,
+        appOwners: appOwnersDocument(report),
         apps,
     };
 

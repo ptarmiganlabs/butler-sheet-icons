@@ -22,6 +22,7 @@ import {
     createRunReport,
     recordSelection,
     addAppToReport,
+    recordAppOwner,
     recordSheetDecision,
 } from '../run-report.js';
 import { INTERRUPT_SOURCES, markInterrupted, resetInterruptState } from '../interrupt.js';
@@ -338,6 +339,95 @@ describe('the document', () => {
         });
     });
 
+    describe('app owners under --change-app-owner (issue #1277)', () => {
+        const NOTES = { id: 'o-1', name: "Joe's notes", objectType: 'sheet' };
+        const SCRIPT = { id: 'o-2', name: '', objectType: 'app_appscript' };
+
+        /**
+         * The document's `appOwners`, for a run that used the option.
+         *
+         * @param {object} [fields] - What the run recorded for its one app; nothing when left out.
+         *
+         * @returns {object[]|null} The field.
+         */
+        const ownersFor = (fields) => {
+            const report = twoAppReport();
+            report.plan.appOwner = { target: 'ACME\\joe', waitSeconds: 3, givesObjectsBack: true };
+            if (fields) {
+                recordAppOwner(report, 'app-1', {
+                    appName: 'Sales',
+                    from: 'ACME\\anna',
+                    to: 'ACME\\joe',
+                    ...fields,
+                });
+            }
+
+            return build({ report }).appOwners;
+        };
+
+        test('says what became of the owner, without the instructions that are in the log', () => {
+            expect(ownersFor({ state: 'restored', manualFix: 'In the QMC, …' })).toEqual([
+                {
+                    appId: 'app-1',
+                    appName: 'Sales',
+                    state: 'restored',
+                    from: 'ACME\\anna',
+                    to: 'ACME\\joe',
+                    notGivenBack: [],
+                },
+            ]);
+        });
+
+        test.each(['changing', 'changed', 'restore-failed'])(
+            'an app that may still have the temporary owner lists all of its own objects: %s',
+            (state) => {
+                // Giving the app back by hand moves every one of them to the app's owner.
+                expect(ownersFor({ state, ownObjects: [NOTES, SCRIPT] })[0].notGivenBack).toEqual([
+                    NOTES,
+                    { ...SCRIPT, name: null },
+                ]);
+            }
+        );
+
+        test.each(['giving-back', 'give-back-failed'])(
+            'an app that is back lists only the objects that are not: %s',
+            (state) => {
+                expect(
+                    ownersFor({ state, ownObjects: [NOTES, SCRIPT], notGivenBack: [NOTES] })[0]
+                        .notGivenBack
+                ).toEqual([NOTES]);
+            }
+        );
+
+        test.each(['changing', 'changed', 'restore-failed', 'giving-back', 'give-back-failed'])(
+            'no objects to give back is an empty list, not a lost report: %s',
+            (state) => {
+                // As recorded when the temporary owner had no objects of its own in the app.
+                expect(ownersFor({ state })[0].notGivenBack).toEqual([]);
+            }
+        );
+
+        test.each(['restored', 'changed-elsewhere', 'change-failed', 'planned'])(
+            'nothing is left to give back: %s',
+            (state) => {
+                expect(ownersFor({ state, ownObjects: [NOTES] })[0].notGivenBack).toEqual([]);
+            }
+        );
+
+        test('a dry run that cannot tell who would own the apps says so', () => {
+            expect(ownersFor({ state: 'planned', to: null })[0].to).toBeNull();
+        });
+
+        test('is an empty list when the run ended before it looked at an owner', () => {
+            expect(ownersFor()).toEqual([]);
+        });
+
+        test('is null without the option, and for a run that never had a report', () => {
+            expect(build().appOwners).toBeNull();
+            expect(build({ report: null }).appOwners).toBeNull();
+        });
+    });
+
     test('says how the selection resolved', () => {
         expect(build().selection).toEqual({
             named: 1,
@@ -475,8 +565,12 @@ describe('the document', () => {
 });
 
 describe('secrets never reach the document', () => {
-    const buildWith = ({ error = null, title = 'Overview', name = 'Sales' }) => {
-        const report = twoAppReport();
+    const buildWith = ({
+        error = null,
+        title = 'Overview',
+        name = 'Sales',
+        report = twoAppReport(),
+    }) => {
         report.apps[0].sheets[0].title = title;
         report.apps[0].name = name;
 
@@ -520,6 +614,23 @@ describe('secrets never reach the document', () => {
 
         expect(text).not.toContain('SECRETKEY123');
         expect(text).not.toContain('TOKEN456');
+    });
+
+    test('a credential pattern in the name of an app or an object under --change-app-owner', () => {
+        const report = twoAppReport();
+        recordAppOwner(report, 'app-1', {
+            appName: 'token=TOKEN456',
+            from: 'ACME\\anna',
+            to: 'ACME\\joe',
+            state: 'changed',
+            ownObjects: [{ id: 'o-1', name: 'apikey: SECRETKEY123', objectType: 'sheet' }],
+        });
+
+        const text = buildWith({ report });
+
+        expect(text).not.toContain('SECRETKEY123');
+        expect(text).not.toContain('TOKEN456');
+        expect(text).toContain(String.raw`"from":"ACME\\anna","to":"ACME\\joe"`);
     });
 
     test('an error that is not an Error is reported by its text, redacted', () => {
