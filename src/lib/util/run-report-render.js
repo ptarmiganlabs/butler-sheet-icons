@@ -804,6 +804,26 @@ const OWNER_RESTORED = new Set(['restored', 'giving-back', 'give-back-failed']);
 const OWNER_NOT_RETURNED = new Set(['giving-back', 'give-back-failed']);
 
 /**
+ * The temporary owner's own objects in one app that still have to be given back (issue #1277).
+ *
+ * While the app may still have the temporary owner, that is every object the temporary owner had
+ * in it before the run: giving the app back moves all of them to the app's owner. Once the app is
+ * back, it is the ones that had not been given back yet.
+ *
+ * @param {object} owner - An entry from `report.appOwners`.
+ *
+ * @returns {Array<{id: string, name: string, objectType: string}>} The objects. Empty when nothing
+ *     is left to give back.
+ */
+export const objectsStillToGiveBack = (owner) => {
+    if (OWNER_NOT_RESTORED.has(owner.state)) {
+        return owner.ownObjects ?? [];
+    }
+
+    return OWNER_NOT_RETURNED.has(owner.state) ? (owner.notGivenBack ?? []) : [];
+};
+
+/**
  * App objects as the log, the dry run and the verdict name them (issue #1209).
  *
  * @param {Array<{id: string, name: string, objectType: string}>} objects - The objects.

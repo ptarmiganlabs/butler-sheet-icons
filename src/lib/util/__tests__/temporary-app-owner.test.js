@@ -29,6 +29,8 @@ const {
     RESTORE_BACKOFF_MS,
 } = await import('../temporary-app-owner.js');
 const { createRunReport } = await import('../run-report.js');
+const { beginJsonRun, emitJsonRunReportOnce, noteJsonRunReport, resetJsonRun } =
+    await import('../run-report-json.js');
 const { markInterrupted, resetInterruptState } = await import('../interrupt.js');
 const { isAbortArtifact } = await import('../abort-artifact.js');
 const { QseowError } = await import('../errors.js');
@@ -729,6 +731,103 @@ describe('withTemporaryAppOwner where an owner change moves objects (QSEoW)', ()
         expect(indexOf('already owns')).toBe(-1);
         expect(ownerEntry(report).state).toBe('restored');
         expect(ownerEntry(report)).not.toHaveProperty('givenBack');
+    });
+});
+
+describe('the JSON report of a run that changes app owners (issue #1277)', () => {
+    let written;
+
+    /**
+     * The report line, as a program that runs Butler Sheet Icons reads it.
+     *
+     * @returns {object} `run.done`.
+     */
+    const runDone = () => JSON.parse(written.join(''));
+
+    beforeEach(() => {
+        written = [];
+        beginJsonRun({
+            command: 'qseow create-sheet-thumbnails',
+            write: (text) => written.push(text),
+        });
+        noteJsonRunReport(report);
+    });
+
+    afterEach(() => {
+        resetJsonRun();
+    });
+
+    test('a run that is ended in the middle of an app says who to give it back to', async () => {
+        const { owners } = makeObjectOwners({ objects: [ANNAS_SHEET, JOES_SHEET] });
+
+        await withTemporaryAppOwner(
+            paramsFor(owners, report),
+            // What the shutdown watchdog and a second Ctrl-C do, with the app as it is right now.
+            async () => emitJsonRunReportOnce({ exitCode: 143 }),
+            instantWaits()
+        );
+
+        expect(runDone().appOwners).toEqual([
+            {
+                appId: APP,
+                appName: 'Sales',
+                state: 'changed',
+                from: 'ACME\\anna',
+                to: 'ACME\\joe',
+                notGivenBack: [listed(JOES_SHEET)],
+            },
+        ]);
+    });
+
+    test('a run that is ended while it gives objects back lists the ones that are left', async () => {
+        const { owners } = makeObjectOwners({ objects: [JOES_SHEET, JOES_BOOKMARK] });
+        const realGive = owners.changeObjectOwner.getMockImplementation();
+        owners.changeObjectOwner.mockImplementation(async (objectId, owner) => {
+            if (objectId === JOES_BOOKMARK.id) {
+                emitJsonRunReportOnce({ exitCode: 143 });
+            }
+            return realGive(objectId, owner);
+        });
+
+        await withTemporaryAppOwner(paramsFor(owners, report), async () => {}, instantWaits());
+
+        expect(runDone().appOwners[0]).toMatchObject({
+            state: 'giving-back',
+            notGivenBack: [listed(JOES_BOOKMARK)],
+        });
+    });
+
+    test('an app that could not be given back is named beside the reason the run stopped', async () => {
+        const { owners } = makeObjectOwners({ objects: [JOES_SHEET] });
+        owners.change.mockImplementation(async (appId, newOwner) => {
+            if (newOwner === ANNA) {
+                throw new Error('Received error code: 500::boom');
+            }
+        });
+        owners.currentOwnerId.mockResolvedValue(JOE.id);
+
+        await withTemporaryAppOwner(
+            paramsFor(owners, report),
+            async () => {},
+            instantWaits()
+        ).catch(() => {});
+        emitJsonRunReportOnce({ exitCode: 1 });
+
+        expect(runDone().stopped).toMatchObject({ appId: APP });
+        expect(runDone().appOwners[0]).toMatchObject({
+            state: 'restore-failed',
+            from: 'ACME\\anna',
+            notGivenBack: [listed(JOES_SHEET)],
+        });
+    });
+
+    test('an app that was given back has nothing left to do', async () => {
+        const { owners } = makeObjectOwners({ objects: [JOES_SHEET] });
+
+        await withTemporaryAppOwner(paramsFor(owners, report), async () => {}, instantWaits());
+        emitJsonRunReportOnce({ exitCode: 0 });
+
+        expect(runDone().appOwners[0]).toMatchObject({ state: 'restored', notGivenBack: [] });
     });
 });
 
