@@ -1478,6 +1478,36 @@ describe('process-cloud-app.js — the image transform hook (#1158)', () => {
         delete extensionHooks.imageTransform;
     });
 
+    test('names the numbers and titles that match no sheet, even if the browser never starts (issue #1280)', async () => {
+        const { saasInstance } = setupTwoSheetsWithHook();
+        puppeteer.launch.mockRejectedValue(new Error('no browser here'));
+        const report = createRunReport({
+            command: 'qscloud create-sheet-thumbnails',
+            dryRun: false,
+        });
+
+        await expect(
+            processCloudApp(
+                'test-app-id',
+                saasInstance,
+                {
+                    ...OPTIONS,
+                    blurSheetTitle: ['Title sheet-b', 'Salse'],
+                    excludeSheetNumber: ['2', '7'],
+                },
+                report
+            )
+        ).rejects.toThrow();
+
+        expect(report.apps[0].unmatchedSheetSelectors).toEqual([
+            { option: 'blur-sheet-title', value: 'Salse' },
+            { option: 'exclude-sheet-number', value: '7' },
+        ]);
+        expect(logger.info).toHaveBeenCalledWith(
+            '  no sheet matches --blur-sheet-title "Salse" or --exclude-sheet-number 7'
+        );
+    });
+
     test('records each sheet with its engine id, captured or excluded (issue #1257)', async () => {
         const { saasInstance } = setupTwoSheetsWithHook();
         const report = createRunReport({

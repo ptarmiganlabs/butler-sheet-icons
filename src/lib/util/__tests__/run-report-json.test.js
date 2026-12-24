@@ -298,6 +298,46 @@ describe('the document', () => {
         expect(doc.counts.sheets).toMatchObject({ seen: 2, captured: 1, excluded: 1 });
     });
 
+    describe('sheet numbers and titles that match nothing (issue #1280)', () => {
+        const SALSE = { option: 'blur-sheet-title', value: 'Salse' };
+        const MARGINS = { option: 'blur-sheet-title', value: 'Margins' };
+
+        /**
+         * The document for a run whose two apps have these unmatched values.
+         *
+         * @param {Array<object[]|undefined>} lists - One list per app.
+         *
+         * @returns {object} The document.
+         */
+        const buildWith = (...lists) => {
+            const report = twoAppReport();
+            lists.forEach((list, index) => {
+                report.apps[index].unmatchedSheetSelectors = list;
+            });
+
+            return build({ report });
+        };
+
+        test('lists those that no app has a sheet for', () => {
+            const doc = buildWith([MARGINS, SALSE], [SALSE]);
+
+            expect(doc.unmatchedSheetSelectors).toEqual([SALSE]);
+            // A new field, not a new layout: see the versioning rule at the top of the module.
+            expect(doc.schemaVersion).toBe(1);
+        });
+
+        test('is an empty list when everything matched', () => {
+            expect(buildWith([MARGINS], []).unmatchedSheetSelectors).toEqual([]);
+        });
+
+        test.each([
+            ['no app could be opened', () => buildWith(undefined, undefined)],
+            ['the run stopped before its first app', () => build({ report: null })],
+        ])('is null when %s, which is not the same as empty', (_when, doc) => {
+            expect(doc().unmatchedSheetSelectors).toBeNull();
+        });
+    });
+
     test('says how the selection resolved', () => {
         expect(build().selection).toEqual({
             named: 1,

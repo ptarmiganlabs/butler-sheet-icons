@@ -28,7 +28,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
         verbose: jest.fn(),
         debug: jest.fn(),
         error: jest.fn((line) => timeline.push(`ERROR ${line}`)),
-        warn: jest.fn(),
+        warn: jest.fn((line) => timeline.push(`WARN ${line}`)),
     },
     getLoggingLevel: jest.fn().mockReturnValue('info'),
     setLoggingLevel: jest.fn(),
@@ -36,8 +36,13 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 
 const { runOverAppsWithReport } = await import('../run-report.js');
 const { getLoggingLevel, setLoggingLevel } = await import('../../../globals.js');
-const { emitRunVerdictOnce, addAppToReport, recordAppOutcome, recordSheetDecision } =
-    await import('../run-report.js');
+const {
+    emitRunVerdictOnce,
+    addAppToReport,
+    recordAppOutcome,
+    recordSheetDecision,
+    recordUnmatchedSheetSelectors,
+} = await import('../run-report.js');
 const { gradeRun, markSheetFailure } = await import('../run-outcome.js');
 const { CLEAR_REASON } = await import('../sheet-decision-reasons.js');
 const { beginJsonRun, resetJsonRun } = await import('../run-report-json.js');
@@ -305,6 +310,101 @@ describe('runOverAppsWithReport - visibility at quiet log levels', () => {
         await runOverAppsWithReport(runArgs());
 
         expect(setLoggingLevel).not.toHaveBeenCalled();
+    });
+});
+
+describe('runOverAppsWithReport - sheet numbers and titles that match nothing (issue #1280)', () => {
+    const TITLES = { 'app-1': ['Overview', 'Margins'], 'app-2': ['Overview'] };
+
+    // `Margins` and sheet 2 are in one app only, `Salse` and sheet 9 in neither.
+    const options = { blurSheetTitle: ['Margins', 'Salse'], excludeSheetNumber: ['2', '9'] };
+
+    /**
+     * What a processor and a planner both do once they have an app's sheets.
+     *
+     * @param {string} appId - The app.
+     * @param {object} report - The run report.
+     *
+     * @returns {Promise<void>}
+     */
+    const openApp = async (appId, report) => {
+        const sheets = TITLES[appId].map((title) => ({ qMeta: { title } }));
+        const entry = addAppToReport(report, { id: appId, sheetCount: sheets.length });
+        recordUnmatchedSheetSelectors(entry, sheets, options);
+    };
+
+    const lineIndex = (text) => timeline.findIndex((entry) => entry.includes(text));
+
+    test('each app names its own, and the summary only those that no app has', async () => {
+        const result = await runOverAppsWithReport(runArgs({ processApp: openApp }));
+
+        expect(timeline.filter((entry) => entry.includes('no sheet matches'))).toEqual([
+            'LOG   no sheet matches --blur-sheet-title "Salse" or --exclude-sheet-number 9',
+            'LOG   no sheet matches --blur-sheet-title "Margins", "Salse" or --exclude-sheet-number 2, 9',
+        ]);
+        expect(timeline.filter((entry) => entry.includes('NO MATCH'))).toEqual([
+            'WARN   NO MATCH      --blur-sheet-title "Salse" matched no sheet in any of the 2 apps checked',
+            'WARN   NO MATCH      --exclude-sheet-number 9 matched no sheet in any of the 2 apps checked',
+        ]);
+        expect(lineIndex('NO MATCH')).toBeGreaterThan(lineIndex('RESULT  ok'));
+        // Said, not punished: the run did what it could and is a success.
+        expect(exitCodeOf(result)).toBe(0);
+    });
+
+    test('those rows are the only warnings, so a quiet run prints them and nothing more', async () => {
+        await runOverAppsWithReport(runArgs({ processApp: openApp }));
+
+        expect(timeline.filter((entry) => entry.startsWith('WARN'))).toHaveLength(2);
+        expect(timeline).toContain('LOG   apps          2 ok, 0 failed');
+    });
+
+    test('BSI_OUTPUT=off leaves out the summary, but not these warnings', async () => {
+        await runOverAppsWithReport(runArgs({ rung: 'off', processApp: openApp }));
+
+        expect(timeline.some((entry) => entry.includes('RESULT'))).toBe(false);
+        expect(timeline.filter((entry) => entry.includes('NO MATCH'))).toEqual([
+            'WARN NO MATCH: --blur-sheet-title "Salse" matched no sheet in any of the 2 apps checked.',
+            'WARN NO MATCH: --exclude-sheet-number 9 matched no sheet in any of the 2 apps checked.',
+        ]);
+    });
+
+    test('a dry run with BSI_OUTPUT=off says it once, in its report', async () => {
+        await runOverAppsWithReport(runArgs({ rung: 'off', dryRun: true, planApp: openApp }));
+
+        expect(timeline.filter((entry) => entry.includes('--blur-sheet-title "Salse" m'))).toEqual([
+            'LOG NO MATCH: --blur-sheet-title "Salse" matched no sheet in any of the 2 apps checked.',
+        ]);
+    });
+
+    test('an app that could not be opened is not counted as checked', async () => {
+        const result = await runOverAppsWithReport(
+            runArgs({
+                processApp: async (appId, report) => {
+                    if (appId === 'app-1') {
+                        throw new Error('no such app');
+                    }
+                    await openApp(appId, report);
+                },
+            })
+        );
+
+        // `Margins` is in app-1, which nobody could look into: the row says how far it goes.
+        expect(timeline).toContain(
+            'WARN   NO MATCH      --blur-sheet-title "Margins", "Salse" matched no sheet in the 1 app checked'
+        );
+        expect(exitCodeOf(result)).toBe(2);
+    });
+
+    test('a dry run says it at the end of its report, just above the invitation to apply', async () => {
+        const result = await runOverAppsWithReport(runArgs({ dryRun: true, planApp: openApp }));
+
+        const summary = lineIndex('Summary: 2 app(s)');
+        expect(timeline.slice(summary + 1, summary + 4)).toEqual([
+            'LOG NO MATCH: --blur-sheet-title "Salse" matched no sheet in any of the 2 apps checked.',
+            'LOG NO MATCH: --exclude-sheet-number 9 matched no sheet in any of the 2 apps checked.',
+            'LOG Nothing was changed. Re-run without --dry-run to apply.',
+        ]);
+        expect(exitCodeOf(result)).toBe(0);
     });
 });
 

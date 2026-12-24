@@ -723,6 +723,39 @@ describe('the verdict block', () => {
     });
 });
 
+describe('sheet numbers and titles that match nothing, on the board (issue #1280)', () => {
+    const SALSE = { option: 'blur-sheet-title', value: 'Salse' };
+
+    /**
+     * The report above, with the same unmatched values recorded for its first two apps. The third
+     * has none recorded, like an app that could not be opened.
+     *
+     * @param {object[]} unmatched - The values.
+     *
+     * @returns {object} The report.
+     */
+    const reportWith = (unmatched) => {
+        const report = makeReport();
+        report.apps[0].unmatchedSheetSelectors = unmatched;
+        report.apps[1].unmatchedSheetSelectors = [SALSE];
+
+        return report;
+    };
+
+    test('a line right under the counts, in yellow', () => {
+        const lines = renderBoardVerdict(reportWith([SALSE]), uniCtx(true)).split('\n');
+        const counts = lines.findIndex((line) => line.includes('excluded'));
+        const text =
+            'NO MATCH: --blur-sheet-title "Salse" matched no sheet in any of the 2 apps checked';
+
+        expect(lines[counts + 1]).toBe(`    ${createPalette(true).yellow(text)}`);
+    });
+
+    test('nothing when one of the apps has the sheet', () => {
+        expect(renderBoardVerdict(reportWith([]), uniCtx())).not.toContain('NO MATCH');
+    });
+});
+
 describe('the board on an interrupted run (issue #1107)', () => {
     /**
      * A report stopped mid-run: one app done, one abandoned in flight, two

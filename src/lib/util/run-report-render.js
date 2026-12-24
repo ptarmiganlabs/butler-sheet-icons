@@ -2,6 +2,7 @@ import { CLEAR_REASON } from './sheet-decision-reasons.js';
 import { parseHeadlessOption } from './headless-option.js';
 import { noteVersionShown } from './early-stop.js';
 import { CAPTURE_VIEWPORT, thumbnailHeightForWidth } from './thumbnail-aspect.js';
+import { unmatchedInEveryApp } from './unmatched-sheet-selectors.js';
 
 /**
  * Rung A of the run-output ladder (issue #1073): the plain renderer.
@@ -484,6 +485,69 @@ export const appProgressLine = ({ name, sheetCount, published }) => {
 };
 
 /**
+ * Sheet numbers and titles with the option they were given to, one text per option:
+ * `--blur-sheet-title "Salse", "Margins"`. Quoted and separated as in the plan block's rules.
+ *
+ * @param {Array<{option: string, value: string}>} selectors - From `unmatched-sheet-selectors.js`.
+ *
+ * @returns {string[]} One text per option, in the order the options first appear.
+ */
+const describeSheetSelectors = (selectors) =>
+    [...new Set(selectors.map(({ option }) => option))].map((option) => {
+        const values = selectors
+            .filter((selector) => selector.option === option)
+            .map(({ value }) => (option.endsWith('-title') ? `"${value}"` : value));
+
+        return `--${option} ${values.join(', ')}`;
+    });
+
+/**
+ * The progress line for sheet numbers and titles that match no sheet in one app (issue #1280),
+ * printed under the app's own line.
+ *
+ * @param {Array<{option: string, value: string}>} selectors - The app's unmatched values, at least one.
+ *
+ * @returns {string} The line.
+ */
+export const appUnmatchedLine = (selectors) =>
+    `  no sheet matches ${describeSheetSelectors(selectors).join(' or ')}`;
+
+/**
+ * What to say about sheet numbers and titles that matched no sheet in the whole run
+ * (issue #1280): one sentence per option.
+ *
+ * One wording for the plain verdict, the board verdict and the dry-run report. It names how many
+ * apps were checked, because the statement goes no further than that: an app that could not be
+ * opened may have the sheet.
+ *
+ * @param {object} report - The report.
+ *
+ * @returns {string[]} The sentences, without a full stop. Empty when everything matched.
+ */
+export const unmatchedSheetLines = (report) => {
+    const { appsChecked, selectors } = unmatchedInEveryApp(report.apps);
+    const where =
+        appsChecked === 1 ? 'the 1 app checked' : `any of the ${appsChecked} apps checked`;
+
+    return describeSheetSelectors(selectors ?? []).map(
+        (text) => `${text} matched no sheet in ${where}`
+    );
+};
+
+/**
+ * The plain verdict's rows for {@link unmatchedSheetLines}.
+ *
+ * Exported so that the emitter can tell them from the rest of the block: they are logged as
+ * warnings, everything else at `info`.
+ *
+ * @param {object} report - The report.
+ *
+ * @returns {string[]} The rows, possibly none.
+ */
+export const renderUnmatchedRows = (report) =>
+    unmatchedSheetLines(report).map((line) => row('NO MATCH', line));
+
+/**
  * The per-sheet progress line: countable, and short enough for a terminal.
  *
  * Replaces a ~230-column line; the sheet id, engine sheet id, description,
@@ -963,7 +1027,8 @@ export const renderRunVerdictLines = (report) => {
     } else {
         const blurNote = blurred > 0 ? ` (${blurred} blurred)` : '';
         lines.push(
-            row('sheets', `${seen} seen, ${captured} captured${blurNote}, ${excluded} excluded`)
+            row('sheets', `${seen} seen, ${captured} captured${blurNote}, ${excluded} excluded`),
+            ...renderUnmatchedRows(report)
         );
 
         if (facts.sheetsUpdated !== null) {

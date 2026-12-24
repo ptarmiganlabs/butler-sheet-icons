@@ -29,6 +29,7 @@ jest.unstable_mockModule('../../util/engine-session.js', () => ({
 
 const { cloudPlanApp } = await import('../cloud-plan-app.js');
 const { createRunReport } = await import('../../util/run-report.js');
+const { logger } = await import('../../../globals.js');
 
 const sheetItem = (qId, rank, { title = `Sheet ${qId}`, qMeta, showCondition = null } = {}) => ({
     qInfo: { qId },
@@ -97,6 +98,36 @@ describe('cloudPlanApp', () => {
             { n: 1, id: 'a', title: 'Keep', action: 'skip', reason: '--exclude-sheet-title' },
             { n: 2, id: 'b', title: 'Blur me', action: 'blur', reason: '--blur-sheet-title' },
         ]);
+    });
+
+    test('names the numbers and titles that match no sheet (issue #1280)', async () => {
+        wireApp([sheetItem('b', 2, { title: 'Margins' }), sheetItem('a', 1, { title: 'Drafts' })]);
+        const report = createRunReport({
+            command: 'qscloud create-sheet-thumbnails',
+            dryRun: true,
+        });
+
+        await cloudPlanApp(
+            'app-1',
+            saasWithName('Finance'),
+            {
+                ...OPTIONS,
+                // `Drafts` is excluded, so no blur rule ever sees it. It is still a sheet that
+                // exists, and must not be reported as a mistake.
+                excludeSheetTitle: ['Drafts'],
+                blurSheetTitle: ['Drafts', 'Margins', 'Salse'],
+                blurSheetNumber: ['2', '3'],
+            },
+            report
+        );
+
+        expect(report.apps[0].unmatchedSheetSelectors).toEqual([
+            { option: 'blur-sheet-number', value: '3' },
+            { option: 'blur-sheet-title', value: 'Salse' },
+        ]);
+        expect(logger.info).toHaveBeenCalledWith(
+            '  no sheet matches --blur-sheet-number 3 or --blur-sheet-title "Salse"'
+        );
     });
 
     test('a sheet the engine returned without qMeta is planned, not thrown on', async () => {

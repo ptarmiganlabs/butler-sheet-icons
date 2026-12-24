@@ -14,6 +14,8 @@ import {
     appCountSummary,
     dryRunOwnerLine,
     describeObjects,
+    appUnmatchedLine,
+    renderUnmatchedRows,
 } from '../run-report-render.js';
 import {
     createRunReport,
@@ -555,6 +557,65 @@ describe('renderRunVerdictLines', () => {
         const text = renderRunVerdictLines(report).join('\n');
         expect(text).not.toContain('thumbnails');
         expect(text).not.toContain('images kept');
+    });
+});
+
+describe('sheet numbers and titles that match nothing (issue #1280)', () => {
+    const SALSE = { option: 'blur-sheet-title', value: 'Salse' };
+    const MARGINS = { option: 'blur-sheet-title', value: 'Margins' };
+    const NINE = { option: 'exclude-sheet-number', value: '9' };
+    const TEN = { option: 'exclude-sheet-number', value: '10' };
+
+    /**
+     * A finished run over one app per list of unmatched values.
+     *
+     * @param {Array<object[]|undefined>} lists - The unmatched values of each app, or undefined
+     *     for an app that could not be opened.
+     *
+     * @returns {object} The report.
+     */
+    const reportWith = (...lists) => {
+        const report = qseowReport({ succeeded: true });
+        lists.forEach((unmatchedSheetSelectors, index) => {
+            const app = addAppToReport(report, { id: `app-${index}`, sheetCount: 1 });
+            app.sheets.push({ n: 1, title: 'Overview', action: 'update', reason: null });
+            Object.assign(app, unmatchedSheetSelectors ? { unmatchedSheetSelectors } : {});
+        });
+
+        return report;
+    };
+
+    test('one row per option, right under the sheet counts', () => {
+        const lines = renderRunVerdictLines(
+            reportWith([MARGINS, SALSE, NINE, TEN], [MARGINS, SALSE, NINE, TEN])
+        );
+        const sheets = lines.indexOf('  sheets        2 seen, 2 captured, 0 excluded');
+
+        expect(sheets).toBeGreaterThan(0);
+        expect(lines.slice(sheets + 1, sheets + 3)).toEqual([
+            '  NO MATCH      --blur-sheet-title "Margins", "Salse" matched no sheet in any of the 2 apps checked',
+            '  NO MATCH      --exclude-sheet-number 9, 10 matched no sheet in any of the 2 apps checked',
+        ]);
+    });
+
+    test('a value that one of the apps has gives no row', () => {
+        expect(renderUnmatchedRows(reportWith([MARGINS], []))).toEqual([]);
+    });
+
+    test('counts only the apps whose sheets were listed', () => {
+        expect(renderUnmatchedRows(reportWith([SALSE], undefined))).toEqual([
+            '  NO MATCH      --blur-sheet-title "Salse" matched no sheet in the 1 app checked',
+        ]);
+    });
+
+    test('a run where nothing was listed says nothing', () => {
+        expect(renderRunVerdictLines(reportWith(undefined)).join('\n')).not.toContain('NO MATCH');
+    });
+
+    test('the line for one app names every option', () => {
+        expect(appUnmatchedLine([MARGINS, SALSE, NINE])).toBe(
+            '  no sheet matches --blur-sheet-title "Margins", "Salse" or --exclude-sheet-number 9'
+        );
     });
 });
 
