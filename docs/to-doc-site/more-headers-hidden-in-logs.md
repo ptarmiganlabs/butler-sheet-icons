@@ -1,13 +1,13 @@
-# Secret redaction: more headers are hidden, and long messages no longer hold up a run
+# Secret redaction: more is kept out of the log, and long messages no longer hold up a run
 
 **Status:** pending publication
-**Suggested target pages:** two bullets in `/reference/log-redaction`, and one of them in `/guide/advanced/crash-dumps`. The publisher notes below have the details.
+**Suggested target pages:** two bullets and a new section in `/reference/log-redaction`, and one of the bullets in `/guide/advanced/crash-dumps`. The publisher notes below have the details.
 **Version gate:** not released yet. Read the open release-please PR title for the version before publishing. Do not copy a version number from this draft.
 
 <!--
 PUBLISHER NOTES
 
-Covers issues #955 and #1270, and the cookies in the debug log, which have no issue.
+Covers issues #955 and #1270, and the cookies and the pictures in the debug log, which have no issue.
 
 1. /reference/log-redaction, "Patterns that are always redacted in text", the bullet on authorization
    headers. It says that Bearer, Basic and Token are recognised, and nothing else. From this version
@@ -19,7 +19,10 @@ Covers issues #955 and #1270, and the cookies in the debug log, which have no is
    `cookie` and `set-cookie`, with a link to or a short form of "Cookies from Qlik Sense Cloud" below.
    The rest of that section speaks of options only; the headers of an answer are the other thing that
    is redacted by name.
-4. "Long messages" needs no place on the site. It is worth a line in the release notes.
+4. /reference/log-redaction, a section of its own after "Patterns that are always redacted in text":
+   "Pictures in the debug log" below. The page speaks of passwords and keys only, and a picture of a
+   sheet can hold something that is just as confidential.
+5. "Long messages" needs no place on the site. It is worth a line in the release notes.
 -->
 
 ---
@@ -28,7 +31,7 @@ Covers issues #955 and #1270, and the cookies in the debug log, which have no is
 
 ## Summary
 
-Butler Sheet Icons hides passwords and keys in its log and in crash dumps. It now recognises more kinds of `Authorization` headers, it hides the cookies that Qlik Sense Cloud sends, and a very long message no longer holds up a run.
+Butler Sheet Icons hides passwords and keys in its log and in crash dumps. It now recognises more kinds of `Authorization` headers. It also keeps the cookies from Qlik Sense Cloud, and the pictures it uploads there, out of the debug log. And a very long message no longer holds up a run.
 
 ## Authorization headers
 
@@ -66,6 +69,22 @@ debug: CLOUD Got response 1 (headers): {
 The other log levels, `info` among them, do not show these headers, in this version or in earlier ones.
 
 If you have a debug log from an earlier version, take out the `set-cookie` lines and the cookies below them before you share it.
+
+## Pictures in the debug log
+
+With `--loglevel debug` or `--loglevel silly`, the log also held every picture that was uploaded to Qlik Sense Cloud. Each picture was there twice, as a long row of numbers. Anyone with the log could turn those numbers back into the picture, and see what is on the sheet.
+
+Now the log only says how large the picture is:
+
+```
+debug: CLOUD Sending request 1 using config: {"method":"put", … ,"data":"[657227 bytes]"}
+```
+
+This also makes the log much smaller. In a test with an app that has three sheets, it went from 31 MB to 23 kB.
+
+The other log levels never had pictures in them. Nor did the log of a run against Qlik Sense Enterprise on Windows, at any level.
+
+If you have a debug log from an earlier version, take out the lines with `"method":"put"` in them before you share it. Each of those lines holds a picture.
 
 ## Long messages
 
