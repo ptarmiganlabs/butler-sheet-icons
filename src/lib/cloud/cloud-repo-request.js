@@ -62,6 +62,9 @@ axios.interceptors.response.use(
 /**
  * Takes a Buffer and returns a Readable Stream
  *
+ * The log shows a request as JSON. There the stream is only the size of the file: without `toJSON`
+ * it would be the file itself, with every byte written as a number.
+ *
  * @param {Buffer} buffer The buffer to stream
  *
  * @returns {Readable} A Readable Stream
@@ -70,6 +73,7 @@ function bufferToStream(buffer) {
     const stream = new Readable();
     stream.push(buffer);
     stream.push(null);
+    stream.toJSON = () => `[${buffer.length} bytes]`;
 
     return stream;
 }

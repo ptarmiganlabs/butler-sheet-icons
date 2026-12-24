@@ -44,6 +44,17 @@ function get() {
     return request(MAIN_CONFIG, 'items', 'get');
 }
 
+/**
+ * Everything that was logged, whatever the level.
+ *
+ * @returns {string} The messages, one per line.
+ */
+function logged() {
+    return Object.values(logger)
+        .flatMap((level) => level.mock.calls.flat())
+        .join('\n');
+}
+
 beforeEach(() => {
     jest.clearAllMocks();
 });
@@ -146,12 +157,29 @@ describe('what the log shows of an answer', () => {
 
         await get();
 
-        const logged = Object.values(logger)
-            .flatMap((level) => level.mock.calls.flat())
-            .join('\n');
-        expect(logged).not.toContain('made-up');
-        expect(logged).toContain('"set-cookie": "***redacted***"');
-        expect(logged).toContain('"x-request-id": "request-1"');
+        expect(logged()).not.toContain('made-up');
+        expect(logged()).toContain('"set-cookie": "***redacted***"');
+        expect(logged()).toContain('"x-request-id": "request-1"');
+    });
+});
+
+describe('what the log shows of an upload', () => {
+    test('how large the file is, and nothing of what is in it', async () => {
+        const file = Buffer.from('the image');
+        axios.mockResolvedValueOnce({ status: 200 });
+
+        await request(
+            MAIN_CONFIG,
+            'apps/1/media/files/thumbnails/thumbnail-1.png',
+            'put',
+            file,
+            'application/octet-stream'
+        );
+
+        // JSON writes a file as the numbers of its bytes, with a comma in between.
+        expect(logged()).not.toContain([...file].join());
+        expect(logged()).toContain('/thumbnails/thumbnail-1.png');
+        expect(logged()).toContain('"data":"[9 bytes]"');
     });
 });
 
