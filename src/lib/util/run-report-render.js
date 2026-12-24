@@ -1027,9 +1027,9 @@ export const renderRunVerdictLines = (report) => {
     } else {
         const blurNote = blurred > 0 ? ` (${blurred} blurred)` : '';
         lines.push(
-            row('sheets', `${seen} seen, ${captured} captured${blurNote}, ${excluded} excluded`)
+            row('sheets', `${seen} seen, ${captured} captured${blurNote}, ${excluded} excluded`),
+            ...renderUnmatchedRows(report)
         );
-        lines.push(...renderUnmatchedRows(report));
 
         if (facts.sheetsUpdated !== null) {
             const destination = report.plan?.writes?.contentLibrary

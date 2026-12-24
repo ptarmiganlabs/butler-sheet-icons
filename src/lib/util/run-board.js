@@ -883,7 +883,8 @@ export const renderBoardVerdict = (report, ctx) => {
     // Under the counts it explains: a title to blur that matched nothing is why `blurred` is lower
     // than the operator expects (issue #1280). Yellow, as something to look at: the run did not fail.
     for (const line of unmatchedSheetLines(report)) {
-        lines.push(`    ${palette.yellow(`NO MATCH: ${line}`)}`);
+        const text = palette.yellow(`NO MATCH: ${line}`);
+        lines.push(`    ${text}`);
     }
 
     if (!removal && facts.imagesKeptFiles !== null && report.plan?.output) {
