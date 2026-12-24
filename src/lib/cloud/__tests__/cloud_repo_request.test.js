@@ -30,7 +30,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     sleep: jest.fn().mockResolvedValue(undefined),
 }));
 
-const { sleep } = await import('../../../globals.js');
+const { logger, sleep } = await import('../../../globals.js');
 const request = (await import('../cloud-repo-request.js')).default;
 
 const MAIN_CONFIG = { baseURL: 'https://tenant.eu.qlikcloud.com', version: '1', token: 'tkn' };
@@ -42,6 +42,17 @@ const MAIN_CONFIG = { baseURL: 'https://tenant.eu.qlikcloud.com', version: '1', 
  */
 function get() {
     return request(MAIN_CONFIG, 'items', 'get');
+}
+
+/**
+ * Everything that was logged, whatever the level.
+ *
+ * @returns {string} The messages, one per line.
+ */
+function logged() {
+    return Object.values(logger)
+        .flatMap((level) => level.mock.calls.flat())
+        .join('\n');
 }
 
 beforeEach(() => {
@@ -122,6 +133,53 @@ describe('cloud-repo-request pagination', () => {
         axios.mockResolvedValueOnce({ status: 200, data: { data: 'oops' } });
 
         await expect(get()).resolves.toEqual({ data: 'oops' });
+    });
+});
+
+describe('what the log shows of an answer', () => {
+    // axios is replaced in this file, but the headers have to be what it really hands over: an
+    // object of a class of its own.
+    const { AxiosHeaders } = jest.requireActual('axios');
+
+    test('the headers, without the cookies among them', async () => {
+        axios.mockResolvedValueOnce({
+            status: 200,
+            headers: new AxiosHeaders({
+                'content-type': 'application/json',
+                'set-cookie': [
+                    'eas.sid=made-up-session; Path=/; HttpOnly; Secure',
+                    '_csrfToken=made-up-token; Path=/; Secure',
+                ],
+                'x-request-id': 'request-1',
+            }),
+            data: { data: [{ id: 1 }] },
+        });
+
+        await get();
+
+        expect(logged()).not.toContain('made-up');
+        expect(logged()).toContain('"set-cookie": "***redacted***"');
+        expect(logged()).toContain('"x-request-id": "request-1"');
+    });
+});
+
+describe('what the log shows of an upload', () => {
+    test('how large the file is, and nothing of what is in it', async () => {
+        const file = Buffer.from('the image');
+        axios.mockResolvedValueOnce({ status: 200 });
+
+        await request(
+            MAIN_CONFIG,
+            'apps/1/media/files/thumbnails/thumbnail-1.png',
+            'put',
+            file,
+            'application/octet-stream'
+        );
+
+        // JSON writes a file as the numbers of its bytes, with a comma in between.
+        expect(logged()).not.toContain([...file].join());
+        expect(logged()).toContain('/thumbnails/thumbnail-1.png');
+        expect(logged()).toContain('"data":"[9 bytes]"');
     });
 });
 
