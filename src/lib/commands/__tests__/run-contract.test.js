@@ -874,8 +874,8 @@ describe('progress while the run goes (issue #1257)', () => {
                 { appId: 'app-b', n: 2, total: 2 },
             ]);
             expect(linesOf(lines, 'app.open')).toEqual([
-                { appId: 'app-a', name: 'Fake app app-a', sheetCount: 1 },
-                { appId: 'app-b', name: 'Fake app app-b', sheetCount: 1 },
+                { appId: 'app-a', name: 'Fake app app-a', sheetCount: 1, sectionAccess: null },
+                { appId: 'app-b', name: 'Fake app app-b', sheetCount: 1, sectionAccess: null },
             ]);
         },
         TEST_TIMEOUT_MS

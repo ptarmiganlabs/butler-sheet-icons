@@ -16,6 +16,7 @@ import {
     describeObjects,
     appUnmatchedLine,
     renderUnmatchedRows,
+    sectionAccessLines,
 } from '../run-report-render.js';
 import {
     createRunReport,
@@ -616,6 +617,130 @@ describe('sheet numbers and titles that match nothing (issue #1280)', () => {
         expect(appUnmatchedLine([MARGINS, SALSE, NINE])).toBe(
             '  no sheet matches --blur-sheet-title "Margins", "Salse" or --exclude-sheet-number 9'
         );
+    });
+});
+
+describe('apps that use section access (issue #1105)', () => {
+    /**
+     * A finished run over these apps, each with one new thumbnail unless it says otherwise.
+     *
+     * @param {object[]} apps - `name`, `sectionAccess`, and `updated` or `action` to override.
+     * @param {object} [overrides] - Report fields to override.
+     *
+     * @returns {object} The report.
+     */
+    const reportWith = (apps, overrides = {}) => {
+        const report = qseowReport({ succeeded: true, ...overrides });
+        apps.forEach(({ name, sectionAccess, updated = 1, action = 'update' }, index) => {
+            const app = addAppToReport(report, {
+                id: `app-${index}`,
+                name,
+                sheetCount: 1,
+                sectionAccess,
+            });
+            app.sheets.push({ n: 1, title: 'Overview', action, reason: null });
+            app.sheetsUpdated = report.dryRun ? null : updated;
+        });
+
+        return report;
+    };
+
+    const SALES = { name: 'Sales', sectionAccess: true };
+    const HR = { name: 'HR', sectionAccess: true };
+    const PLAIN = { name: 'Plain', sectionAccess: false };
+    const UNKNOWN = { name: 'Old', sectionAccess: null };
+
+    test('one sentence names the apps, whose data they show, and who sees it', () => {
+        expect(sectionAccessLines(reportWith([SALES, PLAIN, HR]))).toEqual([
+            '2 app(s) with section access got thumbnails made with the data access of COMPANY\\bsi_svc, seen by everybody who opens the app: "Sales", "HR"',
+        ]);
+    });
+
+    test('not known gets a sentence of its own, and is never counted as a yes or a no', () => {
+        const lines = sectionAccessLines(reportWith([UNKNOWN, SALES, PLAIN]));
+
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toMatch(/^1 app\(s\) with section access .*: "Sales"$/);
+        expect(lines[1]).toBe('1 app(s) may use section access, but Qlik Sense did not say: "Old"');
+    });
+
+    test('nothing when no app uses it, or when nobody asked', () => {
+        expect(sectionAccessLines(reportWith([PLAIN, { name: 'Icons removed' }]))).toEqual([]);
+        expect(sectionAccessLines(reportWith([]))).toEqual([]);
+    });
+
+    test.each([0, null])('an app without new thumbnails is left out (updated: %s)', (updated) => {
+        const apps = [
+            { ...SALES, updated },
+            { ...UNKNOWN, updated },
+        ];
+
+        expect(sectionAccessLines(reportWith(apps))).toEqual([]);
+    });
+
+    test('a dry run goes by what it would do, sheets to blur included', () => {
+        const apps = [
+            { ...SALES, action: 'blur' },
+            HR,
+            { name: 'All excluded', sectionAccess: true, action: 'skip' },
+        ];
+
+        expect(sectionAccessLines(reportWith(apps, { dryRun: true }))).toEqual([
+            '2 app(s) with section access would get thumbnails made with the data access of COMPANY\\bsi_svc, seen by everybody who opens the app: "Sales", "HR"',
+        ]);
+    });
+
+    test('names five apps and counts the rest, an app without a name by its id', () => {
+        const names = [undefined, 'B', 'C', 'D', 'E', 'F', 'G'];
+        const apps = names.map((name) => ({ name, sectionAccess: true }));
+
+        expect(sectionAccessLines(reportWith(apps))[0]).toMatch(
+            /^7 app\(s\) .*: "app-0", "B", "C", "D", "E" and 2 more$/
+        );
+        expect(sectionAccessLines(reportWith(apps.slice(0, 5)))[0]).toMatch(/"D", "E"$/);
+    });
+
+    test.each([
+        ['Qlik Cloud', { logonUserId: 'joe@acme.com' }, 'joe@acme.com'],
+        [
+            'Qlik Cloud with --skip-login',
+            { logonUserId: 'joe@acme.com', skipLogin: true },
+            'the account that the browser is signed in as',
+        ],
+        [
+            'client-managed with --skip-login',
+            { logonUser: null },
+            'the account that the browser is signed in as',
+        ],
+        ['a plan that does not say', undefined, 'the account that the browser is signed in as'],
+    ])('names the user in the browser: %s', (_where, auth, user) => {
+        const report = reportWith([SALES]);
+        report.plan.auth = auth;
+
+        expect(sectionAccessLines(report)[0]).toContain(` the data access of ${user}, seen by `);
+    });
+
+    test('the verdict has it as a note, under the counts', () => {
+        const lines = renderRunVerdictLines(reportWith([SALES, UNKNOWN]));
+        const thumbnails = lines.findIndex((line) => line.startsWith('  thumbnails    '));
+
+        expect(thumbnails).toBeGreaterThan(0);
+        expect(lines.slice(thumbnails + 1).filter((line) => line.startsWith('  note'))).toEqual(
+            sectionAccessLines(reportWith([SALES, UNKNOWN])).map(
+                (line) => `  note          ${line}`
+            )
+        );
+        expect(PURE_ASCII.test(lines.join('\n'))).toBe(true);
+    });
+
+    test("the app's own line says it when it is so, or when it is not known", () => {
+        const line = (sectionAccess) =>
+            appProgressLine({ name: 'Sales', sheetCount: 11, published: true, sectionAccess });
+
+        expect(line(true)).toBe('  "Sales" -- 11 sheet(s), published, uses section access');
+        expect(line(null)).toBe('  "Sales" -- 11 sheet(s), published, section access not known');
+        expect(line(false)).toBe('  "Sales" -- 11 sheet(s), published');
+        expect(line(undefined)).toBe('  "Sales" -- 11 sheet(s), published');
     });
 });
 

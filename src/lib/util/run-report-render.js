@@ -463,6 +463,22 @@ export const renderRunPlanLines = (report) => {
 };
 
 /**
+ * What to say about one app and section access (issue #1105).
+ *
+ * @param {boolean|null|undefined} sectionAccess - The engine's answer from `section-access.js`:
+ *     null when it did not say, and undefined when it was not asked, as when removing icons.
+ *
+ * @returns {string|null} The words, or null when there is nothing to say.
+ */
+export const sectionAccessNote = (sectionAccess) => {
+    if (sectionAccess === true) {
+        return 'uses section access';
+    }
+
+    return sectionAccess === null ? 'section access not known' : null;
+};
+
+/**
  * The per-app progress line logged once an app's name and sheet count are
  * known, under the `app i/n` line the app loop already printed.
  *
@@ -470,18 +486,21 @@ export const renderRunPlanLines = (report) => {
  * @param {string} app.name - App name.
  * @param {number} app.sheetCount - Number of sheets.
  * @param {boolean} [app.published] - Whether the app is published, when known.
+ * @param {boolean|null} [app.sectionAccess] - Whether the app uses section access; null when the
+ *     engine did not say.
  *
  * @returns {string} The line.
  */
-export const appProgressLine = ({ name, sheetCount, published }) => {
+export const appProgressLine = ({ name, sheetCount, published, sectionAccess }) => {
     const publishedNote =
         published === undefined || published === null
             ? ''
             : `, ${published ? 'published' : 'not published'}`;
+    const accessNote = sectionAccessNote(sectionAccess);
 
     // A missing name must not print the literal "undefined" - callers fall
     // back to the app id where they have one; this is the last resort.
-    return `  "${name ?? ''}" -- ${sheetCount} sheet(s)${publishedNote}`;
+    return `  "${name ?? ''}" -- ${sheetCount} sheet(s)${publishedNote}${accessNote ? `, ${accessNote}` : ''}`;
 };
 
 /**
@@ -546,6 +565,60 @@ export const unmatchedSheetLines = (report) => {
  */
 export const renderUnmatchedRows = (report) =>
     unmatchedSheetLines(report).map((line) => row('NO MATCH', line));
+
+/**
+ * Whose data access the thumbnails are made with: the user in the browser.
+ *
+ * @param {object|undefined} auth - The plan's `auth` section.
+ *
+ * @returns {string} The user, or a description when only the browser's sign-in decides who it is.
+ */
+const thumbnailUser = (auth) => {
+    if (auth?.logonUser) {
+        return `${auth.logonUser.directory}\\${auth.logonUser.userId}`;
+    }
+
+    return auth?.logonUserId && !auth.skipLogin
+        ? auth.logonUserId
+        : 'the account that the browser is signed in as';
+};
+
+/**
+ * What to say about section access in the whole run (issue #1105): one sentence about the apps
+ * that use it, and one about the apps where that is not known.
+ *
+ * One wording for the plain verdict, the board verdict and the dry-run report. It is only about
+ * apps that got thumbnails from this run, or would get them: an app that failed, or whose sheets
+ * were all excluded, shows nobody anything new.
+ *
+ * @param {object} report - The report.
+ *
+ * @returns {string[]} The sentences, without a full stop. Empty when there is nothing to say.
+ */
+export const sectionAccessLines = (report) => {
+    const apps = report.apps.filter((app) =>
+        report.dryRun
+            ? app.sheets.some(({ action }) => action === 'update' || action === 'blur')
+            : app.sheetsUpdated > 0
+    );
+    const describe = (answer, text) => {
+        const found = apps.filter((app) => app.sectionAccess === answer);
+        const named = found.slice(0, 5).map((app) => `"${app.name ?? app.id}"`);
+        const more = found.length > named.length ? ` and ${found.length - named.length} more` : '';
+
+        return found.length > 0
+            ? [`${found.length} app(s) ${text}: ${named.join(', ')}${more}`]
+            : [];
+    };
+
+    return [
+        ...describe(
+            true,
+            `with section access ${report.dryRun ? 'would get' : 'got'} thumbnails made with the data access of ${thumbnailUser(report.plan?.auth)}, seen by everybody who opens the app`
+        ),
+        ...describe(null, 'may use section access, but Qlik Sense did not say'),
+    ];
+};
 
 /**
  * The per-sheet progress line: countable, and short enough for a terminal.
@@ -1071,6 +1144,10 @@ export const renderRunVerdictLines = (report) => {
                 )
             );
         }
+    }
+
+    for (const line of sectionAccessLines(report)) {
+        lines.push(row('note', line));
     }
 
     // Every app that may still have the temporary owner, or whose temporary owner may still be

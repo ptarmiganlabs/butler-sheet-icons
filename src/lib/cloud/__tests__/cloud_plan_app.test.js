@@ -24,7 +24,7 @@ jest.unstable_mockModule('../cloud-enigma.js', () => ({
 // The session helper is mocked at its seam: hand the callback a fake global.
 let fakeGlobal;
 jest.unstable_mockModule('../../util/engine-session.js', () => ({
-    withEngineSession: jest.fn(async (config, ctx, cb) => cb(fakeGlobal)),
+    withEngineSession: jest.fn(async (config, ctx, cb) => cb(fakeGlobal, '12.2941.5')),
 }));
 
 const { cloudPlanApp } = await import('../cloud-plan-app.js');
@@ -98,6 +98,32 @@ describe('cloudPlanApp', () => {
             { n: 1, id: 'a', title: 'Keep', action: 'skip', reason: '--exclude-sheet-title' },
             { n: 2, id: 'b', title: 'Blur me', action: 'blur', reason: '--blur-sheet-title' },
         ]);
+    });
+
+    test.each([
+        ['uses section access', { qHasSectionAccess: true }, true, ', uses section access'],
+        ['does not use it', {}, false, ''],
+        ['cannot be asked', new Error('no'), null, ', section access not known'],
+    ])('an app that %s (issue #1105)', async (_what, answer, expected, note) => {
+        const app = wireApp([sheetItem('a', 1)]);
+        app.getAppProperties = jest.fn(async () => {
+            if (answer instanceof Error) {
+                throw answer;
+            }
+
+            return answer;
+        });
+        const report = createRunReport({
+            command: 'qscloud create-sheet-thumbnails',
+            dryRun: true,
+        });
+
+        await cloudPlanApp('app-1', saasWithName('Finance'), OPTIONS, report);
+
+        expect(report.apps[0].sectionAccess).toBe(expected);
+        expect(logger.info).toHaveBeenCalledWith(`  "Finance" -- 1 sheet(s), not published${note}`);
+        // Said, and nothing more: the sheet is planned like any other.
+        expect(report.apps[0].sheets.map((sheet) => sheet.action)).toEqual(['update']);
     });
 
     test('names the numbers and titles that match no sheet (issue #1280)', async () => {

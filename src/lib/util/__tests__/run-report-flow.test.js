@@ -313,6 +313,60 @@ describe('runOverAppsWithReport - visibility at quiet log levels', () => {
     });
 });
 
+describe('runOverAppsWithReport - apps that use section access (issue #1105)', () => {
+    /**
+     * A processor or planner that finds section access in the first app, and gives each app one
+     * thumbnail.
+     *
+     * @param {string} appId - The app.
+     * @param {object} report - The run report.
+     *
+     * @returns {Promise<void>}
+     */
+    const openApp = async (appId, report) => {
+        const entry = addAppToReport(report, {
+            id: appId,
+            sheetCount: 1,
+            sectionAccess: appId === 'app-1',
+        });
+        recordSheetDecision(entry, { n: 1, title: 'Overview', action: 'update' });
+        recordAppOutcome(entry, { sheetsUpdated: 1, imagesDir: '/none', imageFileNames: [] });
+    };
+
+    const notes = () => timeline.filter((entry) => /section access/.test(entry));
+
+    test('one note in the summary, as information: every app is processed, and the run is ok', async () => {
+        const processApp = jest.fn(openApp);
+
+        const result = await runOverAppsWithReport(runArgs({ processApp }));
+
+        expect(notes()).toEqual([
+            'LOG   note          1 app(s) with section access got thumbnails made with the data access of the account that the browser is signed in as, seen by everybody who opens the app: "app-1"',
+        ]);
+        expect(processApp.mock.calls.map(([appId]) => appId)).toEqual(['app-1', 'app-2']);
+        expect(timeline).toContain('LOG RESULT  ok');
+        expect(exitCodeOf(result)).toBe(0);
+        // An operator who chose the user on purpose would get a warning at every run.
+        expect(timeline.filter((entry) => /^(WARN|ERROR)/.test(entry))).toEqual([]);
+    });
+
+    test('BSI_OUTPUT=off leaves the note out together with the summary', async () => {
+        await runOverAppsWithReport(runArgs({ rung: 'off', processApp: openApp }));
+
+        expect(notes()).toEqual([]);
+    });
+
+    test('a dry run says it before anything has been made', async () => {
+        const result = await runOverAppsWithReport(runArgs({ dryRun: true, planApp: openApp }));
+
+        expect(notes()).toEqual([
+            'LOG   uses section access',
+            'LOG Note: 1 app(s) with section access would get thumbnails made with the data access of the account that the browser is signed in as, seen by everybody who opens the app: "app-1".',
+        ]);
+        expect(exitCodeOf(result)).toBe(0);
+    });
+});
+
 describe('runOverAppsWithReport - sheet numbers and titles that match nothing (issue #1280)', () => {
     const TITLES = { 'app-1': ['Overview', 'Margins'], 'app-2': ['Overview'] };
 

@@ -756,6 +756,43 @@ describe('sheet numbers and titles that match nothing, on the board (issue #1280
     });
 });
 
+describe('apps that use section access, on the board (issue #1105)', () => {
+    /**
+     * The report above, with this answer for each of its apps. The third one failed.
+     *
+     * @param {Array<boolean|null|undefined>} answers - One per app.
+     *
+     * @returns {object} The report.
+     */
+    const reportWith = (...answers) => {
+        const report = makeReport();
+        answers.forEach((answer, index) => {
+            report.apps[index].sectionAccess = answer;
+        });
+
+        return report;
+    };
+
+    test('a yellow note under the counts, without the app that failed', () => {
+        const lines = renderBoardVerdict(reportWith(true, false, true), uniCtx(true)).split('\n');
+        const counts = lines.findIndex((line) => line.includes('excluded'));
+        const text =
+            'note: 1 app(s) with section access got thumbnails made with the data access of COMPANY\\svc_bsi, seen by everybody who opens the app: "Sales Discovery"';
+
+        expect(lines[counts + 1]).toBe(`    ${createPalette(true).yellow(text)}`);
+    });
+
+    test('a note of its own when it is not known', () => {
+        expect(renderBoardVerdict(reportWith(false, null), uniCtx())).toContain(
+            '    note: 1 app(s) may use section access, but Qlik Sense did not say: "Operations Monitor"'
+        );
+    });
+
+    test('nothing when no app uses it', () => {
+        expect(renderBoardVerdict(reportWith(false, false), uniCtx())).not.toContain('note:');
+    });
+});
+
 describe('the board on an interrupted run (issue #1107)', () => {
     /**
      * A report stopped mid-run: one app done, one abandoned in flight, two

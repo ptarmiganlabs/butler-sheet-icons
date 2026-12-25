@@ -13,6 +13,8 @@ import {
     appUnmatchedLine,
     unmatchedSheetLines,
     renderUnmatchedRows,
+    sectionAccessLines,
+    sectionAccessNote,
 } from './run-report-render.js';
 import { findUnmatchedSheetSelectors } from './unmatched-sheet-selectors.js';
 import { selectRung, rendersAsBoard, RUNG } from './select-rung.js';
@@ -748,14 +750,17 @@ export const selectionCounts = ({ namedAppIds, selectorAppIds }) => {
  * @param {string} app.id - App id.
  * @param {string} [app.name] - App name, when known.
  * @param {number} [app.sheetCount] - Number of sheets found.
+ * @param {boolean|null} [app.sectionAccess] - Whether the app uses section access; null when that
+ *     is not known. Left out when nobody asked: removing icons, or an app that never opened.
  *
  * @returns {object} The app entry.
  */
-const pushAppEntry = (report, { id, name, sheetCount }) => {
+const pushAppEntry = (report, { id, name, sheetCount, sectionAccess }) => {
     const entry = {
         id,
         name: name ?? null,
         sheetCount: sheetCount ?? null,
+        sectionAccess,
         sheets: [],
         mediaFilesToDelete: null,
         failed: false,
@@ -788,6 +793,8 @@ const pushAppEntry = (report, { id, name, sheetCount }) => {
  * @param {string} app.id - App id.
  * @param {string} [app.name] - App name, when known.
  * @param {number} [app.sheetCount] - Number of sheets found.
+ * @param {boolean|null} [app.sectionAccess] - Whether the app uses section access, from
+ *     `section-access.js`. For the commands that make thumbnails.
  *
  * @returns {object} The app entry; pass it to {@link recordSheetDecision}.
  */
@@ -997,6 +1004,10 @@ export const renderDryRunReport = (report, log = logger) => {
             if (app.sheetCount !== null) {
                 log.info(`  ${app.sheetCount} sheets`);
             }
+            const accessNote = sectionAccessNote(app.sectionAccess);
+            if (accessNote) {
+                log.info(`  ${accessNote}`);
+            }
             log.info('');
             log.info(`   #  ${'Sheet'.padEnd(width)}  Would do`);
 
@@ -1082,6 +1093,10 @@ export const renderDryRunReport = (report, log = logger) => {
 
         for (const line of unmatchedSheetLines(report)) {
             log.info(`NO MATCH: ${line}.`);
+        }
+
+        for (const line of sectionAccessLines(report)) {
+            log.info(`Note: ${line}.`);
         }
 
         // The invitation to apply is earned, not automatic: a dry run that

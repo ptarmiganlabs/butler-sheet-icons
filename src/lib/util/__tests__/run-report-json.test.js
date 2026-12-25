@@ -259,6 +259,7 @@ describe('the document', () => {
                 name: 'Sales',
                 outcome: 'success',
                 sheetCount: 2,
+                sectionAccess: null,
                 sheetsUpdated: 1,
                 durationMs: 4200,
                 sheets: [
@@ -277,6 +278,7 @@ describe('the document', () => {
                 name: 'Finance',
                 outcome: 'failed',
                 sheetCount: 3,
+                sectionAccess: null,
                 sheetsUpdated: null,
                 durationMs: null,
                 sheets: [],
@@ -297,6 +299,22 @@ describe('the document', () => {
             notStarted: 0,
         });
         expect(doc.counts.sheets).toMatchObject({ seen: 2, captured: 1, excluded: 1 });
+    });
+
+    test.each([
+        [true, true],
+        [false, false],
+        [null, null],
+        // Nobody asked, as when removing icons.
+        [undefined, null],
+    ])('section access %s is %s for the app (issue #1105)', (sectionAccess, expected) => {
+        const report = twoAppReport();
+        report.apps[0].sectionAccess = sectionAccess;
+        const doc = build({ report });
+
+        expect(doc.apps[0].sectionAccess).toBe(expected);
+        // A new field, not a new layout: see the versioning rule at the top of the module.
+        expect(doc.schemaVersion).toBe(1);
     });
 
     describe('sheet numbers and titles that match nothing (issue #1280)', () => {
@@ -799,6 +817,22 @@ describe('progress lines (issue #1257)', () => {
             { type: 'app.start', appId: 'app-1', n: 1, total: 3 },
             { type: 'app.open', appId: 'app-1', name: 'Sales', sheetCount: 4 },
         ]);
+    });
+
+    test('app.open and app.done say whether the app uses section access (issue #1105)', () => {
+        const report = createRunReport({ command: 'qseow create-sheet-thumbnails', dryRun: false });
+        for (const [index, sectionAccess] of [true, false, null, undefined].entries()) {
+            emitAppDone(
+                addAppToReport(report, { id: `app-${index}`, sheetCount: 1, sectionAccess })
+            );
+        }
+
+        const answers = (type) =>
+            parsed()
+                .filter((line) => line.type === type)
+                .map((line) => line.sectionAccess);
+        expect(answers('app.open')).toEqual([true, false, null, null]);
+        expect(answers('app.done')).toEqual([true, false, null, null]);
     });
 
     test('sheet.done is the report row with the app beside it, the sheet id as sheetId', () => {

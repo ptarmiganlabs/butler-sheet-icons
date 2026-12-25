@@ -2047,10 +2047,11 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
             }),
             getObject: jest.fn().mockResolvedValue({ screenshot: jest.fn() }),
             evaluateEx: jest.fn().mockResolvedValue({ qIsNumeric: false, qNumber: 1 }),
+            getAppProperties: jest.fn().mockResolvedValue({ qTitle: 'Test App' }),
         };
         enigma.create.mockResolvedValue({
             open: jest.fn().mockResolvedValue({
-                engineVersion: jest.fn().mockResolvedValue({ qComponentVersion: '1.0.0' }),
+                engineVersion: jest.fn().mockResolvedValue({ qComponentVersion: '12.2941.5' }),
                 openDoc: jest.fn().mockResolvedValue(mockApp),
             }),
             close: jest.fn().mockResolvedValue(true),
@@ -2095,12 +2096,44 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
         };
         puppeteer.launch.mockResolvedValue(browser);
 
-        return { browser, sheets };
+        return { browser, sheets, mockApp };
     }
 
     afterAll(() => {
         delete extensionHooks.imageTransform;
     });
+
+    test.each([
+        ['uses section access', { qHasSectionAccess: true }, true, ', uses section access'],
+        ['does not use it', {}, false, ''],
+        ['cannot be asked', new Error('no'), null, ', section access not known'],
+    ])(
+        'an app that %s gets its thumbnails (issue #1105)',
+        async (_what, answer, expected, note) => {
+            const { mockApp } = setupTwoSheetsWithHook();
+            if (answer instanceof Error) {
+                mockApp.getAppProperties.mockRejectedValue(answer);
+            } else {
+                mockApp.getAppProperties.mockResolvedValue(answer);
+            }
+            const report = createRunReport({
+                command: 'qseow create-sheet-thumbnails',
+                dryRun: false,
+            });
+
+            await qseowProcessApp('test-app-id', options, report);
+
+            expect(report.apps[0].sectionAccess).toBe(expected);
+            expect(logger.info).toHaveBeenCalledWith(
+                `  "Test App" -- 2 sheet(s), published${note}`
+            );
+            // Said, and nothing more: both sheets are captured like any other.
+            expect(report.apps[0].sheets.map((sheet) => sheet.action)).toEqual([
+                'update',
+                'update',
+            ]);
+        }
+    );
 
     test('names the numbers and titles that match no sheet, even if the browser never starts (issue #1280)', async () => {
         setupTwoSheetsWithHook();
