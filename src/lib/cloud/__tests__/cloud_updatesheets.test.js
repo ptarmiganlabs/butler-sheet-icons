@@ -115,7 +115,7 @@ const wireEnigma = (sheets) => {
  */
 const thumbnailUrlOf = (sheet) => sheet.props.thumbnail.qStaticContentUrlDef.qUrl;
 
-const CREATED_FILES = [{ sheetPos: 1, fileNameShort: 'thumbnail-1.png' }];
+const UPLOADED_FILES = [{ sheetPos: 1, nameInApp: 'thumbnail-1.png' }];
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -126,7 +126,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
         const sheet = makeSheet();
         wireEnigma([sheet]);
 
-        await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS);
+        await qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS);
 
         expect(thumbnailUrlOf(sheet)).toBe(
             '/api/v1/apps/test-app-id/media/files/thumbnails/thumbnail-1.png'
@@ -137,7 +137,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
         const sheet = makeSheet();
         const { app } = wireEnigma([sheet]);
 
-        await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS);
+        await qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS);
 
         expect(sheet.obj.setProperties).toHaveBeenCalledTimes(1);
         expect(app.doSave).toHaveBeenCalledTimes(1);
@@ -146,7 +146,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
     test('closes the engine session when done', async () => {
         const { session } = wireEnigma([makeSheet()]);
 
-        await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS);
+        await qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS);
 
         expect(session.close).toHaveBeenCalledTimes(1);
     });
@@ -161,9 +161,9 @@ describe('qscloudUpdateSheetThumbnails', () => {
 
         await qscloudUpdateSheetThumbnails(
             [
-                { sheetPos: 1, fileNameShort: 'thumbnail-1.png' },
-                { sheetPos: 2, fileNameShort: 'thumbnail-2.png' },
-                { sheetPos: 3, fileNameShort: 'thumbnail-3.png' },
+                { sheetPos: 1, nameInApp: 'thumbnail-1.png' },
+                { sheetPos: 2, nameInApp: 'thumbnail-2.png' },
+                { sheetPos: 3, nameInApp: 'thumbnail-3.png' },
             ],
             APP_ID,
             BASE_OPTIONS
@@ -190,9 +190,9 @@ describe('qscloudUpdateSheetThumbnails', () => {
 
         await qscloudUpdateSheetThumbnails(
             [
-                { sheetPos: 1, fileNameShort: 'thumbnail-1.png' },
-                { sheetPos: 2, fileNameShort: 'thumbnail-2.png' },
-                { sheetPos: 3, fileNameShort: 'thumbnail-3.png' },
+                { sheetPos: 1, nameInApp: 'thumbnail-1.png' },
+                { sheetPos: 2, nameInApp: 'thumbnail-2.png' },
+                { sheetPos: 3, nameInApp: 'thumbnail-3.png' },
             ],
             APP_ID,
             BASE_OPTIONS
@@ -205,14 +205,14 @@ describe('qscloudUpdateSheetThumbnails', () => {
         ]);
     });
 
-    test('skips a sheet that has no created file', async () => {
+    test('skips a sheet that has no uploaded file', async () => {
         const sheets = [
             makeSheet({ qId: 'sheet-a', rank: 1 }),
             makeSheet({ qId: 'sheet-b', rank: 2 }),
         ];
         wireEnigma(sheets);
 
-        await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS);
+        await qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS);
 
         expect(sheets[0].obj.setProperties).toHaveBeenCalledTimes(1);
         expect(sheets[1].obj.setProperties).not.toHaveBeenCalled();
@@ -223,138 +223,63 @@ describe('qscloudUpdateSheetThumbnails', () => {
 
         // Resolves to the number of sheets updated - zero here, there are none.
         await expect(
-            qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS)
+            qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS)
         ).resolves.toBe(0);
 
         expect(session.close).toHaveBeenCalledTimes(1);
     });
 
     describe('blurring', () => {
-        const BLURRED_FILES = [
-            {
-                sheetPos: 1,
-                fileNameShort: 'thumbnail-1.png',
-                fileNameShortBlurred: 'thumbnail-1-blurred.png',
-            },
-        ];
+        const FILE_NAMES = {
+            sheetPos: 1,
+            fileNameShort: 'thumbnail-1.png',
+            fileNameShortBlurred: 'thumbnail-1-blurred.png',
+        };
 
-        const BLURRED_URL =
-            '/api/v1/apps/test-app-id/media/files/thumbnails/thumbnail-1-blurred.png';
-        const REGULAR_URL = '/api/v1/apps/test-app-id/media/files/thumbnails/thumbnail-1.png';
-
-        test('blurs a public sheet when "public" is listed', async () => {
-            const sheet = makeSheet({ approved: true, published: true });
-            wireEnigma([sheet]);
-
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetStatus: ['public'],
-            });
-
-            expect(thumbnailUrlOf(sheet)).toBe(BLURRED_URL);
-        });
-
-        test('blurs a published sheet when "published" is listed', async () => {
-            const sheet = makeSheet({ approved: false, published: true });
-            wireEnigma([sheet]);
-
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetStatus: ['published'],
-            });
-
-            expect(thumbnailUrlOf(sheet)).toBe(BLURRED_URL);
-        });
-
-        test('does not blur a public sheet when only "published" is listed', async () => {
-            const sheet = makeSheet({ approved: true, published: true });
-            wireEnigma([sheet]);
-
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetStatus: ['published'],
-            });
-
-            expect(thumbnailUrlOf(sheet)).toBe(REGULAR_URL);
-        });
-
-        test('blurs by sheet number', async () => {
+        test('points a blurred sheet at the image that was uploaded for it', async () => {
             const sheet = makeSheet();
             wireEnigma([sheet]);
 
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetNumber: ['1'],
-            });
+            await qscloudUpdateSheetThumbnails(
+                [{ ...FILE_NAMES, blurSheet: true, nameInApp: 'thumbnail-1-blurred-2.png' }],
+                APP_ID,
+                BASE_OPTIONS
+            );
 
-            expect(thumbnailUrlOf(sheet)).toBe(BLURRED_URL);
+            expect(thumbnailUrlOf(sheet)).toBe(
+                '/api/v1/apps/test-app-id/media/files/thumbnails/thumbnail-1-blurred-2.png'
+            );
         });
 
-        test('leaves a sheet number that is not listed unblurred', async () => {
-            const sheet = makeSheet();
+        test('does not decide again whether to blur, because only one image was uploaded', async () => {
+            // The sheet was not blurred when it was captured. Were the options read again here, a
+            // sheet whose title or status changed meanwhile would get the address of an image that
+            // is not in the app.
+            const sheet = makeSheet({ title: 'Salaries', approved: true, published: true });
             wireEnigma([sheet]);
 
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetNumber: ['2'],
-            });
+            await qscloudUpdateSheetThumbnails(
+                [{ ...FILE_NAMES, blurSheet: false, nameInApp: 'thumbnail-1.png' }],
+                APP_ID,
+                {
+                    ...BASE_OPTIONS,
+                    blurSheetNumber: ['1'],
+                    blurSheetTitle: ['Salaries'],
+                    blurSheetStatus: ['public'],
+                }
+            );
 
-            expect(thumbnailUrlOf(sheet)).toBe(REGULAR_URL);
-        });
-
-        test('blurs by sheet title', async () => {
-            const sheet = makeSheet({ title: 'Salaries' });
-            wireEnigma([sheet]);
-
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetTitle: ['Salaries'],
-            });
-
-            expect(thumbnailUrlOf(sheet)).toBe(BLURRED_URL);
-        });
-
-        test('leaves a title that is not listed unblurred', async () => {
-            const sheet = makeSheet({ title: 'Margins' });
-            wireEnigma([sheet]);
-
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetTitle: ['Salaries'],
-            });
-
-            expect(thumbnailUrlOf(sheet)).toBe(REGULAR_URL);
-        });
-
-        test('falls back to the regular thumbnail when no blurred file was created', async () => {
-            // The blur rule matches, but nothing produced a blurred image — the sheet must
-            // still get a working thumbnail rather than a URL pointing at nothing.
-            const sheet = makeSheet({ title: 'Salaries' });
-            wireEnigma([sheet]);
-
-            await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, {
-                ...BASE_OPTIONS,
-                blurSheetTitle: ['Salaries'],
-            });
-
-            expect(thumbnailUrlOf(sheet)).toBe(REGULAR_URL);
-        });
-
-        test('uses the regular thumbnail when no blur options are set', async () => {
-            const sheet = makeSheet({ approved: true, published: true });
-            wireEnigma([sheet]);
-
-            await qscloudUpdateSheetThumbnails(BLURRED_FILES, APP_ID, BASE_OPTIONS);
-
-            expect(thumbnailUrlOf(sheet)).toBe(REGULAR_URL);
+            expect(thumbnailUrlOf(sheet)).toBe(
+                '/api/v1/apps/test-app-id/media/files/thumbnails/thumbnail-1.png'
+            );
         });
     });
 
     describe('a sheet that cannot be updated', () => {
         const THREE_FILES = [
-            { sheetPos: 1, fileNameShort: 'thumbnail-1.png' },
-            { sheetPos: 2, fileNameShort: 'thumbnail-2.png' },
-            { sheetPos: 3, fileNameShort: 'thumbnail-3.png' },
+            { sheetPos: 1, nameInApp: 'thumbnail-1.png' },
+            { sheetPos: 2, nameInApp: 'thumbnail-2.png' },
+            { sheetPos: 3, nameInApp: 'thumbnail-3.png' },
         ];
 
         test('does not stop the sheets after it', async () => {
@@ -401,7 +326,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
 
             await expect(
                 qscloudUpdateSheetThumbnails(
-                    [{ sheetPos: 1, fileNameShort: 'thumbnail-1.png' }],
+                    [{ sheetPos: 1, nameInApp: 'thumbnail-1.png' }],
                     APP_ID,
                     BASE_OPTIONS
                 )
@@ -478,7 +403,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
             enigmaCreate.mockRejectedValue(new Error('engine unreachable'));
 
             await expect(
-                qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS)
+                qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS)
             ).rejects.toThrow(CloudError);
         });
 
@@ -486,7 +411,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
             enigmaCreate.mockRejectedValue(new Error('engine unreachable'));
 
             await expect(
-                qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS)
+                qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS)
             ).rejects.toThrow(/test-app-id/);
         });
 
@@ -496,7 +421,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
 
             let thrown;
             try {
-                await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS);
+                await qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS);
             } catch (err) {
                 thrown = err;
             }
@@ -510,7 +435,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
             wireEnigma([sheet]);
 
             await expect(
-                qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS)
+                qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS)
             ).rejects.toThrow(CloudError);
         });
 
@@ -518,7 +443,7 @@ describe('qscloudUpdateSheetThumbnails', () => {
             enigmaCreate.mockRejectedValue(new Error('engine unreachable'));
 
             await expect(
-                qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS)
+                qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS)
             ).rejects.toThrow();
 
             expect(logger.error).toHaveBeenCalled();
@@ -533,7 +458,7 @@ describe('qscloudUpdateSheetThumbnails — saving the app', () => {
         app.doSave.mockImplementation(async () => order.push('save'));
         session.close.mockImplementation(async () => order.push('close'));
 
-        await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS);
+        await qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS);
 
         expect(order).toEqual(['save', 'close']);
     });
@@ -544,7 +469,7 @@ describe('qscloudUpdateSheetThumbnails — saving the app', () => {
         app.doSave.mockRejectedValue(new Error('app is locked'));
 
         await expect(
-            qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS)
+            qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS)
         ).rejects.toThrow();
 
         expect(session.close).toHaveBeenCalledTimes(1);
@@ -555,7 +480,7 @@ describe('qscloudUpdateSheetThumbnails — saving the app', () => {
         // every run logged "on host undefined". Nothing covered it, which is how it survived.
         wireEnigma([makeSheet()]);
 
-        await qscloudUpdateSheetThumbnails(CREATED_FILES, APP_ID, BASE_OPTIONS);
+        await qscloudUpdateSheetThumbnails(UPLOADED_FILES, APP_ID, BASE_OPTIONS);
 
         const logged = logger.verbose.mock.calls.map((call) => String(call[0])).join('\n');
         expect(logged).toContain('Closed session after updating sheet thumbnail images');

@@ -119,102 +119,109 @@ describe('qscloudUploadToApp', () => {
         });
     });
 
-    describe('blurred variants', () => {
-        test('uploads the blurred image alongside the regular one', async () => {
-            withFiles(['thumbnail-1.png', 'thumbnail-1-blurred.png']);
+    describe('which of the two images', () => {
+        /** One sheet's images, as the capture step describes them. */
+        const SHEET_1 = {
+            sheetPos: 1,
+            fileNameShort: 'thumbnail-1.png',
+            fileNameShortBlurred: 'thumbnail-1-blurred.png',
+        };
 
-            await qscloudUploadToApp(
-                [
-                    {
-                        fileNameShort: 'thumbnail-1.png',
-                        fileNameShortBlurred: 'thumbnail-1-blurred.png',
-                    },
-                ],
-                APP_ID,
-                BASE_OPTIONS
-            );
+        beforeEach(() => {
+            withFiles(['thumbnail-1.png', 'thumbnail-1-blurred.png']);
+        });
+
+        test('a blurred sheet: the blurred image and nothing else', async () => {
+            await qscloudUploadToApp([{ ...SHEET_1, blurSheet: true }], APP_ID, BASE_OPTIONS);
+
+            expect(uploadedPaths()).toEqual([
+                'apps/test-app-id/media/files/thumbnails/thumbnail-1-blurred.png',
+            ]);
+            // Without this the blurred slot can be filled with the unredacted screenshot
+            // and every --blur-sheet-* flag is silently defeated.
+            expect(String(Put.mock.calls[0][0].data)).toBe('bytes-of:thumbnail-1-blurred.png');
+        });
+
+        test('any other sheet: the regular image and nothing else', async () => {
+            await qscloudUploadToApp([{ ...SHEET_1, blurSheet: false }], APP_ID, BASE_OPTIONS);
 
             expect(uploadedPaths()).toEqual([
                 'apps/test-app-id/media/files/thumbnails/thumbnail-1.png',
-                'apps/test-app-id/media/files/thumbnails/thumbnail-1-blurred.png',
             ]);
+            expect(String(Put.mock.calls[0][0].data)).toBe('bytes-of:thumbnail-1.png');
         });
 
-        test('the blurred upload carries the blurred file, not the original', async () => {
-            // Without this the blurred slot can be filled with the unredacted screenshot
-            // and every --blur-sheet-* flag is silently defeated.
-            withFiles(['thumbnail-1.png', 'thumbnail-1-blurred.png']);
+        test('a blurred sheet without a blurred image fails, and nothing is uploaded', async () => {
+            await expect(
+                qscloudUploadToApp(
+                    [{ sheetPos: 1, fileNameShort: 'thumbnail-1.png', blurSheet: true }],
+                    APP_ID,
+                    BASE_OPTIONS
+                )
+            ).rejects.toThrow('Failed to upload 1 of 1 thumbnail image(s)');
 
-            await qscloudUploadToApp(
-                [
-                    {
-                        fileNameShort: 'thumbnail-1.png',
-                        fileNameShortBlurred: 'thumbnail-1-blurred.png',
-                    },
-                ],
-                APP_ID,
-                BASE_OPTIONS
-            );
-
-            expect(readFileSync).toHaveBeenCalledWith(
-                path.join(ICON_FOLDER, 'thumbnail-1-blurred.png')
-            );
-            expect(Put.mock.calls[1][0].data).toEqual(
-                Buffer.from('bytes-of:thumbnail-1-blurred.png')
-            );
-        });
-
-        test('uploads only the regular image when no blurred variant exists', async () => {
-            withFiles(['thumbnail-1.png']);
-
-            await qscloudUploadToApp([{ fileNameShort: 'thumbnail-1.png' }], APP_ID, BASE_OPTIONS);
-
-            expect(Put).toHaveBeenCalledTimes(1);
+            expect(Put).not.toHaveBeenCalled();
         });
     });
 
     describe('names in the app', () => {
-        /** One sheet's images, as the capture step describes them. */
+        /** One blurred sheet's images, as the capture step describes them. */
         const SHEET_3 = {
             sheetPos: 3,
+            blurSheet: true,
             fileNameShort: 'thumbnail-3.png',
-            blurred: true,
             fileNameShortBlurred: 'thumbnail-3-blurred.png',
+        };
+        const SHEET_4 = {
+            sheetPos: 4,
+            blurSheet: false,
+            fileNameShort: 'thumbnail-4.png',
+            fileNameShortBlurred: 'thumbnail-4-blurred.png',
         };
 
         beforeEach(() => {
-            withFiles(['thumbnail-3.png', 'thumbnail-3-blurred.png']);
+            withFiles([
+                'thumbnail-3.png',
+                'thumbnail-3-blurred.png',
+                'thumbnail-4.png',
+                'thumbnail-4-blurred.png',
+            ]);
         });
 
         test('are the file names when those are free', async () => {
-            const uploaded = await qscloudUploadToApp([SHEET_3], APP_ID, BASE_OPTIONS, new Set());
+            const uploaded = await qscloudUploadToApp(
+                [SHEET_3, SHEET_4],
+                APP_ID,
+                BASE_OPTIONS,
+                new Set()
+            );
 
-            expect(uploaded).toEqual([SHEET_3]);
+            expect(uploaded).toEqual([
+                { ...SHEET_3, nameInApp: 'thumbnail-3-blurred.png' },
+                { ...SHEET_4, nameInApp: 'thumbnail-4.png' },
+            ]);
         });
 
         test('get a number added when they are not, and are returned for the sheets', async () => {
             const uploaded = await qscloudUploadToApp(
-                [SHEET_3],
+                [SHEET_3, SHEET_4],
                 APP_ID,
                 BASE_OPTIONS,
-                new Set(['thumbnail-3.png', 'thumbnail-3-2.png', 'thumbnail-3-blurred.png'])
+                new Set(['thumbnail-3-blurred.png', 'thumbnail-4.png', 'thumbnail-4-2.png'])
             );
 
             expect(uploaded).toEqual([
-                {
-                    ...SHEET_3,
-                    fileNameShort: 'thumbnail-3-3.png',
-                    fileNameShortBlurred: 'thumbnail-3-blurred-2.png',
-                },
+                { ...SHEET_3, nameInApp: 'thumbnail-3-blurred-2.png' },
+                { ...SHEET_4, nameInApp: 'thumbnail-4-3.png' },
             ]);
             expect(uploadedPaths()).toEqual([
-                'apps/test-app-id/media/files/thumbnails/thumbnail-3-3.png',
                 'apps/test-app-id/media/files/thumbnails/thumbnail-3-blurred-2.png',
+                'apps/test-app-id/media/files/thumbnails/thumbnail-4-3.png',
             ]);
             // Still the pictures from the files on disk, which have kept their names.
             expect(Put.mock.calls.map((call) => String(call[0].data))).toEqual([
-                'bytes-of:thumbnail-3.png',
                 'bytes-of:thumbnail-3-blurred.png',
+                'bytes-of:thumbnail-4.png',
             ]);
         });
     });

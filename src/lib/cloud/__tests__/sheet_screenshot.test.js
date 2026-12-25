@@ -197,7 +197,6 @@ describe('takeSheetScreenshot', () => {
             await expect(run(page)).resolves.toEqual({
                 sheetPos: 1,
                 fileNameShort: 'thumbnail-1.png',
-                blurred: true,
                 fileNameShortBlurred: 'thumbnail-1-blurred.png',
             });
         });

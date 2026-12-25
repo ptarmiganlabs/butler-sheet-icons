@@ -18,15 +18,11 @@ jest.unstable_mockModule('../../../globals.js', () => ({
         warn: jest.fn(),
     },
 }));
-const { logger } = await import('../../../globals.js');
-
 const { qseowUpdateSheetThumbnails } = await import('../qseow-updatesheets.js');
 const { QseowError } = await import('../../util/errors.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
 const { isSheetFailure } = await import('../../util/run-outcome.js');
 const { isAbortArtifact } = await import('../../util/abort-artifact.js');
-
-const BLUR_TAG_WARNING = '--blur-sheet-tag is not yet implemented';
 
 /**
  * Wires the enigma mock chain so the function walks its full sheet-update path over a single
@@ -90,90 +86,45 @@ beforeEach(() => {
     jest.clearAllMocks();
 });
 
-describe('qseowUpdateSheetThumbnails — --blur-sheet-tag handling (issue #840)', () => {
-    test('does not throw when blurSheetTag is set and no tag metadata is supplied', async () => {
-        // Before the fix this threw `ReferenceError: tagSheetAppMetadata is not defined`,
-        // because the identifier did not exist in the function at all.
-        wireEnigmaWithOneSheet();
+describe('qseowUpdateSheetThumbnails — which image a sheet gets', () => {
+    const FILE_NAMES = {
+        sheetPos: 1,
+        fileNameShort: 'thumbnail-test-app-id-1.png',
+        fileNameShortBlurred: 'thumbnail-test-app-id-1-blurred.png',
+    };
+
+    test.each([
+        ['the blurred one when it is blurred', true, 'thumbnail-test-app-id-1-blurred.png'],
+        ['the regular one when it is not', false, 'thumbnail-test-app-id-1.png'],
+    ])('%s', async (_what, blurSheet, name) => {
+        const sheetObj = wireEnigmaWithOneSheet();
 
         // Resolves to the number of sheets updated (the run card's verdict number).
         await expect(
-            qseowUpdateSheetThumbnails(CREATED_FILES, 'test-app-id', {
-                ...BASE_OPTIONS,
-                blurSheetTag: 'some-tag',
-            })
+            qseowUpdateSheetThumbnails([{ ...FILE_NAMES, blurSheet }], 'test-app-id', BASE_OPTIONS)
         ).resolves.toBe(1);
-    });
-
-    test('no longer warns that the option is unimplemented, now that the caller looks it up', async () => {
-        // The function used to warn that --blur-sheet-tag was ignored, which was honest while
-        // nothing queried the tag. qseowProcessApp now does, so the warning would be false.
-        wireEnigmaWithOneSheet();
-
-        await qseowUpdateSheetThumbnails(
-            CREATED_FILES,
-            'test-app-id',
-            { ...BASE_OPTIONS, blurSheetTag: 'some-tag' },
-            [{ engineObjectId: 'engine-sheet-1' }]
-        );
-
-        const warned = logger.warn.mock.calls.map((call) => String(call[0])).join('\n');
-        expect(warned).not.toContain(BLUR_TAG_WARNING);
-    });
-
-    test('stays silent when blurSheetTag is not set', async () => {
-        wireEnigmaWithOneSheet();
-
-        await qseowUpdateSheetThumbnails(CREATED_FILES, 'test-app-id', { ...BASE_OPTIONS });
-
-        const warned = logger.warn.mock.calls.map((call) => String(call[0])).join('\n');
-        expect(warned).not.toContain(BLUR_TAG_WARNING);
-    });
-
-    test('leaves the sheet unblurred when the tag rule matches nothing', async () => {
-        const sheetObj = wireEnigmaWithOneSheet();
-
-        await qseowUpdateSheetThumbnails(CREATED_FILES, 'test-app-id', {
-            ...BASE_OPTIONS,
-            blurSheetTag: 'some-tag',
-        });
 
         expect(sheetObj.setProperties).toHaveBeenCalledTimes(1);
         expect(sheetObj._props.thumbnail.qStaticContentUrlDef.qUrl).toBe(
-            '/content/test-library/thumbnail-test-app-id-1.png'
+            `/content/test-library/${name}`
         );
     });
 
-    test('blurs the sheet when supplied metadata matches its engine object id, and does not warn', async () => {
-        // qseowProcessApp looks the blur tag up in QRS and passes the result here.
-        const sheetObj = wireEnigmaWithOneSheet('engine-sheet-1');
+    test('is not decided again here, because only one image was uploaded', async () => {
+        // The sheet was not blurred when it was captured. Were the options read again here, a sheet
+        // whose title or status changed meanwhile would get the address of an image that is not in
+        // the content library.
+        const sheetObj = wireEnigmaWithOneSheet();
 
-        await qseowUpdateSheetThumbnails(
-            CREATED_FILES,
-            'test-app-id',
-            { ...BASE_OPTIONS, blurSheetTag: 'some-tag' },
-            [{ engineObjectId: 'engine-sheet-1' }]
-        );
-
-        expect(sheetObj._props.thumbnail.qStaticContentUrlDef.qUrl).toBe(
-            '/content/test-library/thumbnail-test-app-id-1-blurred.png'
-        );
-
-        const warned = logger.warn.mock.calls.map((call) => String(call[0])).join('\n');
-        expect(warned).not.toContain(BLUR_TAG_WARNING);
-    });
-
-    test('only logs the "via tags" line when the sheet is actually blurred', async () => {
-        // The log used to fire unconditionally, claiming a blur that had not happened.
-        wireEnigmaWithOneSheet();
-
-        await qseowUpdateSheetThumbnails(CREATED_FILES, 'test-app-id', {
+        await qseowUpdateSheetThumbnails([{ ...FILE_NAMES, blurSheet: false }], 'test-app-id', {
             ...BASE_OPTIONS,
-            blurSheetTag: 'some-tag',
+            blurSheetNumber: ['1'],
+            blurSheetTitle: ['Sheet 1'],
         });
 
-        const verbose = logger.verbose.mock.calls.map((call) => String(call[0])).join('\n');
-        expect(verbose).not.toContain('via tags');
+        expect(sheetObj._props.thumbnail.qStaticContentUrlDef.qUrl).toBe(
+            '/content/test-library/thumbnail-test-app-id-1.png'
+        );
     });
 });
 

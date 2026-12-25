@@ -4,7 +4,10 @@ import { setupEnigmaConnection } from './cloud-enigma.js';
 import { logger } from '../../globals.js';
 import { qscloudUploadToApp } from './cloud-upload.js';
 import { qscloudUpdateSheetThumbnails } from './cloud-updatesheets.js';
-import { deleteUnusedCloudThumbnails } from './cloud-delete-thumbnails.js';
+import {
+    deleteReplacedReadableThumbnails,
+    deleteUnusedCloudThumbnails,
+} from './cloud-delete-thumbnails.js';
 import { readCloudAppContext } from './cloud-app-context.js';
 import { takeSheetScreenshot } from './sheet-screenshot.js';
 import { CloudError } from '../util/errors.js';
@@ -14,6 +17,7 @@ import {
     SHEET_SKIPPED,
     sortSheetsByRank,
     getSheetList,
+    readSheetThumbnailUrl,
     SHEET_LIST_FIELDS_WITH_SHOW_CONDITION,
 } from '../util/sheet-list.js';
 import { withEngineSession } from '../util/engine-session.js';
@@ -195,12 +199,11 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                                         logger
                                     );
 
-                                // The blur decision is applied later, in
-                                // updatesheets - computed here as well, from
-                                // the same module and the same inputs, so the
-                                // progress line and the report can say
-                                // `blurred` where the update step will use the
-                                // blurred file.
+                                // Decided here, once, for the whole run: the
+                                // progress line and the report say `blurred`,
+                                // the blurred image is the one that is
+                                // uploaded, and it is the one the sheet is
+                                // pointed at.
                                 const { blurSheet, blurReason } = excludeSheet
                                     ? { blurSheet: false, blurReason: null }
                                     : determineSheetBlurStatus(sheet, options, iSheetNum, logger);
@@ -236,6 +239,12 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
 
                                     return SHEET_SKIPPED;
                                 }
+
+                                // A blurred sheet can be showing a readable image now. That one
+                                // goes when the sheet has its new thumbnail.
+                                const previousThumbnailUrl = blurSheet
+                                    ? await readSheetThumbnailUrl(app, sheet)
+                                    : '';
 
                                 const createdFile = await takeSheetScreenshot(
                                     page,
@@ -283,7 +292,11 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                                 // produced is left out of createdFiles entirely, so nothing later
                                 // repoints it at an image that does not exist - it keeps the icon
                                 // it already had.
-                                createdFiles.push(createdFile);
+                                createdFiles.push({
+                                    ...createdFile,
+                                    blurSheet,
+                                    previousThumbnailUrl,
+                                });
 
                                 // Recorded and logged only now, for the same
                                 // reason: `captured` must be a fact, not an
@@ -353,6 +366,37 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
         // Upload to QS Cloud app
         const uploadedFiles = await qscloudUploadToApp(createdFiles, appId, options, namesInApp);
 
+        /**
+         * Records what the run did with the app.
+         *
+         * @param {number} updated - How many sheets have been given a new thumbnail.
+         *
+         * @returns {void}
+         */
+        const recordOutcome = (updated) =>
+            recordAppOutcome(appEntry, {
+                sheetsUpdated: updated,
+                imagesDir: `${imgDir}/cloud/${appId}`,
+                imageFileNames: createdFiles.flatMap((file) =>
+                    [file.fileNameShort, file.fileNameShortBlurred].filter(Boolean)
+                ),
+            });
+
+        /**
+         * Takes away the readable images of the sheets that are blurred now.
+         *
+         * @returns {Promise<void>}
+         */
+        const deleteReadableImages = () =>
+            deleteReplacedReadableThumbnails(
+                createdFiles,
+                namesInApp,
+                appId,
+                saasInstance,
+                options,
+                logger
+            );
+
         // Update sheets in app
         let sheetsUpdated;
         // Wrapped so the interrupt path still records what landed (issue
@@ -363,15 +407,17 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
         try {
             sheetsUpdated = await qscloudUpdateSheetThumbnails(uploadedFiles, appId, options);
         } catch (err) {
-            recordAppOutcome(appEntry, {
-                sheetsUpdated: err?.sheetsUpdated ?? 0,
-                imagesDir: `${imgDir}/cloud/${appId}`,
-                imageFileNames: createdFiles.flatMap((file) =>
-                    [file.fileNameShort, file.fileNameShortBlurred].filter(Boolean)
-                ),
-            });
+            const updated = err?.sheetsUpdated ?? 0;
+            recordOutcome(updated);
+            // The app was saved with these sheets, so their old images can go. If it was not
+            // saved, none were, and every sheet still shows the image it had.
+            if (updated > 0) {
+                await deleteReadableImages();
+            }
             throw err;
         }
+
+        await deleteReadableImages();
 
         // The sheets now point at their new thumbnails, which is the first moment an
         // overview screenshot can show the result rather than the starting state. The
@@ -400,13 +446,7 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
             }
         }
 
-        recordAppOutcome(appEntry, {
-            sheetsUpdated,
-            imagesDir: `${imgDir}/cloud/${appId}`,
-            imageFileNames: createdFiles.flatMap((file) =>
-                [file.fileNameShort, file.fileNameShortBlurred].filter(Boolean)
-            ),
-        });
+        recordOutcome(sheetsUpdated);
 
         // The run card's verdict now closes the run; this line stays for
         // anyone debugging at verbose.

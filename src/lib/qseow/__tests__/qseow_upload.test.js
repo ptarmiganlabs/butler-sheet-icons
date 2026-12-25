@@ -171,6 +171,136 @@ describe('qseowUploadToContentLibrary', () => {
         expect(Post).toHaveBeenCalledTimes(3);
     });
 
+    describe('which image, and under which names', () => {
+        /**
+         * Describes one captured sheet the way the capture step does.
+         *
+         * @param {number} n - The sheet's number.
+         * @param {object} [more] - `blurSheet` and `previousThumbnailUrl`, when they matter.
+         *
+         * @returns {object} The sheet's object.
+         */
+        const captured = (n, more = {}) => ({
+            sheetPos: n,
+            blurSheet: false,
+            fileNameShort: `thumbnail-${APP_ID}-${n}.png`,
+            fileNameShortBlurred: `thumbnail-${APP_ID}-${n}-blurred.png`,
+            previousThumbnailUrl: '',
+            ...more,
+        });
+
+        /**
+         * Runs the upload and tells what ended up where.
+         *
+         * @param {object[]} files - From {@link captured}.
+         *
+         * @returns {Promise<string[][]>} One pair per upload, in order: the name in the content
+         *     library, and the name of the file on disk whose picture it got.
+         */
+        const uploadsFor = async (files) => {
+            withFiles(files.flatMap((file) => [file.fileNameShort, file.fileNameShortBlurred]));
+            readFileSync.mockImplementation((fullPath) => Buffer.from(path.basename(fullPath)));
+
+            await qseowUploadToContentLibrary(files, APP_ID, BASE_OPTIONS);
+
+            return Post.mock.calls.map(([url, picture]) => [
+                new URLSearchParams(url.split('?')[1]).get('externalpath'),
+                String(picture),
+            ]);
+        };
+
+        const LIBRARY = `/content/${BASE_OPTIONS.contentlibrary}`;
+
+        test('a sheet that is not blurred: its regular image and nothing else', async () => {
+            expect(await uploadsFor([captured(1)])).toEqual([
+                ['thumbnail-test-app-id-1.png', 'thumbnail-test-app-id-1.png'],
+            ]);
+        });
+
+        test('a blurred sheet: the blurred image, first over the readable one and then under its own name', async () => {
+            expect(await uploadsFor([captured(1, { blurSheet: true })])).toEqual([
+                ['thumbnail-test-app-id-1.png', 'thumbnail-test-app-id-1-blurred.png'],
+                ['thumbnail-test-app-id-1-blurred.png', 'thumbnail-test-app-id-1-blurred.png'],
+            ]);
+        });
+
+        test.each([
+            ['a readable thumbnail', 'thumbnail-test-app-id-5.png'],
+            [
+                'a blurred one, which has a readable one beside it',
+                'thumbnail-test-app-id-5-blurred.png',
+            ],
+        ])(
+            'a blurred sheet that had another number, and showed %s: also over that readable one',
+            async (_what, name) => {
+                const uploads = await uploadsFor([
+                    captured(1, { blurSheet: true, previousThumbnailUrl: `${LIBRARY}/${name}` }),
+                ]);
+
+                expect(uploads).toEqual([
+                    ['thumbnail-test-app-id-1.png', 'thumbnail-test-app-id-1-blurred.png'],
+                    ['thumbnail-test-app-id-5.png', 'thumbnail-test-app-id-1-blurred.png'],
+                    ['thumbnail-test-app-id-1-blurred.png', 'thumbnail-test-app-id-1-blurred.png'],
+                ]);
+            }
+        );
+
+        test('finds the old thumbnail when the library was named with other capital letters', async () => {
+            const uploads = await uploadsFor([
+                captured(1, {
+                    blurSheet: true,
+                    previousThumbnailUrl: `${LIBRARY.toUpperCase().replace('CONTENT', 'content')}/thumbnail-test-app-id-5.png`,
+                }),
+            ]);
+
+            expect(uploads.map(([name]) => name)).toContain('thumbnail-test-app-id-5.png');
+        });
+
+        test('never over the new image of the sheet that has that number now', async () => {
+            const uploads = await uploadsFor([
+                captured(1),
+                captured(2, {
+                    blurSheet: true,
+                    previousThumbnailUrl: `${LIBRARY}/thumbnail-test-app-id-1.png`,
+                }),
+            ]);
+
+            expect(uploads.filter(([name]) => name === 'thumbnail-test-app-id-1.png')).toEqual([
+                ['thumbnail-test-app-id-1.png', 'thumbnail-test-app-id-1.png'],
+            ]);
+        });
+
+        // The app id and the library have the same length as the right ones, as app ids always do.
+        test.each([
+            ['another app, which this one is a copy of', `${LIBRARY}/thumbnail-copy-app-id-5.png`],
+            ['somebody who made it by hand', `${LIBRARY}/logo.png`],
+            ['another content library', '/content/OLD thumbnails/thumbnail-test-app-id-5.png'],
+            ['nobody', ''],
+        ])('leaves the old thumbnail alone when it is from %s', async (_whose, url) => {
+            const uploads = await uploadsFor([
+                captured(1, { blurSheet: true, previousThumbnailUrl: url }),
+            ]);
+
+            expect(uploads.map(([name]) => name)).toEqual([
+                'thumbnail-test-app-id-1.png',
+                'thumbnail-test-app-id-1-blurred.png',
+            ]);
+        });
+
+        test('fails the app when the readable image could not be replaced', async () => {
+            withFiles([`thumbnail-${APP_ID}-1-blurred.png`]);
+            Post.mockRejectedValueOnce(new Error('403 Forbidden'));
+
+            await expect(
+                qseowUploadToContentLibrary(
+                    [captured(1, { blurSheet: true })],
+                    APP_ID,
+                    BASE_OPTIONS
+                )
+            ).rejects.toThrow('Failed to upload 1 of 2 thumbnail image(s)');
+        });
+    });
+
     describe('files that must not be uploaded', () => {
         test('skips a png whose name is not a thumbnail', async () => {
             withFiles(['overview-1.png']);

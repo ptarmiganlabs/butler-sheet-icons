@@ -12,6 +12,7 @@ import { launchBrowserForApp, closeBrowserQuietly } from '../browser/browser-lau
 import {
     sortSheetsByRank,
     getSheetList,
+    readSheetThumbnailUrl,
     runOverSheets,
     SHEET_SKIPPED,
     SHEET_LIST_FIELDS_WITH_SHOW_CONDITION,
@@ -284,11 +285,14 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                                         logger
                                     );
 
-                                // The blur decision is applied later, in
-                                // updatesheets - computed here as well, from the
-                                // same module and the same inputs, so the progress
-                                // line and the report can say `blurred` where the
-                                // update step will use the blurred file.
+                                // Decided here, once, for the whole run: the
+                                // progress line and the report say `blurred`, the
+                                // blurred image is the one that is uploaded, and it is
+                                // the one the sheet is pointed at. The blur-tag
+                                // metadata is passed, never the exclude-tag metadata:
+                                // they are queried on different options, and handing
+                                // the exclude set to the blur rule would blur sheets
+                                // carrying the *exclude* tag. See issue #840.
                                 const { blurSheet, blurReason } = excludeSheet
                                     ? { blurSheet: false, blurReason: null }
                                     : determineSheetBlurStatus(
@@ -332,6 +336,13 @@ export const qseowProcessApp = async (appId, options, report = null) => {
 
                                     return SHEET_SKIPPED;
                                 } else {
+                                    // Behind the thumbnail a blurred sheet shows now, there can be
+                                    // a readable image in the content library. The upload step
+                                    // replaces it.
+                                    const previousThumbnailUrl = blurSheet
+                                        ? await readSheetThumbnailUrl(app, sheet)
+                                        : '';
+
                                     const { fileName, fileNameShort } = await captureSheetImage(
                                         page,
                                         appUrl,
@@ -345,17 +356,16 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                                     );
 
                                     // Blurred before anything is recorded, so a blur failure has
-                                    // nothing to take back. The blur decision itself is made later,
-                                    // in updatesheets, from the CLI options alone - so recording a
-                                    // sheet whose `-blurred.png` was never created would have it
-                                    // repointed at a file that does not exist, a broken icon. And
-                                    // --blur-sheet-* is a redaction control, so falling back to the
-                                    // plain screenshot is not an option either: it would publish the
-                                    // unredacted image the operator asked to hide. A sheet whose
-                                    // blur failed is therefore not recorded at all: updatesheets
-                                    // skips it and it keeps the icon it already had. Counted on its
-                                    // own, apart from runOverSheets' capture failures, so the app's
-                                    // verdict can say which it was; the run goes on either way.
+                                    // nothing to take back. Recording a sheet whose `-blurred.png`
+                                    // was never created would have it repointed at a file that does
+                                    // not exist, a broken icon. And --blur-sheet-* is a redaction
+                                    // control, so falling back to the plain screenshot is not an
+                                    // option either: it would publish the unredacted image the
+                                    // operator asked to hide. A sheet whose blur failed is therefore
+                                    // not recorded at all: updatesheets skips it and it keeps the
+                                    // icon it already had. Counted on its own, apart from
+                                    // runOverSheets' capture failures, so the app's verdict can say
+                                    // which it was; the run goes on either way.
                                     let fileNameShortBlurred;
                                     try {
                                         ({ fileNameShortBlurred } = await blurSheetImage(
@@ -386,7 +396,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                                     // before the pushes below, so a transform that throws fails
                                     // this sheet the way a capture failure does - reported and
                                     // counted by runOverSheets, never recorded, icon kept. In
-                                    // place: updatesheets derives the names itself. The paths are
+                                    // place: the later steps rely on the names. The paths are
                                     // the directory createAppImageDir made plus the names the
                                     // capture and blur returned - the same derivation as Cloud's.
                                     await runImageTransform(
@@ -417,13 +427,10 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                                     // story.
                                     createdFiles.push({
                                         sheetPos: iSheetNum,
-                                        blurred: false,
+                                        blurSheet,
                                         fileNameShort,
-                                    });
-                                    createdFiles.push({
-                                        sheetPos: iSheetNum,
-                                        blurred: true,
-                                        fileNameShort: fileNameShortBlurred,
+                                        fileNameShortBlurred,
+                                        previousThumbnailUrl,
                                     });
 
                                     if (appEntry) {
@@ -495,10 +502,12 @@ export const qseowProcessApp = async (appId, options, report = null) => {
         // Upload to QSEoW content library
         await qseowUploadToContentLibrary(createdFiles, appId, options);
 
+        const imageFileNames = createdFiles.flatMap((file) => [
+            file.fileNameShort,
+            file.fileNameShortBlurred,
+        ]);
+
         // Update sheets in app.
-        // The blur-tag metadata is passed, never the exclude-tag metadata: they are queried on
-        // different options, and handing the exclude set to the blur rule would blur sheets
-        // carrying the *exclude* tag. See issue #840.
         let sheetsUpdated;
         // Wrapped so the interrupt path still records what landed (issue
         // #1107). The update writes and saves each sheet as it goes, so a
@@ -506,17 +515,12 @@ export const qseowProcessApp = async (appId, options, report = null) => {
         // that follows would otherwise skip `recordAppOutcome` below and the
         // verdict would report zero for work that was done.
         try {
-            sheetsUpdated = await qseowUpdateSheetThumbnails(
-                createdFiles,
-                appId,
-                options,
-                blurTagSheetAppMetadata
-            );
+            sheetsUpdated = await qseowUpdateSheetThumbnails(createdFiles, appId, options);
         } catch (err) {
             recordAppOutcome(appEntry, {
                 sheetsUpdated: err?.sheetsUpdated ?? 0,
                 imagesDir: `${imgDir}/qseow/${appId}`,
-                imageFileNames: createdFiles.map((file) => file.fileNameShort),
+                imageFileNames,
             });
             throw err;
         }
@@ -553,7 +557,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
         recordAppOutcome(appEntry, {
             sheetsUpdated,
             imagesDir: `${imgDir}/qseow/${appId}`,
-            imageFileNames: createdFiles.map((file) => file.fileNameShort),
+            imageFileNames,
         });
 
         // The run card's verdict now closes the run; this line stays for

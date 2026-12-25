@@ -14,8 +14,9 @@
  * - Changes to a sheet are visible to every session at once, but are lost unless the app is saved.
  * - A sheet that may not be changed is still listed and can still be read.
  *
- * It also watches every delete: whatever a test is about, it fails if an image was deleted while a
- * sheet showed it.
+ * It also watches every delete and every upload: whatever a test is about, it fails if an image was
+ * deleted while a sheet showed it, or if a readable image was uploaded for a sheet that was to be
+ * blurred.
  */
 import {
     afterAll,
@@ -42,9 +43,13 @@ let trouble;
 /** Images that were deleted while a sheet showed them. */
 let deletedWhileShown;
 
+/** What the uploaded images show, over all runs of the current test. */
+let uploaded;
+
 /**
  * How many engine sessions the current run has opened. The first is for the capture, the second for
- * reading which images the sheets use, and the third for the update.
+ * reading which images the sheets use, and the third for the update. When a blurred sheet showed a
+ * readable image, there is a fourth, for reading that again.
  */
 let engineSessions;
 
@@ -154,6 +159,7 @@ class FakeQlikSaas {
         }
         if (trouble.stopAtUploadOf === name) markInterrupted('SIGINT');
         tenant.files.set(name, data.toString());
+        uploaded.push(data.toString());
         return { status: 200 };
     }
 
@@ -288,7 +294,6 @@ jest.unstable_mockModule('../sheet-screenshot.js', () => ({
         return {
             sheetPos: n,
             fileNameShort: `thumbnail-${n}.png`,
-            blurred: true,
             fileNameShortBlurred: `thumbnail-${n}-blurred.png`,
         };
     },
@@ -380,6 +385,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     trouble = {};
     deletedWhileShown = [];
+    uploaded = [];
     appWithThumbnails();
 });
 
@@ -403,12 +409,7 @@ describe('a run that works', () => {
         expect(await runBsi()).toBeNull();
 
         expect(whatSheetsShow()).toEqual({ sales: 'new sales', stock: 'new stock' });
-        expect([...tenant.files.keys()].sort()).toEqual([
-            'thumbnail-1-blurred.png',
-            'thumbnail-1.png',
-            'thumbnail-2-blurred.png',
-            'thumbnail-2.png',
-        ]);
+        expect([...tenant.files.keys()].sort()).toEqual(['thumbnail-1.png', 'thumbnail-2.png']);
     });
 
     test('repairs sheets whose images are gone, which older versions could leave behind', async () => {
@@ -560,23 +561,25 @@ describe('images that no sheet shows', () => {
     });
 
     test.each([
-        ['every run works', 9, {}, {}],
-        ['a sheet is always blurred', 9, {}, { blurSheetNumber: ['2'] }],
-        ['a sheet is always excluded', 8, {}, { excludeSheetNumber: ['2'] }],
-        ['a sheet can never be captured', 8, { captureOf: 'stock' }, {}],
-        ['an image can never be uploaded', 7, { uploadOf: 'thumbnail-3' }, {}],
-        ['the app can never be saved', 9, { saving: true }, {}],
+        ['every run works', [6, 6, 6, 6], {}, {}],
+        // In the first run the sheet shows a readable image, which goes at once.
+        ['a sheet is always blurred', [5, 6, 6, 6], {}, { blurSheetNumber: ['2'] }],
+        // Its old image and the blurred one beside it, which nobody shows, both stay.
+        ['a sheet is always excluded', [6, 6, 6, 6], {}, { excludeSheetNumber: ['2'] }],
+        ['a sheet can never be captured', [6, 6, 6, 6], { captureOf: 'stock' }, {}],
+        ['an image can never be uploaded', [5, 5, 5, 5], { uploadOf: 'thumbnail-3' }, {}],
+        ['the app can never be saved', [6, 6, 6, 6], { saving: true }, {}],
     ])('do not pile up when %s', async (_what, images, always, more) => {
         trouble = always;
         const counts = [];
-        for (let run = 1; run <= 6; run += 1) {
+        for (let run = 1; run <= images.length; run += 1) {
             await runBsi(more);
             counts.push(tenant.files.size);
         }
 
-        // At most three for each of the three sheets: the two new ones, and the one the sheet
-        // showed before the run.
-        expect(counts).toEqual(Array(6).fill(images));
+        // Two for each of the three sheets: the new one, and the one the sheet showed before the
+        // run.
+        expect(counts).toEqual(images);
     });
 
     test('do not pile up when no sheet may be changed', async () => {
@@ -585,7 +588,7 @@ describe('images that no sheet shows', () => {
         for (let run = 1; run <= 6; run += 1) await runBsi();
 
         expect(whatSheetsShow()).toEqual(ALL_OLD);
-        expect(tenant.files.size).toBe(9);
+        expect(tenant.files.size).toBe(6);
     });
 
     test.each([
@@ -606,7 +609,7 @@ describe('images that no sheet shows', () => {
         await runBsi();
 
         expect(oldPictures()).toEqual([]);
-        expect(tenant.files.size).toBe(9);
+        expect(tenant.files.size).toBe(6);
     });
 
     test('stay when BSI did not make them', async () => {
@@ -642,5 +645,139 @@ describe('an image that is used where BSI does not see it', () => {
         await runBsi({ excludeSheetNumber: ['2'] });
 
         expect(pictureAt(imageUrl('thumbnail-2-2.png'))).toBe('older stock');
+    });
+});
+
+/**
+ * Everybody who can open an app can open the images in its media library, also those that no sheet
+ * shows. So a sheet that is to be blurred must not leave a readable picture there.
+ */
+describe('a sheet that is blurred', () => {
+    const BLUR_STOCK = { blurSheetNumber: ['2'] };
+
+    /**
+     * The pictures of the stock sheet in the app on which its contents can be read.
+     *
+     * @returns {string[]} The names of the images.
+     */
+    const readableStock = () =>
+        [...tenant.files]
+            .filter(([, shows]) => /^(old|new) stock$/.test(shows))
+            .map(([name]) => name);
+
+    /**
+     * What the run warned about, in one string.
+     *
+     * @returns {string} The warnings.
+     */
+    const warnings = () => mockLogger.warn.mock.calls.map(([line]) => line).join('\n');
+
+    afterEach(() => {
+        expect(uploaded).not.toContain('new stock');
+    });
+
+    test('has no readable picture in the app, from the first run on', async () => {
+        for (let run = 1; run <= 3; run += 1) {
+            expect(await runBsi(BLUR_STOCK)).toBeNull();
+
+            expect(whatSheetsShow()).toEqual({ ...ALL_NEW, stock: 'new stock, blurred' });
+            expect(readableStock()).toEqual([]);
+        }
+
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
+
+    test('loses the readable picture that older versions put beside the blurred one', async () => {
+        tenant.saved[1].url = imageUrl('thumbnail-2-blurred.png');
+
+        expect(await runBsi(BLUR_STOCK)).toBeNull();
+
+        expect(whatSheetsShow().stock).toBe('new stock, blurred');
+        expect(readableStock()).toEqual([]);
+    });
+
+    test.each([
+        ['a readable picture', 'thumbnail-2.png'],
+        ['a blurred one from an older version', 'thumbnail-2-blurred.png'],
+    ])(
+        'loses the readable picture under its old number too, when it moved and showed %s',
+        async (_what, image) => {
+            // Sheet number 2 is another sheet now, and that one is not captured.
+            tenant.saved[1].url = imageUrl(image);
+            tenant.saved.splice(1, 0, sheet('intro'));
+
+            expect(await runBsi({ blurSheetNumber: ['3'], excludeSheetNumber: ['2'] })).toBeNull();
+
+            expect(whatSheetsShow().stock).toBe('new stock, blurred');
+            expect(readableStock()).toEqual([]);
+        }
+    );
+
+    test('keeps the readable picture for a copy of the sheet that still shows it', async () => {
+        tenant.saved.push(sheet('stock (1)', 'thumbnail-2.png'));
+
+        expect(await runBsi({ ...BLUR_STOCK, excludeSheetNumber: ['4'] })).toBeNull();
+
+        expect(whatSheetsShow()).toMatchObject({
+            stock: 'new stock, blurred',
+            'stock (1)': 'old stock',
+        });
+    });
+
+    test('loses it also when another sheet could not be updated', async () => {
+        tenant.saved[0].locked = true;
+
+        expect(await runBsi(BLUR_STOCK)).toBeInstanceOf(Error);
+
+        expect(whatSheetsShow()).toEqual({
+            ...ALL_NEW,
+            sales: 'old sales',
+            stock: 'new stock, blurred',
+        });
+        expect(readableStock()).toEqual([]);
+    });
+
+    test.each([
+        ['it may not be changed itself', { locked: true }, {}],
+        ['the app cannot be saved', {}, { saving: true }],
+    ])('keeps the thumbnail it had when %s', async (_what, onTheSheet, thisTrouble) => {
+        Object.assign(tenant.saved[1], onTheSheet);
+        trouble = thisTrouble;
+
+        expect(await runBsi(BLUR_STOCK)).toBeInstanceOf(Error);
+
+        expect(whatSheetsShow().stock).toBe('old stock');
+    });
+
+    test.each([
+        ['it cannot be deleted', { deleting: true }, /503 for the delete/],
+        ['it cannot be read which images are in use', { engineSession: 4 }, /No engine session/],
+        ['the run is stopped', { stopAfterUpdateOf: 'stock' }, /stopped too early/],
+    ])('says which readable picture is still there when %s', async (_what, thisTrouble, reason) => {
+        trouble = thisTrouble;
+
+        await runBsi(BLUR_STOCK);
+
+        expect(whatSheetsShow().stock).toBe('new stock, blurred');
+        expect(readableStock()).toEqual(['thumbnail-2.png']);
+        expect(warnings()).toMatch(/blurred sheets can be read: thumbnail-2\.png\./);
+        expect(warnings()).toMatch(reason);
+
+        // And the next run catches up.
+        trouble = {};
+        resetInterruptState();
+        expect(await runBsi(BLUR_STOCK)).toBeNull();
+
+        expect(readableStock()).toEqual([]);
+    });
+
+    test('does not call the readable picture of an older version harmless when it stays', async () => {
+        tenant.saved[1].url = imageUrl('thumbnail-2-blurred.png');
+        trouble = { deleting: true };
+
+        expect(await runBsi(BLUR_STOCK)).toBeNull();
+
+        expect(warnings()).toMatch(/blurred sheets can be read: thumbnail-2\.png\./);
+        expect(warnings()).not.toMatch(/no harm/);
     });
 });

@@ -5,8 +5,11 @@ const enigmaCreate = jest.fn();
 jest.unstable_mockModule('enigma.js', () => ({ default: { create: enigmaCreate } }));
 jest.unstable_mockModule('../cloud-enigma.js', () => ({ setupEnigmaConnection: () => ({}) }));
 
-const { listExistingCloudThumbnails, deleteUnusedCloudThumbnails } =
-    await import('../cloud-delete-thumbnails.js');
+const {
+    listExistingCloudThumbnails,
+    deleteUnusedCloudThumbnails,
+    deleteReplacedReadableThumbnails,
+} = await import('../cloud-delete-thumbnails.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
 
 const mockLogger = {
@@ -251,6 +254,41 @@ describe('deleteUnusedCloudThumbnails', () => {
         await deleteUnusedCloudThumbnails(NEW_IMAGES, APP_ID, saas, OPTIONS, mockLogger);
 
         expect(saas.Delete).toHaveBeenCalledTimes(1);
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * What this does to the images is covered in cloud_thumbnails_survive_failures.test.js, over whole
+ * runs. Here: when there is nothing for it to do, which is nearly always, it costs nothing.
+ */
+describe('deleteReplacedReadableThumbnails', () => {
+    const addressOf = (name) => `/api/v1/apps/${APP_ID}/media/files/thumbnails/${name}`;
+
+    test.each([
+        ['the sheet is not blurred', false, addressOf('thumbnail-1.png')],
+        ['the sheet showed a blurred image already', true, addressOf('thumbnail-1-blurred.png')],
+        ['the sheet showed no image', true, ''],
+        ['BSI did not make the image', true, addressOf('logo.png')],
+        ['the image is not in this app', true, addressOf('thumbnail-7.png')],
+    ])('asks for nothing when %s', async (_what, blurSheet, previousThumbnailUrl) => {
+        const saas = { Get: jest.fn(), Delete: jest.fn() };
+        // Where the sheet showed a blurred image, its readable one has gone before the upload.
+        const namesInApp = previousThumbnailUrl.includes('-blurred')
+            ? ['thumbnail-1-blurred.png']
+            : ['thumbnail-1.png', 'logo.png'];
+
+        await deleteReplacedReadableThumbnails(
+            [{ sheetPos: 1, blurSheet, previousThumbnailUrl }],
+            new Set(namesInApp),
+            APP_ID,
+            saas,
+            {},
+            mockLogger
+        );
+
+        expect(enigmaCreate).not.toHaveBeenCalled();
+        expect(saas.Delete).not.toHaveBeenCalled();
         expect(mockLogger.warn).not.toHaveBeenCalled();
     });
 });

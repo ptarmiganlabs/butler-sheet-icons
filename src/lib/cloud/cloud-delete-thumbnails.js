@@ -2,7 +2,7 @@ import { setupEnigmaConnection } from './cloud-enigma.js';
 import { withEngineSession } from '../util/engine-session.js';
 import { isInterrupted } from '../util/interrupt.js';
 import { logError, describeWithCauses } from '../util/log-error.js';
-import { getSheetList } from '../util/sheet-list.js';
+import { getSheetList, readSheetThumbnailUrl } from '../util/sheet-list.js';
 
 /**
  * The names BSI gives its images, with the sheet's number as the first group: `thumbnail-3.png` and
@@ -67,9 +67,6 @@ export const listExistingCloudThumbnails = async (appId, saasInstance, logger, l
 /**
  * Reads the address of the thumbnail each sheet in an app shows.
  *
- * Sheet by sheet, from the properties: the thumbnail in the sheet list has no address in it (see
- * `test-helpers/sheet-icon-state.js`).
- *
  * @param {string} appId - Qlik Sense app ID.
  * @param {object} options - The run's options, for the engine connection.
  *
@@ -88,9 +85,7 @@ const readSheetThumbnailUrls = async (appId, options) =>
             const urls = [];
 
             for (const sheet of await getSheetList(app)) {
-                const sheetObj = await app.getObject(sheet.qInfo.qId);
-                const properties = await sheetObj.getProperties();
-                urls.push(properties?.thumbnail?.qStaticContentUrlDef?.qUrl ?? '');
+                urls.push(await readSheetThumbnailUrl(app, sheet));
             }
 
             return urls;
@@ -109,6 +104,49 @@ const isShownBySheet = (name, thumbnailUrls) =>
     thumbnailUrls.some((url) => url.includes(`/${name}`));
 
 /**
+ * The number of the sheet an image was made for.
+ *
+ * @param {string} name - The image's file name.
+ *
+ * @returns {number} The number. NaN for an image BSI did not make.
+ */
+const sheetNumberOf = (name) => Number(OWN_IMAGE_NAME.exec(name)?.[1]);
+
+/**
+ * The name of the readable image that goes with the thumbnail a sheet has shown until now: the
+ * thumbnail itself, or the image a blurred one was made from. Versions of BSI before 6.1.0 uploaded
+ * both.
+ *
+ * @param {string} [thumbnailUrl] - Address of the thumbnail.
+ *
+ * @returns {string|null} The name, or null when BSI did not make the thumbnail.
+ */
+const readableNameBehind = (thumbnailUrl) => {
+    const name = thumbnailUrl?.split('/').pop() ?? '';
+
+    return OWN_IMAGE_NAME.test(name) ? name.replace('-blurred', '') : null;
+};
+
+/**
+ * Says that an app still has images on which the contents of blurred sheets can be read.
+ *
+ * Unlike other old images these are no harmless leftovers: the operator asked for the sheets to be
+ * blurred, and is the only one who can see to it that the images go.
+ *
+ * @param {string[]} names - Names of the images.
+ * @param {string} appId - Qlik Sense app ID.
+ * @param {object} logger - Logger instance.
+ * @param {string} reason - Why they are still there.
+ *
+ * @returns {void}
+ */
+const warnAboutReadableImages = (names, appId, logger, reason) => {
+    logger.warn(
+        `CLOUD APP: App ${appId} still has old thumbnail images on which blurred sheets can be read: ${names.join(', ')}. Run again, or delete them from the app's media library in Qlik Cloud. ${reason}`
+    );
+};
+
+/**
  * Makes room in an app for new images, by deleting old ones that no sheet shows.
  *
  * To be called when all new images have been captured, right before they are uploaded. An image that
@@ -122,10 +160,11 @@ const isShownBySheet = (name, thumbnailUrls) =>
  * picture rather than none. For the same reason, the image a sheet showed until this run is not
  * deleted at the end of it, but here, in the next run.
  *
- * An old image does no harm, so not being able to delete one is a warning and no more.
+ * Not being able to delete an old image is a warning and no more. Most of them do no harm; the
+ * warning is another one for the readable image of a sheet that is blurred.
  *
- * @param {Array<object>} createdFiles - The new images, each with the number of its sheet as
- *     `sheetPos`.
+ * @param {Array<object>} createdFiles - The new images, one object per sheet: its number as
+ *     `sheetPos`, and whether it is blurred as `blurSheet`.
  * @param {string} appId - Qlik Sense app ID.
  * @param {object} saasInstance - QlikSaas instance for the tenant.
  * @param {object} options - The run's options, for the engine connection.
@@ -168,7 +207,7 @@ export const deleteUnusedCloudThumbnails = async (
     const capturedNumbers = new Set(createdFiles.map((file) => file.sheetPos));
     const unusedNames = [...namesInApp].filter((name) => {
         // Not a number for an image BSI did not make, and then neither of the first two holds.
-        const sheetNumber = Number(OWN_IMAGE_NAME.exec(name)?.[1]);
+        const sheetNumber = sheetNumberOf(name);
 
         return (
             (capturedNumbers.has(sheetNumber) || sheetNumber > thumbnailUrls.length) &&
@@ -189,15 +228,111 @@ export const deleteUnusedCloudThumbnails = async (
                 `Deleted thumbnail image "${name}", which no sheet in app ${appId} uses`
             );
         } catch (err) {
-            failures.push(err);
+            failures.push({ name, err });
         }
     }
 
     if (failures.length > 0 && !isInterrupted()) {
-        logger.warn(
-            `CLOUD APP: Could not delete ${failures.length} of ${unusedNames.length} old thumbnail images in app ${appId}. They do no harm there, and the next run tries again. ${describeWithCauses(failures[0])}`
+        const blurredNumbers = new Set(
+            createdFiles.filter((file) => file.blurSheet).map((file) => file.sheetPos)
         );
+        const readableNames = failures
+            .map(({ name }) => name)
+            .filter(
+                (name) =>
+                    name === readableNameBehind(name) && blurredNumbers.has(sheetNumberOf(name))
+            );
+        const reason = describeWithCauses(failures[0].err);
+
+        if (readableNames.length > 0) {
+            warnAboutReadableImages(readableNames, appId, logger, reason);
+        } else {
+            logger.warn(
+                `CLOUD APP: Could not delete ${failures.length} of ${unusedNames.length} old thumbnail images in app ${appId}. They do no harm there, and the next run tries again. ${reason}`
+            );
+        }
     }
 
     return namesInApp;
+};
+
+/**
+ * Deletes the readable images that blurred sheets have shown until this run.
+ *
+ * To be called when the sheets have been pointed at their new images and the app has been saved.
+ * Before that, {@link deleteUnusedCloudThumbnails} has to leave these alone, because the sheets are
+ * showing them. Other images that have been replaced are left for the next run, for the sake of the
+ * private copies of a sheet that BSI does not see. Not these: whoever blurs a sheet wants its
+ * contents gone from the app, so a private copy of it loses its picture.
+ *
+ * Never throws. The sheets have their new thumbnails, so what goes wrong here is a warning.
+ *
+ * @param {Array<object>} createdFiles - The new images, one object per sheet: whether it is blurred
+ *     as `blurSheet`, and the address of the thumbnail it had before as `previousThumbnailUrl`.
+ * @param {Set<string>} namesInApp - From {@link deleteUnusedCloudThumbnails}: the names of the
+ *     images that were in the app before the new ones.
+ * @param {string} appId - Qlik Sense app ID.
+ * @param {object} saasInstance - QlikSaas instance for the tenant.
+ * @param {object} options - The run's options, for the engine connection.
+ * @param {object} logger - Logger instance.
+ *
+ * @returns {Promise<void>}
+ */
+export const deleteReplacedReadableThumbnails = async (
+    createdFiles,
+    namesInApp,
+    appId,
+    saasInstance,
+    options,
+    logger
+) => {
+    const names = new Set(
+        createdFiles
+            .filter((file) => file.blurSheet)
+            .map((file) => readableNameBehind(file.previousThumbnailUrl))
+            .filter((name) => namesInApp.has(name))
+    );
+
+    // Every run but the first one that blurs a sheet, as a rule: then the sheet showed a blurred
+    // image already.
+    if (names.size === 0) {
+        return;
+    }
+
+    if (isInterrupted()) {
+        warnAboutReadableImages([...names], appId, logger, 'The run was stopped too early.');
+        return;
+    }
+
+    const leftBehind = [];
+    let firstError;
+
+    try {
+        const thumbnailUrls = await readSheetThumbnailUrls(appId, options);
+
+        for (const name of names) {
+            // Another sheet may show it too: an excluded copy, or a sheet that could not be
+            // updated. No sheet is left without a picture (issue #1217).
+            if (isShownBySheet(name, thumbnailUrls)) {
+                continue;
+            }
+
+            try {
+                await saasInstance.Delete(`apps/${appId}/media/files/thumbnails/${name}`);
+                logger.verbose(
+                    `Deleted thumbnail image "${name}", the readable image of a sheet in app ${appId} that is blurred now`
+                );
+            } catch (err) {
+                leftBehind.push(name);
+                firstError ??= err;
+            }
+        }
+    } catch (err) {
+        leftBehind.push(...names);
+        firstError = err;
+    }
+
+    if (leftBehind.length > 0) {
+        warnAboutReadableImages(leftBehind, appId, logger, describeWithCauses(firstError));
+    }
 };

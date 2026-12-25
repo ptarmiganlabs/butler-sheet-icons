@@ -8,12 +8,92 @@ import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { logError } from '../util/log-error.js';
 
 /**
- * Upload files to a Qlik Sense Enterprise on Windows (QSEoW) content library.
+ * The name of the readable image that goes with the thumbnail a sheet has shown until now: the
+ * thumbnail itself, or the image a blurred one was made from.
  *
- * @param {Array<object>} filesToUpload - Array of files to be uploaded, each file
- *     represented as an object with properties `fileNameShort` (short name of
- *     the file, without path), and `fileNameFull` (full name of the file,
- *     including path).
+ * @param {string} [thumbnailUrl] - Address of the thumbnail.
+ * @param {string} appId - The app the sheet is in.
+ * @param {string} contentlibrary - The content library the run uploads to.
+ *
+ * @returns {string|null} The name. Null when BSI did not make the thumbnail for this app, or when
+ *     it is in another content library.
+ */
+const readableNameBehind = (thumbnailUrl, appId, contentlibrary) => {
+    const libraryUrl = `/content/${contentlibrary}/`;
+    // Qlik Sense finds a content library whatever the case of its name, so the address can have
+    // been written with another one in an earlier run.
+    const start = (thumbnailUrl ?? '').slice(0, libraryUrl.length);
+    if (start.toLowerCase() !== libraryUrl.toLowerCase()) {
+        return null;
+    }
+
+    const name = thumbnailUrl.slice(libraryUrl.length).replace('-blurred.png', '.png');
+    const ownStart = `thumbnail-${appId}-`;
+
+    return name.startsWith(ownStart) && /^\d+\.png$/.test(name.slice(ownStart.length))
+        ? name
+        : null;
+};
+
+/**
+ * Lists the images to upload: which file on disk, and the name it gets in the content library.
+ *
+ * A sheet gets the image it is going to show, and never the other one. The readable image of a
+ * blurred sheet stays on this computer: a content library has security rules of its own, so what
+ * is in it can be open to people who may not open the app, and the names are easy to work out.
+ *
+ * The name that the readable image would have is not left alone either, because there may be one
+ * already: from the time before the sheet was blurred, or from a version of BSI that uploaded both.
+ * It gets the blurred image. That takes no more than the right to upload, where deleting it would
+ * take another one, and a copy of the sheet that shows it still has a picture.
+ *
+ * The images are named after the sheets' numbers. So the same goes for the number the sheet had when
+ * it got the thumbnail it shows now - unless that number is another sheet's by now, and that sheet
+ * has a new image coming.
+ *
+ * @param {Array<object>} createdFiles - See `qseowUploadToContentLibrary`.
+ * @param {string} appId - The app the sheets are in.
+ * @param {string} contentlibrary - The content library to upload to.
+ *
+ * @returns {Array<{fileNameShort: string, nameInLibrary: string}>} The images, in upload order. For
+ *     a blurred sheet the readable names come first: if the run fails halfway, what is left must not
+ *     be the readable image.
+ */
+const listUploads = (createdFiles, appId, contentlibrary) => {
+    const namesOfNewImages = new Set(createdFiles.map((file) => file.fileNameShort));
+
+    return createdFiles.flatMap(
+        ({ blurSheet, fileNameShort, fileNameShortBlurred, previousThumbnailUrl }) => {
+            if (!blurSheet) {
+                return [{ fileNameShort, nameInLibrary: fileNameShort }];
+            }
+
+            const previousName = readableNameBehind(previousThumbnailUrl, appId, contentlibrary);
+            const names = [fileNameShort];
+            if (previousName && !namesOfNewImages.has(previousName)) {
+                names.push(previousName);
+            }
+            names.push(fileNameShortBlurred);
+
+            return names.map((nameInLibrary) => ({
+                fileNameShort: fileNameShortBlurred,
+                nameInLibrary,
+            }));
+        }
+    );
+};
+
+/**
+ * Upload sheet thumbnails to a Qlik Sense Enterprise on Windows (QSEoW) content library.
+ *
+ * Which image of a sheet is uploaded, and under which names, is decided by {@link listUploads}.
+ *
+ * @param {Array<object>} createdFiles - The new images, one object per sheet with these properties:
+ *     - `blurSheet` (boolean): Whether the sheet is to show the blurred image.
+ *     - `fileNameShort` (string): Name of the image, without path.
+ *     - `fileNameShortBlurred` (string): Name of the blurred image, without path.
+ *     - `previousThumbnailUrl` (string): Address of the thumbnail the sheet has shown until now.
+ *         Only needed for a sheet that is blurred.
  * @param {string} appId - ID of the app to which the files will be uploaded.
  * @param {object} options - Object containing options for the upload. Must
  *     contain the following properties:
@@ -31,7 +111,7 @@ import { logError } from '../util/log-error.js';
  * @throws {QseowError} When any file failed to upload, or the upload could not be set up
  *     at all. The caller must not go on to point sheets at images that are not there.
  */
-export const qseowUploadToContentLibrary = async (filesToUpload, appId, options) => {
+export const qseowUploadToContentLibrary = async (createdFiles, appId, options) => {
     let uploadedCount = 0;
     let failedCount = 0;
 
@@ -41,7 +121,7 @@ export const qseowUploadToContentLibrary = async (filesToUpload, appId, options)
         logger.debug(
             `Files will be uploaded to Qlik Sense content library ${options.contentlibrary}`
         );
-        filesToUpload.forEach((file) => logger.debug(JSON.stringify(file)));
+        createdFiles.forEach((file) => logger.debug(JSON.stringify(file)));
 
         const qseowConfigQrs = setupQseowQrsConnection(options);
 
@@ -56,10 +136,12 @@ export const qseowUploadToContentLibrary = async (filesToUpload, appId, options)
         logger.verbose(`Uploading images in folder: ${iconFolderAbsolute}`);
         logger.verbose(`Uploading images to Qlik Sense content library: ${contentlibrary}`);
 
-        logger.debug(`Files to be uploaded to QSEoW`);
-        filesToUpload.forEach((file) => logger.debug(JSON.stringify(file)));
+        const uploads = listUploads(createdFiles, appId, contentlibrary);
 
-        for (const file of filesToUpload) {
+        logger.debug(`Files to be uploaded to QSEoW`);
+        uploads.forEach((file) => logger.debug(JSON.stringify(file)));
+
+        for (const file of uploads) {
             // Each file is isolated so one bad image does not skip the ones after it.
             // Failures are counted rather than ignored - see the throw below the loop.
             try {
@@ -79,7 +161,7 @@ export const qseowUploadToContentLibrary = async (filesToUpload, appId, options)
                 ) {
                     const apiUrl = `/contentlibrary/${encodeURIComponent(
                         contentlibrary
-                    )}/uploadfile?externalpath=${file.fileNameShort}&overwrite=true`;
+                    )}/uploadfile?externalpath=${file.nameInLibrary}&overwrite=true`;
 
                     logger.debug(`Thumbnail imague upload URL: ${apiUrl}`);
 
