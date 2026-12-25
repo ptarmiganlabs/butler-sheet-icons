@@ -1,3 +1,13 @@
+<!--
+PUBLISHED 2026-12-25 to the doc site via ptarmiganlabs/butler-sheet-icons-docs#159 (into `next`;
+production follows when `next` is merged to the doc site's `main` at the release). The version gate
+is 6.1.0, read from the open release pull request.
+
+Where it went:
+- reference/log-redaction.md - #refused-command-line and #earlier-version-printed-a-password.
+- guide/troubleshooting.md - the entry about an address that carries a scheme.
+-->
+
 # Passwords are no longer printed when a command line is refused
 
 **Status:** pending publication

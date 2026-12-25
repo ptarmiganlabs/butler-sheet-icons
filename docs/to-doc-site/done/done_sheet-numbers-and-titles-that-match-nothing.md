@@ -1,3 +1,15 @@
+<!--
+PUBLISHED 2026-12-25 to the doc site via ptarmiganlabs/butler-sheet-icons-docs#159 (into `next`;
+production follows when `next` is merged to the doc site's `main` at the release). The version gate
+is 6.1.0, read from the open release pull request.
+
+Where it went:
+- guide/concepts/sheet-blurring.md - a new section, #no-matching-sheet.
+- guide/concepts/sheet-exclusion.md, dry-run.md, run-card.md and contact-sheet.md - what each of
+  them shows, with a link to that section.
+- guide/advanced/json-run-report.md - the field `unmatchedSheetSelectors`.
+-->
+
 # Sheet numbers and titles that match no sheet are reported
 
 **Status:** pending publication

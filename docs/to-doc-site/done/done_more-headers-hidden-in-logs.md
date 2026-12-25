@@ -1,3 +1,13 @@
+<!--
+PUBLISHED 2026-12-25 to the doc site via ptarmiganlabs/butler-sheet-icons-docs#159 (into `next`;
+production follows when `next` is merged to the doc site's `main` at the release). The version gate
+is 6.1.0, read from the open release pull request.
+
+Where it went:
+- reference/log-redaction.md - #authorization-headers, #cookies and #pictures-in-the-debug-log.
+- guide/advanced/crash-dumps.md - points to the first of them.
+-->
+
 # Secret redaction: more is kept out of the log, and long messages no longer hold up a run
 
 **Status:** pending publication
