@@ -31,19 +31,24 @@ const freeName = (fileName, namesInApp) => {
 };
 
 /**
- * Uploads the images of one sheet.
+ * Uploads the image that one sheet is going to show, and never the other one.
  *
- * @param {object} file - The sheet's object in `filesToUpload`, see `qscloudUploadToApp`.
+ * The readable image of a blurred sheet stays on this computer. In the app it would be open to
+ * everybody who can open the app, and its name is easy to work out.
+ *
+ * @param {object} file - The sheet's object in `createdFiles`, see `qscloudUploadToApp`.
  * @param {string} imageFolder - Folder on disk that has the images.
  * @param {Function} upload - Uploads the image with the file name it is given, and resolves to the
  *     name the image has in the app.
  *
- * @returns {Promise<object|null>} A copy of the object, with the names the images have in the app.
- *     Null if the file is not a thumbnail image, and then nothing was uploaded.
+ * @returns {Promise<object|null>} A copy of the object, with the name the image has in the app as
+ *     `nameInApp`. Null if the file is not a thumbnail image, and then nothing was uploaded.
  */
-const uploadSheetImages = async (file, imageFolder, upload) => {
+const uploadSheetImage = async (file, imageFolder, upload) => {
+    const fileName = file.blurSheet ? file.fileNameShortBlurred : file.fileNameShort;
+
     // Get complete path for file
-    const fileFullPath = path.join(imageFolder, file.fileNameShort);
+    const fileFullPath = path.join(imageFolder, fileName);
     logger.debug(`fileFullPath: ${fileFullPath}`);
 
     const fileStat = fs.statSync(fileFullPath);
@@ -51,19 +56,10 @@ const uploadSheetImages = async (file, imageFolder, upload) => {
 
     if (
         fileStat.isFile() &&
-        file.fileNameShort.substring(0, 10) === 'thumbnail-' &&
-        path.extname(file.fileNameShort) === '.png'
+        fileName.substring(0, 10) === 'thumbnail-' &&
+        path.extname(fileName) === '.png'
     ) {
-        const uploadedFile = {
-            ...file,
-            fileNameShort: await upload(file.fileNameShort),
-        };
-
-        if (file.fileNameShortBlurred) {
-            uploadedFile.fileNameShortBlurred = await upload(file.fileNameShortBlurred);
-        }
-
-        return uploadedFile;
+        return { ...file, nameInApp: await upload(fileName) };
     }
 
     if (fileStat.isDirectory()) {
@@ -74,16 +70,16 @@ const uploadSheetImages = async (file, imageFolder, upload) => {
 };
 
 /**
- * Uploads image files to a Qlik Sense Cloud app.
+ * Uploads sheet thumbnails to a Qlik Sense Cloud app, one for each sheet.
  *
  * The images that are in the app already stay as they are, because sheets are showing them. Qlik
  * Cloud would not have it any other way: an upload to a name that is taken is refused. So an image
  * whose name is taken gets another one, and the sheets have to be given the names this returns.
  *
- * @param {Array<object>} filesToUpload - Array of objects describing the files to be
- *     uploaded, each file represented as an object with properties `fileNameShort`
- *     (short name of the file, without path), `fileNameFull` (full name of the
- *     file, including path), and `fileNameShortBlurred` (short name of the blurred file).
+ * @param {Array<object>} createdFiles - The new images, one object per sheet with these properties:
+ *     - `blurSheet` (boolean): Whether the sheet is to show the blurred image.
+ *     - `fileNameShort` (string): Name of the image, without path.
+ *     - `fileNameShortBlurred` (string): Name of the blurred image, without path.
  * @param {string} appId - The ID of the Qlik Sense Cloud app to which the files
  *     will be uploaded.
  * @param {object} options - Object containing options for the upload. Must
@@ -95,14 +91,14 @@ const uploadSheetImages = async (file, imageFolder, upload) => {
  *     - `imagedir` (string): Directory path for storing image thumbnails.
  * @param {Set<string>} [namesInApp] - Names of the images that are in the app already.
  *
- * @returns {Promise<Array<object>>} The files that were uploaded, with the names they have in the
- *     app. Resolves only when every qualifying file was uploaded.
+ * @returns {Promise<Array<object>>} The objects of the sheets whose image was uploaded, with the
+ *     name it has in the app as `nameInApp`. Resolves only when every qualifying file was uploaded.
  *
  * @throws {CloudError} When any file failed to upload, or the upload could not be set up
  *     at all, or the run was interrupted. The caller must not go on to point sheets at images
  *     that are not there.
  */
-export const qscloudUploadToApp = async (filesToUpload, appId, options, namesInApp = new Set()) => {
+export const qscloudUploadToApp = async (createdFiles, appId, options, namesInApp = new Set()) => {
     const uploadedFiles = [];
     let failedCount = 0;
 
@@ -126,7 +122,7 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options, namesInA
         );
 
         logger.debug(`Files to be uploaded to Qlik Sense Cloud`);
-        filesToUpload.forEach((file) => logger.debug(JSON.stringify(file)));
+        createdFiles.forEach((file) => logger.debug(JSON.stringify(file)));
 
         /**
          * Uploads one image.
@@ -153,7 +149,7 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options, namesInA
             return nameInApp;
         };
 
-        for (const file of filesToUpload) {
+        for (const file of createdFiles) {
             // No sheet has been changed yet, so stopping here leaves the app with the thumbnails
             // it had.
             if (isInterrupted()) {
@@ -163,7 +159,7 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options, namesInA
             // Each file is isolated so one bad image does not skip the ones after it.
             // Failures are counted rather than ignored - see the throw below the loop.
             try {
-                const uploadedFile = await uploadSheetImages(file, iconFolderAbsolute, upload);
+                const uploadedFile = await uploadSheetImage(file, iconFolderAbsolute, upload);
 
                 if (uploadedFile) {
                     uploadedFiles.push(uploadedFile);
@@ -205,8 +201,7 @@ export const qscloudUploadToApp = async (filesToUpload, appId, options, namesInA
         );
     }
 
-    // The countable line the per-file lines above used to approximate. Counted
-    // per sheet - each upload carries its blurred variant alongside.
+    // The countable line the per-file lines above used to approximate.
     logger.info(
         `  uploaded thumbnails for ${uploadedFiles.length} sheet(s) to the app's media library`
     );

@@ -383,7 +383,9 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
         const mockApp = {
             createSessionObject: jest.fn().mockResolvedValue(mockGenericListObj),
             openDoc: jest.fn(),
-            getObject: jest.fn().mockResolvedValue(buildMockSheetMainPart()),
+            getObject: jest.fn().mockResolvedValue({
+                getProperties: jest.fn().mockResolvedValue({ thumbnail: {} }),
+            }),
             evaluateEx: jest
                 .fn()
                 .mockResolvedValue({ qValue: 0, qIsNumeric: true, qText: '0', qNumber: 0 }),
@@ -557,23 +559,26 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             expect(infos).not.toContain('Sheets carrying a tag named by');
         });
 
-        test('hands the blur-tag sheets to the thumbnail update, never the exclude-tag ones', async () => {
+        test.each([
+            ['blurs the sheet that carries the blur tag', 'blur-me', true],
+            ['does not blur a sheet that only carries the exclude tag', 'exclude-me', false],
+        ])('%s', async (_what, tagOnTheSheet, blurSheet) => {
             // The regression this guards: the obvious fix was to pass the exclude-tag metadata
             // that was already in scope, which would have blurred every sheet the operator
             // asked to leave alone - a silent wrong answer in place of a loud crash.
-            const blurTagged = [{ id: 'r1', engineObjectId: 'engine-blur-1' }];
-            const excludeTagged = [{ id: 'r2', engineObjectId: 'engine-exclude-1' }];
-
             const mockGet = jest.fn().mockImplementation((encodedPath) => {
                 const path = decodeURIComponent(encodedPath);
                 if (path.includes('app?filter=id eq')) {
                     return Promise.resolve({ body: [{ id: 'test-app-id', name: 'Test App' }] });
                 }
-                if (path.includes("tags.name eq 'blur-me'")) {
-                    return Promise.resolve({ body: blurTagged });
+                if (path.includes(`tags.name eq '${tagOnTheSheet}'`)) {
+                    return Promise.resolve({
+                        body: [{ id: 'sheet-id-1', engineObjectId: 'engine-sheet-id-1' }],
+                    });
                 }
-                if (path.includes("tags.name eq 'exclude-me'")) {
-                    return Promise.resolve({ body: excludeTagged });
+                // The other tag, which no sheet carries.
+                if (path.includes('tags.name eq')) {
+                    return Promise.resolve({ body: [] });
                 }
                 if (path.includes('app/object/full?filter=objectType eq')) {
                     return Promise.resolve({
@@ -586,7 +591,8 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             qrsInteract.mockImplementation(() => ({ Get: mockGet }));
             wireEnigmaSession();
             puppeteer.launch.mockResolvedValue(buildMockBrowser());
-            qseowUpdateSheetThumbnails.mockResolvedValue(1);
+            qseowUploadToContentLibrary.mockClear();
+            qseowUpdateSheetThumbnails.mockClear().mockResolvedValue(1);
 
             await qseowProcessApp('test-app-id', {
                 ...defaultOptions,
@@ -594,11 +600,17 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
                 blurSheetTag: ['blur-me'],
             });
 
-            expect(qseowUpdateSheetThumbnails).toHaveBeenCalledWith(
-                expect.anything(),
+            // One decision, and both steps get it.
+            const files = [expect.objectContaining({ sheetPos: 1, blurSheet })];
+            expect(qseowUploadToContentLibrary).toHaveBeenCalledWith(
+                files,
                 'test-app-id',
-                expect.anything(),
-                blurTagged
+                expect.anything()
+            );
+            expect(qseowUpdateSheetThumbnails).toHaveBeenCalledWith(
+                files,
+                'test-app-id',
+                expect.anything()
             );
         });
     });
@@ -1790,9 +1802,8 @@ describe('qseow-process-app.js — a blurred thumbnail that cannot be created', 
     }
 
     test('does not leave the unblurred screenshot behind for that sheet', async () => {
-        // The blur decision is made later, from the CLI options alone, so leaving the
-        // unblurred entry meant the sheet was repointed at a `-blurred.png` that was never
-        // created - a broken icon. Falling back to the plain image is not an option either:
+        // Leaving an entry for the sheet would have it repointed at a `-blurred.png` that was
+        // never created - a broken icon. Falling back to the plain image is not an option either:
         // --blur-sheet-* is a redaction control.
         setupBlurFailure();
         Jimp.read.mockResolvedValue({
@@ -2264,7 +2275,7 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
         expect(imageTransform.mock.calls[0][1].sheetPos).toBe(2);
         const uploaded = qseowUploadToContentLibrary.mock.calls[0][0];
         expect(uploaded.filter((f) => f.sheetPos === 1)).toEqual([]);
-        expect(uploaded.filter((f) => f.sheetPos === 2)).toHaveLength(2);
+        expect(uploaded.filter((f) => f.sheetPos === 2)).toHaveLength(1);
     });
 
     test('a hook that throws fails that sheet the way a failed capture does, and the run goes on', async () => {
@@ -2280,13 +2291,18 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
             'Failed to create a thumbnail for 1 of 2 sheet(s) in app test-app-id'
         );
 
-        // Neither of sheet 1's entries was recorded - it keeps the icon it had - and sheet 2's
-        // two were still uploaded and applied.
+        // Sheet 1 was not recorded - it keeps the icon it had - and sheet 2 was still uploaded
+        // and applied.
         const uploaded = qseowUploadToContentLibrary.mock.calls[0][0];
         expect(uploaded.filter((f) => f.sheetPos === 1)).toEqual([]);
-        expect(uploaded.map((f) => f.fileNameShort)).toEqual([
-            'thumbnail-test-app-id-2.png',
-            'thumbnail-test-app-id-2-blurred.png',
+        expect(uploaded).toEqual([
+            {
+                sheetPos: 2,
+                blurSheet: false,
+                fileNameShort: 'thumbnail-test-app-id-2.png',
+                fileNameShortBlurred: 'thumbnail-test-app-id-2-blurred.png',
+                previousThumbnailUrl: '',
+            },
         ]);
         expect(qseowUpdateSheetThumbnails).toHaveBeenCalledTimes(1);
 
@@ -2345,7 +2361,7 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
         // Sheet 2 was still captured and uploaded; nothing said the session was lost.
         expect(imageTransform).toHaveBeenCalledTimes(2);
         const uploaded = qseowUploadToContentLibrary.mock.calls[0][0];
-        expect(uploaded.map((f) => f.sheetPos)).toEqual([2, 2]);
+        expect(uploaded.map((f) => f.sheetPos)).toEqual([2]);
         expect(logger.error).not.toHaveBeenCalledWith(
             expect.stringMatching(/Lost the engine session/)
         );
@@ -2359,11 +2375,9 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
 
         expect(imageTransform).not.toHaveBeenCalled();
         const uploaded = qseowUploadToContentLibrary.mock.calls[0][0];
-        expect(uploaded.map((f) => f.fileNameShort)).toEqual([
-            'thumbnail-test-app-id-1.png',
-            'thumbnail-test-app-id-1-blurred.png',
-            'thumbnail-test-app-id-2.png',
-            'thumbnail-test-app-id-2-blurred.png',
+        expect(uploaded.map((f) => [f.fileNameShort, f.fileNameShortBlurred])).toEqual([
+            ['thumbnail-test-app-id-1.png', 'thumbnail-test-app-id-1-blurred.png'],
+            ['thumbnail-test-app-id-2.png', 'thumbnail-test-app-id-2-blurred.png'],
         ]);
     });
 });

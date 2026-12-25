@@ -88,6 +88,24 @@ export const getSheetList = async (app, qData = SHEET_LIST_FIELDS) => {
 };
 
 /**
+ * Reads the address of the thumbnail a sheet shows.
+ *
+ * From the sheet's own properties, because the thumbnail in the sheet list has no address in it
+ * (see `test-helpers/sheet-icon-state.js`).
+ *
+ * @param {object} app - Open engine app handle.
+ * @param {object} sheet - A sheet list item.
+ *
+ * @returns {Promise<string>} The address. Empty for a sheet without a thumbnail.
+ */
+export const readSheetThumbnailUrl = async (app, sheet) => {
+    const sheetObj = await app.getObject(sheet.qInfo.qId);
+    const properties = await sheetObj.getProperties();
+
+    return properties?.thumbnail?.qStaticContentUrlDef?.qUrl ?? '';
+};
+
+/**
  * Sorts a list of app sheets by their engine rank, in place.
  *
  * Sheet order matters beyond presentation: it assigns each sheet its 1-based sheet

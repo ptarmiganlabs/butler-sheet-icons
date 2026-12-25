@@ -11,19 +11,15 @@ import {
     getSheetList,
     logUpdatedSheetSummary,
 } from '../util/sheet-list.js';
-import { determineSheetBlurStatus } from './determine-sheet-blur-status.js';
 
 /**
  * Updates sheet thumbnails in a Qlik Sense Enterprise on Windows (QSEoW) app.
  *
- * @param {Array<object>} createdFiles - Array of objects describing the files
- * that were created during the previous step in the process.
+ * @param {Array<object>} createdFiles - The new images, one object per sheet, as they were given
+ * to `qseowUploadToContentLibrary`. Which image a sheet is pointed at follows from `blurSheet` in
+ * it, and is not decided again here: only that image has been uploaded.
  * @param {string} appId - The ID of the QSEoW app to process.
  * @param {object} options - Configuration options for processing the app.
- * @param {Array<object>} [tagSheetAppMetadata] - Sheet metadata from QRS for sheets carrying a tag
- * named by `--blur-sheet-tag`, each entry exposing `engineObjectId`. This is the blur-tag set, not
- * the exclude-tag one: passing the latter would blur every sheet the operator asked to skip.
- * Defaults to empty so the tag rule matches nothing when the caller has not looked it up.
  *
  * @returns {Promise<number>} How many sheets were given a new thumbnail - the number the
  *     run card's verdict reports.
@@ -33,12 +29,7 @@ import { determineSheetBlurStatus } from './determine-sheet-blur-status.js';
  *     session is always released.
  * @throws {Error} Whatever the engine threw, if the session itself was lost.
  */
-export const qseowUpdateSheetThumbnails = async (
-    createdFiles,
-    appId,
-    options,
-    tagSheetAppMetadata = []
-) => {
+export const qseowUpdateSheetThumbnails = async (createdFiles, appId, options) => {
     let sheetRun;
 
     try {
@@ -79,11 +70,10 @@ export const qseowUpdateSheetThumbnails = async (
                         },
                         async (sheet, iSheetNum) => {
                             // Is this sheet among those that should be updated?
-
-                            if (
-                                createdFiles.find((element) => element.sheetPos === iSheetNum) ===
-                                undefined
-                            ) {
+                            const createdFile = createdFiles.find(
+                                (element) => element.sheetPos === iSheetNum
+                            );
+                            if (!createdFile) {
                                 // No thumbnail for this sheet, skip. Guarded: this line is inside
                                 // the counted region, so an unguarded dereference here would fail
                                 // the app over a sheet nobody was going to touch.
@@ -93,35 +83,24 @@ export const qseowUpdateSheetThumbnails = async (
 
                                 return SHEET_SKIPPED;
                             } else {
-                                // The blur decision lives in determine-sheet-blur-status.js so
-                                // the dry-run planner shares it (#993); only the write below
-                                // stays here.
-                                const { blurSheet } = determineSheetBlurStatus(
-                                    sheet,
-                                    options,
-                                    tagSheetAppMetadata,
-                                    iSheetNum,
-                                    logger
-                                );
-
                                 // Get properties of current sheet
                                 const sheetObj = await app.getObject(sheet.qInfo.qId);
                                 const sheetProperties = await sheetObj.getProperties();
 
-                                if (blurSheet === true) {
+                                if (createdFile.blurSheet) {
                                     logger.verbose(
                                         `Using blurred thumbnail for sheet ${iSheetNum}: Name '${sheet.qMeta.title}', ID ${sheet.qInfo.qId}, description '${sheet.qMeta.description}'`
                                     );
 
                                     // Set new sheet thumbnail
-                                    sheetProperties.thumbnail.qStaticContentUrlDef.qUrl = `/content/${options.contentlibrary}/thumbnail-${appId}-${iSheetNum}-blurred.png`;
+                                    sheetProperties.thumbnail.qStaticContentUrlDef.qUrl = `/content/${options.contentlibrary}/${createdFile.fileNameShortBlurred}`;
                                 } else {
                                     logger.verbose(
                                         `Using regular thumbnail for sheet ${iSheetNum}: Name '${sheet.qMeta.title}', ID ${sheet.qInfo.qId}, description '${sheet.qMeta.description}'`
                                     );
 
                                     // Set new sheet thumbnail
-                                    sheetProperties.thumbnail.qStaticContentUrlDef.qUrl = `/content/${options.contentlibrary}/thumbnail-${appId}-${iSheetNum}.png`;
+                                    sheetProperties.thumbnail.qStaticContentUrlDef.qUrl = `/content/${options.contentlibrary}/${createdFile.fileNameShort}`;
                                 }
 
                                 // Set & save new sheet thumbnail

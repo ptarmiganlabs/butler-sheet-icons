@@ -20,7 +20,7 @@ import { CloudError } from '../util/errors.js';
  * @param {object} options - Options object.
  * @param {object} logger - Logger instance.
  *
- * @returns {Promise<{ sheetPos: number, fileNameShort: string, blurred: boolean, fileNameShortBlurred: string }>} Created file information.
+ * @returns {Promise<{ sheetPos: number, fileNameShort: string, fileNameShortBlurred: string }>} Created file information.
  *
  * @throws {CloudError} When Qlik Sense shows its error dialog instead of the sheet.
  */
@@ -109,7 +109,6 @@ export async function takeSheetScreenshot(
         return {
             sheetPos: iSheetNum,
             fileNameShort,
-            blurred: true,
             fileNameShortBlurred,
         };
     } catch (err) {

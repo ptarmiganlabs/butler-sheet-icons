@@ -103,6 +103,7 @@ const mockCloudDeleteThumbnails = jest.unstable_mockModule('../cloud-delete-thum
     // Covered in cloud_delete_thumbnails.test.js, and as a part of whole runs in
     // cloud_thumbnails_survive_failures.test.js.
     deleteUnusedCloudThumbnails: jest.fn().mockResolvedValue(new Set()),
+    deleteReplacedReadableThumbnails: jest.fn().mockResolvedValue(undefined),
 }));
 
 /**
@@ -114,12 +115,11 @@ const mockCloudDeleteThumbnails = jest.unstable_mockModule('../cloud-delete-thum
  *
  * @param {number} n - 1-based sheet number.
  *
- * @returns {{sheetPos: number, fileNameShort: string, blurred: boolean, fileNameShortBlurred: string}} The entry.
+ * @returns {{sheetPos: number, fileNameShort: string, fileNameShortBlurred: string}} The entry.
  */
 const capturedFile = (n) => ({
     sheetPos: n,
     fileNameShort: `thumbnail-${n}.png`,
-    blurred: true,
     fileNameShortBlurred: `thumbnail-${n}-blurred.png`,
 });
 
