@@ -1,3 +1,16 @@
+<!--
+PUBLISHED 2026-12-25 to the doc site via ptarmiganlabs/butler-sheet-icons-docs#159 (into `next`;
+production follows when `next` is merged to the doc site's `main` at the release). The version gate
+is 6.1.0, read from the open release pull request.
+
+Where it went:
+- guide/configuration/qlik-sense-cloud.md - a new section, #how-thumbnails-are-replaced, with
+  #a-pause-in-the-log, #when-icons-are-removed and #repairing-broken-thumbnails.
+- guide/concepts/interrupting-a-run.md, sheet-exclusion.md, how-it-works.md and run-card.md,
+  guide/troubleshooting.md and reference/qscloud.md - text that described the old order is
+  corrected, and points to the new section.
+-->
+
 # Qlik Sense Cloud: sheets keep their thumbnails when a run fails or is stopped
 
 **Status:** pending publication

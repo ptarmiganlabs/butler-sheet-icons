@@ -1,3 +1,16 @@
+<!--
+PUBLISHED 2026-12-25 to the doc site via ptarmiganlabs/butler-sheet-icons-docs#159 (into `next`;
+production follows when `next` is merged to the doc site's `main` at the release). The version gate
+is 6.1.0, read from the open release pull request.
+
+Where it went:
+- guide/advanced/air-gapped.md - two new rows in the table of failures, one corrected row, and a
+  warning about staging the browser on the server's own operating system.
+- guide/troubleshooting.md - #browser-lost-execute-permission and #account-may-not-run-browser.
+- reference/doctor.md - #doctor-json-browser-cannot-start.
+- guide/concepts/browser-detection-and-environment-variables.md - what counts as a usable browser.
+-->
+
 # A copied browser that cannot be started is now caught before it is used
 
 **Target pages:**
@@ -47,9 +60,9 @@ so the two pages stay word-for-word identical.
 
 Two new rows, above the one for `the browser could not be started`:
 
-| The `Result:` line says | Why | What to do |
-| --- | --- | --- |
-| `cached browsers have lost their executable permission` | Route B on Linux or macOS: the browser was copied with a tool that drops file permissions. PowerShell's `Compress-Archive` and several zip tools do. | Run the `chmod -R a+x` command that the report prints, or copy the folder again with `tar` |
+| The `Result:` line says                                  | Why                                                                                                                                                                                                                 | What to do                                                                                                                                            |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cached browsers have lost their executable permission`  | Route B on Linux or macOS: the browser was copied with a tool that drops file permissions. PowerShell's `Compress-Archive` and several zip tools do.                                                                | Run the `chmod -R a+x` command that the report prints, or copy the folder again with `tar`                                                            |
 | `this account is not allowed to run the cached browsers` | Route B on Linux or macOS: the browser may be run by other accounts, but not by the one that runs Butler Sheet Icons. Or the folder is on a disk mounted with the `noexec` option, which stops every program on it. | Give that account permission to read and run the files in the browser cache, or keep the cache on another disk and name it with `--browser-cache-dir` |
 
 The row for `the browser could not be started` says today:
@@ -161,10 +174,10 @@ It does not use the other build unless it is told to.
 `doctor check --outputformat json` runs the same checks as `browser check`, among others, and prints
 its report as JSON. For a script that looks at the findings:
 
-| Finding | Meaning |
-| --- | --- |
-| `BSI-BROWSER-029` | Browsers in the cache have lost their execute permission |
-| `BSI-BROWSER-030` | This account is not allowed to run browsers in the cache |
+| Finding           | Meaning                                                         |
+| ----------------- | --------------------------------------------------------------- |
+| `BSI-BROWSER-029` | Browsers in the cache have lost their execute permission        |
+| `BSI-BROWSER-030` | This account is not allowed to run browsers in the cache        |
 | `BSI-BROWSER-031` | The build that is needed is in the cache, but cannot be started |
 
 - `BSI-BROWSER-009` (browser program missing), `-029` and `-030` are errors only when the build that

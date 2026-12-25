@@ -1,3 +1,19 @@
+<!--
+PUBLISHED 2026-12-25 to the doc site via ptarmiganlabs/butler-sheet-icons-docs#159 (into `next`;
+production follows when `next` is merged to the doc site's `main` at the release). The version gate
+is 6.1.0, read from the open release pull request.
+
+Where it went:
+- guide/concepts/section-access.md - a new page, "Section Access" in the sidebar.
+- guide/configuration/qseow.md and qlik-sense-cloud.md, and guide/concepts/sheet-exclusion.md -
+  links to it.
+- guide/advanced/json-run-report.md - the field `sectionAccess`.
+
+Two sentences were added that the draft does not have: guide/concepts/run-card.md says how the line
+for an app ends, and the "Access is denied" row in guide/troubleshooting.md says that an app with
+section access opens only for the accounts in its table.
+-->
+
 # Thumbnails in apps with section access
 
 **Status:** pending publication
