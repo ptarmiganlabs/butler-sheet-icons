@@ -2,13 +2,12 @@
 
 **Status:** pending publication
 **Suggested target pages:** a new page, `/guide/concepts/section-access`, with links to it from `/guide/configuration/qseow`, `/guide/configuration/qlik-sense-cloud` and `/guide/concepts/sheet-exclusion`. The publisher notes below have the details.
-**Version gate:** all versions work this way, except for one thing: on Qlik Sense Cloud, an excluded sheet keeps its thumbnail only from the next release on (see `qlik-cloud-sheets-keep-their-thumbnails.md`). So publish this page with that release. Do not copy a version number from this draft.
+**Version gate:** all versions make thumbnails this way. Two things come with the next release: a run says which apps use section access, and on Qlik Sense Cloud, an excluded sheet keeps its thumbnail (see `qlik-cloud-sheets-keep-their-thumbnails.md`). So publish this page with that release. Do not copy a version number from this draft.
 
 <!--
 PUBLISHER NOTES
 
-First half of issue #1105. The second half, telling which apps use section access, is not built. When
-it is, the sentence "Butler Sheet Icons can't tell whether an app uses section access" has to change.
+Issue #1105.
 
 1. New page /guide/concepts/section-access. In the sidebar (docs/.vitepress/config.js) it goes under
    "Core Concepts", right after "Sheet Exclusion", as "Section Access".
@@ -21,12 +20,23 @@ it is, the sentence "Butler Sheet Icons can't tell whether an app uses section a
    thumbnails show the data of the user who signs in, with a link.
 4. /guide/concepts/sheet-exclusion, "Why exclude sheets?": a bullet about sheets with data that not
    everybody may see, in apps with section access, with a link.
+5. /guide/advanced/json-run-report:
+   - A row for `apps[].sectionAccess` in the table of fields, after `apps[].sheetCount`: "`true` if
+     the app uses [section access](/guide/concepts/section-access), `false` if not, and `null` when
+     that is not known. Always `null` for `remove-sheet-icons`, which does not ask".
+   - `sectionAccess` in the lists of fields of `app.open` and `app.done`, after `sheetCount`.
+   - `"sectionAccess":false` after `sheetCount` in the examples: both apps in the report, and the
+     `app.open` and `app.done` lines.
 
 Where it comes from: what Butler Sheet Icons does was checked with the program itself against a
-stand-in server. Who can open an app with section access, and who can read a content library, is
-from Qlik's help: "Managing data security with Section Access" and "Security rules included in Qlik
-Sense" (the rules "Content library content" and "Default content library"). It has not been tried
-with an app that has section access on a real server.
+stand-in server. The wording of the output on this page is from those runs; the app id and
+"published" are made up for the example. How Qlik Sense says that an app uses section access was
+read on client-managed Qlik Sense May 2026 and November 2026, not on Qlik Sense Cloud. Dry runs on
+both of those versions named the right apps, and gave `Access denied` for an account that isn't in
+the section access table. Who can open an app with section access, and who can read a content
+library, is from Qlik's help: "Managing data security with Section Access" and "Security rules
+included in Qlik Sense" (the rules "Content library content" and "Default content library"). No
+thumbnails have been made in an app with section access on a real server.
 -->
 
 ---
@@ -56,11 +66,34 @@ They show what the user in the browser sees:
 
 The API user (`--apiuserdir` and `--apiuserid`) and the owner of the API key (`--apikey`) make no difference to the pictures. Butler Sheet Icons uses them to read and change the app.
 
+## Which of your apps use section access
+
+`create-sheet-thumbnails` tells you. The log says it when the app is opened:
+
+```text
+app 1/2  4d1b26e6-8e0e-47c5-8b9e-4d2a8a2c0e3f
+  "Sales" -- 3 sheet(s), published, uses section access
+```
+
+The summary at the end names all of these apps, and the account whose data their thumbnails show:
+
+```text
+note          1 app(s) with section access got thumbnails made with the data access of ACME\joe, seen by everybody who opens the app: "Sales"
+```
+
+This is information, not an error. The app gets its thumbnails like any other app, and the exit code stays the same.
+
+**To know before any thumbnails are made, do a [dry run](/guide/concepts/dry-run).** It names the same apps and changes nothing.
+
+Butler Sheet Icons asks Qlik Sense, and the answer is about the data that is in the app now. A `Section Access` part in the load script doesn't count if it didn't run at the last reload, for example because a variable switches it off.
+
+Sometimes Qlik Sense doesn't say: old versions can't, and the question can fail. The log then says `section access not known`, and the summary says that the app `may use section access`. Look for a `Section Access` part in the app's load script yourself, also in the files that the script includes.
+
+In the [JSON run report](/guide/advanced/json-run-report), each app has the field `sectionAccess`. It is `true`, `false`, or `null` when it isn't known.
+
 ## What to do about it
 
-Butler Sheet Icons can't tell whether an app uses section access, so it doesn't warn you. An app uses it when its load script has a `Section Access` part, in the script itself or in a file that the script includes.
-
-For each such app, choose one of these:
+For each app that uses section access, choose one of these:
 
 - **Use an account that sees only what everybody may see.** Ask the app's developer to give the account a row of its own in the section access table. Fields that are hidden from some users (`OMIT`) must be hidden from this account too. The value in the row has to exist in the data: when it matches nothing, Qlik Sense doesn't open the app for an account with `USER` access.
 - **Exclude the sheets with restricted data**, with `--exclude-sheet-tag`, `--exclude-sheet-title`, `--exclude-sheet-number` or `--exclude-sheet-status`. See [Sheet Exclusion](/guide/concepts/sheet-exclusion).
