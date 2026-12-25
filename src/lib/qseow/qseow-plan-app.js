@@ -4,6 +4,7 @@ import { determineSheetExcludeStatus } from './determine-sheet-exclude-status.js
 import { determineSheetBlurStatus } from './determine-sheet-blur-status.js';
 import { readQseowAppContext } from './qseow-tagged-sheets.js';
 import { withEngineSession } from '../util/engine-session.js';
+import { readSectionAccess } from '../util/section-access.js';
 import {
     getSheetList,
     sortSheetsByRank,
@@ -64,13 +65,14 @@ export const qseowPlanApp = async (appId, options, report) => {
             connectionLabel: `server ${options.host}`,
             sessionLogLevel: 'info',
         },
-        async (global) => {
+        async (global, engineVersion) => {
             const app = await global.openDoc(appId, '', '', '', false);
             logger.verbose(`Opened app ${appId}`);
             logger.verbose(`App name: "${appMetadata[0].name}"`);
             logger.verbose(`App is published: ${appMetadata[0].published}`);
 
             const sheets = await getSheetList(app, SHEET_LIST_FIELDS_WITH_SHOW_CONDITION);
+            const sectionAccess = await readSectionAccess(app, engineVersion);
 
             // Same fold as the real processor: one countable line, the
             // individual facts at verbose.
@@ -79,6 +81,7 @@ export const qseowPlanApp = async (appId, options, report) => {
                     name: appMetadata[0].name,
                     sheetCount: sheets.length,
                     published: appMetadata[0].published,
+                    sectionAccess,
                 })
             );
 
@@ -86,6 +89,7 @@ export const qseowPlanApp = async (appId, options, report) => {
                 id: appId,
                 name: appMetadata[0].name,
                 sheetCount: sheets.length,
+                sectionAccess,
             });
             recordUnmatchedSheetSelectors(appEntry, sheets, options);
 

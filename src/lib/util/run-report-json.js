@@ -365,6 +365,8 @@ const appSummaryDocument = (entry, run) => ({
     name: entry.name ?? null,
     outcome: appOutcome(entry, run),
     sheetCount: entry.sheetCount ?? null,
+    // Null when it is not known (issue #1105), which is not the same as false.
+    sectionAccess: entry.sectionAccess ?? null,
     sheetsUpdated: entry.sheetsUpdated ?? null,
     durationMs: entry.durationMs ?? null,
 });
@@ -693,6 +695,7 @@ export const emitAppOpen = (entry) => {
         appId: entry.id,
         name: entry.name ?? null,
         sheetCount: entry.sheetCount ?? null,
+        sectionAccess: entry.sectionAccess ?? null,
     }));
 };
 

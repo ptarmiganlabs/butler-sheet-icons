@@ -18,6 +18,7 @@ import {
 } from '../util/sheet-list.js';
 import { markSheetFailure } from '../util/run-outcome.js';
 import { withEngineSession } from '../util/engine-session.js';
+import { readSectionAccess } from '../util/section-access.js';
 import { assertNoSenseErrorDialog } from '../util/sense-error-dialog.js';
 import { createAppImageDir } from '../util/image-dir.js';
 import { activeLiveView } from '../util/run-live.js';
@@ -127,7 +128,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                 // info - demoting it would drop a line operators see on every run.
                 sessionLogLevel: 'info',
             },
-            async (global) => {
+            async (global, engineVersion) => {
                 const app = await global.openDoc(appId, '', '', '', false);
                 logger.verbose(`Opened app ${appId}`);
                 logger.verbose(`App name: "${appMetadata[0].name}"`);
@@ -135,6 +136,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
 
                 // Get list of app sheets
                 const sheets = await getSheetList(app, SHEET_LIST_FIELDS_WITH_SHOW_CONDITION);
+                const sectionAccess = await readSectionAccess(app, engineVersion);
 
                 // One line where four used to be: the name, count and publish
                 // state under the `app i/n` line the app loop printed. The
@@ -144,6 +146,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                         name: appMetadata[0].name,
                         sheetCount: sheets.length,
                         published: appMetadata[0].published,
+                        sectionAccess,
                     })
                 );
 
@@ -152,6 +155,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                         id: appId,
                         name: appMetadata[0].name,
                         sheetCount: sheets.length,
+                        sectionAccess,
                     });
                     recordUnmatchedSheetSelectors(appEntry, sheets, options);
                 }

@@ -4,6 +4,7 @@ import { readCloudAppContext } from './cloud-app-context.js';
 import { determineSheetExcludeStatus } from './determine-sheet-exclude-status.js';
 import { determineSheetBlurStatus } from './determine-sheet-blur-status.js';
 import { withEngineSession } from '../util/engine-session.js';
+import { readSectionAccess } from '../util/section-access.js';
 import {
     getSheetList,
     sortSheetsByRank,
@@ -53,13 +54,14 @@ export const cloudPlanApp = async (appId, saasInstance, options, report) => {
             connectionLabel: `Qlik Sense Cloud tenant ${options.tenanturl}`,
             sessionLogLevel: 'info',
         },
-        async (global) => {
+        async (global, engineVersion) => {
             const app = await global.openDoc(appId, '', '', '', false);
             logger.verbose(`Opened app ${appId}`);
             logger.verbose(`App name: "${appMetadata.attributes.name}"`);
             logger.verbose(`App is published: ${appIsPublished}`);
 
             const sheets = await getSheetList(app, SHEET_LIST_FIELDS_WITH_SHOW_CONDITION);
+            const sectionAccess = await readSectionAccess(app, engineVersion);
 
             // Same fold as the real processor: one countable line, the
             // individual facts at verbose.
@@ -68,6 +70,7 @@ export const cloudPlanApp = async (appId, saasInstance, options, report) => {
                     name: appMetadata.attributes.name,
                     sheetCount: sheets.length,
                     published: appIsPublished,
+                    sectionAccess,
                 })
             );
 
@@ -75,6 +78,7 @@ export const cloudPlanApp = async (appId, saasInstance, options, report) => {
                 id: appId,
                 name: appMetadata.attributes.name,
                 sheetCount: sheets.length,
+                sectionAccess,
             });
             recordUnmatchedSheetSelectors(appEntry, sheets, options);
 

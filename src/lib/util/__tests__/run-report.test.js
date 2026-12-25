@@ -218,6 +218,58 @@ describe('renderDryRunReport', () => {
         );
     });
 
+    describe('apps that use section access (issue #1105)', () => {
+        /**
+         * The dry-run report over one app with this answer, as lines.
+         *
+         * @param {boolean|null} [sectionAccess] - Whether the app uses section access.
+         *
+         * @returns {string[]} The lines.
+         */
+        const linesFor = (sectionAccess) => {
+            const report = createRunReport({
+                command: 'qseow create-sheet-thumbnails',
+                dryRun: true,
+            });
+            recordSelection(report, { namedAppIds: ['app-1'], selectorAppIds: [], selector: null });
+            const app = addAppToReport(report, {
+                id: 'app-1',
+                name: 'Sales',
+                sheetCount: 1,
+                sectionAccess,
+            });
+            recordSheetDecision(app, { n: 1, title: 'Overview', action: 'update' });
+
+            const log = fakeLogger();
+            renderDryRunReport(report, log);
+
+            return log.lines;
+        };
+
+        test('said under the sheet count, and again just above the invitation to apply', () => {
+            const lines = linesFor(true);
+
+            expect(lines[lines.indexOf('  1 sheets') + 1]).toBe('  uses section access');
+            expect(lines.slice(-2)).toEqual([
+                'Note: 1 app(s) with section access would get thumbnails made with the data access of the account that the browser is signed in as, seen by everybody who opens the app: "Sales".',
+                'Nothing was changed. Re-run without --dry-run to apply.',
+            ]);
+        });
+
+        test('not known is said as such, in both places', () => {
+            const lines = linesFor(null);
+
+            expect(lines[lines.indexOf('  1 sheets') + 1]).toBe('  section access not known');
+            expect(lines.at(-2)).toBe(
+                'Note: 1 app(s) may use section access, but Qlik Sense did not say: "Sales".'
+            );
+        });
+
+        test.each([false, undefined])('nothing when the answer is %s', (sectionAccess) => {
+            expect(linesFor(sectionAccess).join('\n')).not.toMatch(/section access|Note:/);
+        });
+    });
+
     test('output is plain ASCII so it survives any console', () => {
         const log = fakeLogger();
         renderDryRunReport(sampleReport(), log);

@@ -18,6 +18,7 @@ import {
     notRestoredOwnerLine,
     notReturnedLine,
     unmatchedSheetLines,
+    sectionAccessLines,
 } from './run-report-render.js';
 
 /**
@@ -884,6 +885,13 @@ export const renderBoardVerdict = (report, ctx) => {
     // than the operator expects (issue #1280). Yellow, as something to look at: the run did not fail.
     for (const line of unmatchedSheetLines(report)) {
         const text = palette.yellow(`NO MATCH: ${line}`);
+        lines.push(`    ${text}`);
+    }
+
+    // Who can see which data is the operator's decision, so it is said where they look (issue
+    // #1105). Yellow like the line above, and for the same reason: nothing failed.
+    for (const line of sectionAccessLines(report)) {
+        const text = palette.yellow(`note: ${line}`);
         lines.push(`    ${text}`);
     }
 

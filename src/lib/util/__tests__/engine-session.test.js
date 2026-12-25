@@ -63,6 +63,15 @@ describe('withEngineSession', () => {
         expect(seen).toEqual([global]);
     });
 
+    test('hands the callback the engine version too (issue #1105)', async () => {
+        wireSession();
+        const callback = jest.fn();
+
+        await withEngineSession({}, CTX, callback);
+
+        expect(callback).toHaveBeenCalledWith(expect.anything(), '12.34.5');
+    });
+
     test('returns whatever the callback resolves to', async () => {
         wireSession();
 

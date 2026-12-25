@@ -47,8 +47,8 @@ import { isJsonRun } from './run-report-json.js';
  *     Each module's `Opened app …` line follows the same rule, so the two lines in a module
  *     always agree. The removal commands used to mix them - session at `verbose`, `Opened app`
  *     at `info` - which is what made the split look accidental.
- * @param {Function} fn - Async callback receiving the enigma `global` object. Its resolved value
- *     is returned.
+ * @param {Function} fn - Async callback receiving the enigma `global` object, and the engine's
+ *     version, e.g. `12.2941.5`. Its resolved value is returned.
  *
  * @returns {Promise<unknown>} Whatever `fn` resolves to.
  *
@@ -117,7 +117,7 @@ export const withEngineSession = async (configEnigma, ctx, fn) => {
             `Created session to ${connectionLabel}, engine version is ${engineVersion.qComponentVersion}`
         );
 
-        result = await fn(global);
+        result = await fn(global, engineVersion.qComponentVersion);
     } catch (err) {
         // Recorded rather than rethrown here, so the close below runs exactly once on every
         // path. A `finally` would do the same, but throwing the close error out of a `finally`
