@@ -49,7 +49,7 @@
     "dependencies": {
         "@inquirer/prompts": "^8.8.0",
         "@puppeteer/browsers": "^3.2.7",
-        "axios": "^1.21.1",
+        "axios": "^1.22.0",
         "cli-progress": "^3.12.0",
         "commander": "^15.1.0",
         "dotenv": "^18.0.10",
