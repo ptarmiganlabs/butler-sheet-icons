@@ -138,41 +138,25 @@ jobs:
           path: ${{ matrix.artifact_insider }}
           retention-days: 7
 
-  # macOS is a job of its own so that it alone runs in the release-signing environment, which
-  # admits main alone. It is the only insiders build that is signed, and notarised, so it is the only
-  # one that needs the Apple secrets; the Windows and Linux legs have no reason to be in the
-  # environment. Why the environment matters: see release-macos-arm64 in ci.yaml. butler-sos builds
-  # its macOS insiders the same way.
-  #
-  # A workflow_dispatch from any other branch is refused at this job, because the environment admits
-  # only main; the Windows and Linux legs still run.
+  # macOS is a job of its own because its binary is signed, which the Windows and Linux ones are not.
+  # This job builds it, runs npm code and holds no credential. insiders-sign-macos does the rest with
+  # the workflow a release uses, so a merge that breaks signing shows here first.
   insiders-build-macos:
     permissions:
       contents: read
-    # The 20 minutes of the matrix above, plus room for notarisation, which waits on Apple and
-    # usually takes a few minutes but has no upper bound of its own.
-    timeout-minutes: 30
+    timeout-minutes: 20
     # GitHub-hosted, for the reason on the matrix above. Pinned rather than macos-latest because the
     # binary must be arm64: macOS binaries are arm64 only.
     runs-on: macos-15
-    environment: release-signing
+    outputs:
+      sha256: ${{ steps.build.outputs.sha256 }}
+      version: ${{ steps.build.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
-
-      # As in release-macos-arm64 in ci.yaml: before any dependency runs, so that the signing step
-      # can refuse a kit that npm ci's install scripts rewrote.
-      - name: Record the signing kit before any dependency runs
-        id: kit
-        run: |
-          digest=$(/usr/bin/shasum -a 256 scripts/sign-macos.sh scripts/lib/macos-signing-keychain.sh \
-                       release-config/butler-sheet-icons.entitlements release-config/apple-ca/*.cer \
-                   | /usr/bin/shasum -a 256 | /usr/bin/cut -d ' ' -f 1)
-          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
-          echo "signing kit: $digest"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -197,66 +181,44 @@ jobs:
       - name: Run unit tests
         run: npm run test:unit
 
-      # No secret here: the build runs npm dependencies. Nor the organisation token it used to be
-      # given, which nothing in the build reads.
-      - name: Build the macOS binary
+      # The script puts the commit in package.json's version, and so in what the binary reports. The
+      # job that tests the signed binary has to be told: it starts from a checkout of its own. The
+      # digest is how the signing job knows that the binary it gets is this one.
+      - name: Build the macOS binary, not yet signed
+        id: build
+        shell: bash
         env:
           DIST_FILE_NAME: butler-sheet-icons
-        run: bash ./scripts/insider-build-mac.sh
-
-      # The one step that holds the Apple secrets, run the way release-macos-arm64 in ci.yaml runs
-      # its own, which says why: privileged bash, every inherited variable dropped but the ones it
-      # names, the system PATH, and the signing kit checked against the digest recorded before npm
-      # ci. Change the three signing steps together.
-      - name: Sign with the Developer ID and notarize
-        shell: /bin/bash --noprofile --norc -p -e -o pipefail {0}
-        env:
-          ZIP: ./butler-sheet-icons--macos-arm64--${{ github.sha }}.zip
-          KIT_SHA256: ${{ steps.kit.outputs.sha256 }}
-          SIGNING_TEMP: ${{ runner.temp }}
-          MACOS_CERTIFICATE: ${{ secrets.PROD_MACOS_CERTIFICATE_BASE64_CODESIGN }}
-          MACOS_CERTIFICATE_PWD: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_PWD }}
-          MACOS_CERTIFICATE_NAME: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_NAME }}
-          PROD_MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_APPLE_ID }}
-          PROD_MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_TEAM_ID }}
-          PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
         run: |
-          IFS=$' \t\n'
-          keep=" ZIP KIT_SHA256 SIGNING_TEMP MACOS_CERTIFICATE MACOS_CERTIFICATE_PWD MACOS_CERTIFICATE_NAME PROD_MACOS_NOTARIZATION_APPLE_ID PROD_MACOS_NOTARIZATION_TEAM_ID PROD_MACOS_NOTARIZATION_PWD "
-          for name in $(compgen -e); do
-            case "$keep" in *" $name "*) ;; *) unset "$name" 2>/dev/null || true ;; esac
-          done
-          for name in $(compgen -e); do
-            case "$keep" in *" $name "*) ;; *) echo "::error::$name could not be cleared from the environment. Refusing to sign."; exit 1 ;; esac
-          done
-          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-          export RUNNER_TEMP="$SIGNING_TEMP" TMPDIR="$SIGNING_TEMP"
-          USER=$(id -un); LOGNAME="$USER"; export USER LOGNAME
-          HOME=$(dscl . -read "/Users/$USER" NFSHomeDirectory | awk '{print $2}'); export HOME
+          bash ./scripts/insider-build-mac.sh
+          sha256=$(shasum -a 256 butler-sheet-icons | cut -d ' ' -f 1)
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
-          actual=$(shasum -a 256 scripts/sign-macos.sh scripts/lib/macos-signing-keychain.sh \
-                       release-config/butler-sheet-icons.entitlements release-config/apple-ca/*.cer \
-                   | shasum -a 256 | cut -d ' ' -f 1)
-          if [ "$actual" != "$KIT_SHA256" ]; then
-            echo "::error::The signing kit changed after the checkout ($KIT_SHA256 then, $actual now). Refusing to sign."
-            exit 1
-          fi
-
-          exec /bin/bash --noprofile --norc -p ./scripts/sign-macos.sh ./butler-sheet-icons "$ZIP"
-
-      # The signed binary, run beside the source before it is uploaded, so that a hardened runtime
-      # or an entitlement that stops it starting fails here rather than in somebody's download. It
-      # runs the binary, which carries dependency code, and holds no secret: those are on the
-      # signing step alone.
-      - name: Test the signed binary
-        run: npm run test:binary
-        env:
-          BSI_BINARY: butler-sheet-icons
-          REQUIRE_BINARY: '1'
-
-      - name: Upload insider build artifacts to GitHub
+      # What sign-macos.yaml takes. What a tester downloads is the zip it makes.
+      - name: Upload the unsigned binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: butler-sheet-icons--macos-arm64--${{ github.sha }}.zip
-          path: butler-sheet-icons--macos-arm64--${{ github.sha }}.zip
+          name: macos-arm64-unsigned
+          path: butler-sheet-icons
           retention-days: 7
+          if-no-files-found: error
+
+  # A workflow_dispatch from any other branch is refused at the signing job, because the
+  # release-signing environment admits main alone; everything above still runs.
+  insiders-sign-macos:
+    needs: insiders-build-macos
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sign-macos.yaml # zizmor: ignore[self-repository]
+    secrets:
+      PROD_MACOS_CERTIFICATE_BASE64_CODESIGN: ${{ secrets.PROD_MACOS_CERTIFICATE_BASE64_CODESIGN }}
+      PROD_MACOS_CERTIFICATE_CODESIGN_PWD: ${{ secrets.PROD_MACOS_CERTIFICATE_CODESIGN_PWD }}
+      PROD_MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_APPLE_ID }}
+      PROD_MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_TEAM_ID }}
+      PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
+    with:
+      sha256: ${{ needs.insiders-build-macos.outputs.sha256 }}
+      zip: butler-sheet-icons--macos-arm64--${{ github.sha }}.zip
+      version: ${{ needs.insiders-build-macos.outputs.version }}
+      retention-days: 7

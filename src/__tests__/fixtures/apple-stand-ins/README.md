@@ -23,5 +23,5 @@ nothing else:
 - **`plutil -extract`** reads a key from a flat JSON object.
 - **`sleep`** returns at once, so that codesign's retries cost the tests nothing.
 
-No real keychain, signature or notarization is involved. Apple's side is the signing canary's to
-show (`.github/workflows/macos-signing-canary.yaml`).
+No real keychain, signature or notarization is involved. Apple's side shows only where the kit signs
+for real, in a variant build.

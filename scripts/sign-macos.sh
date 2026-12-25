@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 #
 # Signs a built macOS binary with the Developer ID and has Apple notarize it, leaving the zip that
-# was notarized for the workflow to upload.
+# was notarized. A variant build signs with it. This repository's own workflows do not: they sign in
+# sign-macos.yaml, in a job that takes nothing from the repository, this script included.
 #
-#   bash scripts/release-macos.sh     # or scripts/insider-build-mac.sh: builds, and holds no secret
+#   bash scripts/release-macos.sh     # builds, and holds no secret
 #   bash scripts/sign-macos.sh ./butler-sheet-icons ./butler-sheet-icons-v1.2.3-macos-arm64.zip
 #
 # Building and signing are two scripts, run as two steps, because they need different things. The
 # build runs npm dependencies - esbuild, postject, and whatever their install scripts left behind.
 # This script holds the Developer ID certificate and the Apple ID's app-specific password, and runs
-# no dependency at all. Kept apart, no dependency ever runs with either in its environment: each
-# workflow puts the six secrets on the step that runs this script and on no other, and that step
-# drops everything else it inherited before it starts (release-macos-arm64 in ci.yaml says why).
-# For the same reason nothing here runs the binary, which bundles dependency code too. The
-# workflows test the signed binary in a step of its own, with no secret in reach.
+# no dependency at all. Kept apart, no dependency ever runs with either in its environment, as long
+# as whoever calls it gives the six secrets to this script and to nothing else. For the same reason
+# nothing here runs the binary, which bundles dependency code too. Test the signed binary
+# afterwards, with no secret in reach.
 #
 # It is written for a persistent Mac as well as a hosted runner. A self-hosted runner, or a
 # maintainer's own machine, keeps whatever a run leaves behind. So everything this script writes,
@@ -41,8 +41,8 @@ ZIP="${2:?usage: sign-macos.sh <binary> <zip>}"
 
 # Without an identifier, codesign names the code after its file, and "butler-sheet-icons" is not a
 # name anybody owns. The identifier goes into the designated requirement, which is how macOS
-# recognises a later build as the same program, so it is chosen once and kept: release and insider
-# builds are both signed here, with the same one, and src/__tests__/binary.test.js pins it, the
+# recognises a later build as the same program, so it is chosen once and kept: sign-macos.yaml signs
+# release and insider builds with the same one, and src/__tests__/binary.test.js pins it, the
 # designated requirement with the team included. Change them together. Builds up to 5.2.0 were
 # signed without it.
 IDENTIFIER="com.ptarmiganlabs.butler-sheet-icons"

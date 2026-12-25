@@ -13,8 +13,11 @@ set -uo pipefail
 # signing run, beyond its own debris: scripts/lib/macos-signing-keychain.sh drops a stale signing
 # keychain of its own from the search list, and writes everything else back exactly as it found it.
 # A dangling entry or a broken default keychain belongs to whoever left it. Keeping the audit
-# read-only means it can be run on a developer's own Mac without consequences, and means a CI
-# failure here reports a real state rather than one the checker just fixed.
+# read-only means it can be run on a developer's own Mac without consequences, and means a failure
+# here reports a real state rather than one the checker just fixed.
+#
+# Run it by hand, on a Mac that signs with scripts/sign-macos.sh. This repository's own workflows
+# sign on a hosted runner that is thrown away after the job, so there is nothing to audit there.
 #
 # Modes:
 #   (default)       Between builds. No signing keychain may be present at all.

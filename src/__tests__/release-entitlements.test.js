@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// What scripts/sign-macos.sh signs the macOS binary with, beside the hardened runtime, for release
-// and insider builds alike. The binary is a copy of node, and the official node binary is
+// What the macOS binary is signed with, beside the hardened runtime, for release and insider builds
+// alike. sign-macos.yaml signs them, in a job that cannot read this file, and carries a copy that
+// macos-signing-workflow.test.js holds to it. The binary is a copy of node, and the official one is
 // signed with six entitlements. V8 needs two of them, for memory that is writable and executable,
 // which the hardened runtime refuses without them: signed with the runtime and no entitlements,
 // the binary dies at start. The other four are node's needs as a development tool. get-task-allow

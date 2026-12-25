@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Builds the insider binary, ./${DIST_FILE_NAME}, versioned with the commit, and signs it ad hoc so
-# that it runs. Signing it with the Developer ID and notarizing it are scripts/sign-macos.sh's, run
-# as a step of its own, as for a release: this script runs npm dependencies, and reads no secret.
+# that it runs. Signing it with the Developer ID and notarizing it are sign-macos.yaml's, in a job
+# of its own, as for a release: this script runs npm dependencies, and reads no secret.
 # It used to run on the self-hosted build Mac on every push to main, in a live desktop session - see
 # scripts/lib/macos-signing-keychain.sh for why that made the old approach untenable. It now runs on
 # a GitHub-hosted runner (insiders-build-macos in insiders-build.yaml).
@@ -31,8 +31,8 @@ codesign --remove-signature ${DIST_FILE_NAME}
 # Inject the blob
 node scripts/bundle.mjs inject ${DIST_FILE_NAME}
 
-# As in release-macos.sh: arm64 macOS will not execute an unsigned binary, and scripts/sign-macos.sh
-# replaces this ad hoc signature with the Developer ID's.
+# As in release-macos.sh: arm64 macOS will not execute an unsigned binary, and signing it replaces
+# this ad hoc signature with the Developer ID's.
 codesign --sign - --force "${DIST_FILE_NAME}"
 
 # Clean up

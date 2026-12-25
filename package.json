@@ -78,6 +78,7 @@
         "eslint-plugin-prettier": "^5.5.7",
         "globals": "^17.14.0",
         "jest": "^30.5.2",
+        "js-yaml": "^4.3.2",
         "postject": "1.0.0-alpha.6",
         "prettier": "^3.10.1",
         "snyk": "^1.1308.4"

@@ -20,13 +20,14 @@ import { fileURLToPath } from 'node:url';
 // The macOS signing kit - scripts/sign-macos.sh and its keychain library - run where it can be:
 // against stand-ins for Apple's tools, in a copy of the kit beside a stand-in binary.
 //
-// The kit only signs for real in a release, an insiders build or the signing canary, holding the
-// Developer ID. Here it runs under /bin/bash, with security, codesign, ditto, xcrun, plutil and
-// sleep replaced by the scripts in fixtures/apple-stand-ins/, which log what they are asked and do
-// the least the kit needs. So the flow, the paths, the refusals and the teardown are checked on
-// every pull request: under Linux's bash, and under the Mac's own /bin/bash 3.2, which the library
-// is written for. Windows skips them. What the stand-ins cannot show is Apple's side, a real
-// signature and a real notarization, and that is the signing canary's to show.
+// The kit only signs for real in a variant build, holding the Developer ID. This repository's own
+// builds are signed by sign-macos.yaml, which macos-signing-workflow.test.js covers. Here the kit
+// runs under /bin/bash, with security, codesign, ditto, xcrun, plutil and sleep replaced by the
+// scripts in fixtures/apple-stand-ins/, which log what they are asked and do the least the kit
+// needs. So the flow, the paths, the refusals and the teardown are checked on every pull request:
+// under Linux's bash, and under the Mac's own /bin/bash 3.2, which the library is written for.
+// Windows skips them. What the stand-ins cannot show is Apple's side, a real signature and a real
+// notarization.
 //
 // Nothing in the first describe reaches the real security: the stand-ins come first on PATH, and
 // the kit runs only from a copy. The last describe does use the real one, and so runs only on a
@@ -35,10 +36,10 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const STAND_INS = path.join(repoRoot, 'src', '__tests__', 'fixtures', 'apple-stand-ins');
 
-// The shell the workflows' signing steps run the kit with.
+// The shell the kit is run with.
 const BASH = '/bin/bash';
 
-// What a release's zip is called, as the workflow names it.
+// What a release's zip is called.
 const ZIP = 'butler-sheet-icons-v9.9.9-macos-arm64.zip';
 
 const IDENTITY = 'Developer ID Application: Somebody (TEAMID)';
@@ -621,8 +622,8 @@ describeKit("the macOS signing kit, against stand-ins for Apple's tools", () => 
 });
 
 describe('the macOS build scripts', () => {
-    // They run npm dependencies, so the secrets must never reach them: signing is
-    // scripts/sign-macos.sh's, in a step of its own.
+    // They run npm dependencies, so the secrets must never reach them: signing is sign-macos.yaml's,
+    // in a job of its own.
     test.each(['scripts/release-macos.sh', 'scripts/insider-build-mac.sh'])(
         '%s reads no signing secret and touches no keychain',
         (file) => {
