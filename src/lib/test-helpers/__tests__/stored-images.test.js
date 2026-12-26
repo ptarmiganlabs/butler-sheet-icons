@@ -101,6 +101,21 @@ describe('readLibraryImages', () => {
         ]);
     });
 
+    test.each([
+        [undefined, false],
+        ['false', false],
+        ['true', true],
+        [true, true],
+    ])('checks the server certificate only when the run does: %s', async (asked, checked) => {
+        axios.mockResolvedValue({ data: Buffer.from('image') });
+
+        await readLibraryImages({ ...options, rejectUnauthorized: asked }, ['a.png']);
+
+        expect(axios.mock.calls[0][0].httpsAgent.options.rejectUnauthorized).toBe(checked);
+        expect(createQpsSession.mock.calls[0][0].rejectUnauthorized).toBe(checked);
+        expect(deleteQpsSession.mock.calls[0][0].rejectUnauthorized).toBe(checked);
+    });
+
     test('ends the session when an image is not there', async () => {
         axios.mockRejectedValue(new Error('404'));
 

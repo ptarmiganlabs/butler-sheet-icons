@@ -72,6 +72,9 @@ export const readLibraryImages = async (options, names) => {
         prefix: options.prefix,
         certfile: options.certfile,
         certkeyfile: options.certkeyfile,
+        // Off unless the run asks for it, as in the program.
+        rejectUnauthorized:
+            options.rejectUnauthorized === true || options.rejectUnauthorized === 'true',
     };
     const cookieName = await resolveQpsSessionCookieName(options);
     const { status, sessionId } = await createQpsSession({
@@ -85,7 +88,7 @@ export const readLibraryImages = async (options, names) => {
 
     try {
         const base = buildQseowAppUrls(options, '').hubUrl.replace(/\/hub$/, '');
-        const httpsAgent = new https.Agent({ rejectUnauthorized: false });
+        const httpsAgent = new https.Agent({ rejectUnauthorized: target.rejectUnauthorized });
         const images = [];
 
         for (const name of names) {
