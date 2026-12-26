@@ -19,6 +19,10 @@
  * the readable image of every blurred sheet next to the blurred one. Nothing about the sheet gave
  * that away.
  *
+ * A sheet that the run leaves out must be as it was, and so must the image it shows. The image has to
+ * be asked about too: on a client-managed server a new image takes the name of the old one, and then
+ * the sheet looks the same whether it was left out or not.
+ *
  * One thing this cannot see: whether the picture is of the right sheet. For that, somebody has to
  * look at it.
  *
@@ -125,6 +129,30 @@ export const readCloudThumbnails = async (options, appId) => {
 };
 
 /**
+ * Whether a run was told to leave a sheet out, by the sheet's number.
+ *
+ * @param {object} options - The run's options.
+ * @param {number} number - The sheet's number.
+ *
+ * @returns {boolean} True when it was.
+ */
+const isExcluded = (options, number) =>
+    // Asked the same way as the run asks it.
+    options.excludeSheetNumber?.includes(number.toString()) === true;
+
+/**
+ * The sheets that only `--exclude-sheet-number` kept from getting a new thumbnail.
+ *
+ * A suite that excludes sheets has to know that there was one to exclude.
+ *
+ * @param {AppThumbnails} thumbnails - What there is, before the run or after it.
+ *
+ * @returns {Array<object>} The sheets.
+ */
+export const excludedSheets = ({ options, sheets }) =>
+    sheets.filter((sheet, index) => sheet.shouldHaveIcon && isExcluded(options, index + 1));
+
+/**
  * The names a run can have given its picture of a sheet.
  *
  * @param {AppThumbnails} after - What there is after the run.
@@ -183,10 +211,36 @@ const problemWithSheet = (before, after, sheet, number, previousUrl) => {
 };
 
 /**
+ * What a run did to a sheet that it should have left alone.
+ *
+ * @param {AppThumbnails} before - What there was before the run.
+ * @param {AppThumbnails} after - What there is after it.
+ * @param {object} sheet - The sheet, from `after.sheets`.
+ * @param {string} previousUrl - Address of the image the sheet showed before the run.
+ *
+ * @returns {string|null} What it did, or null.
+ */
+const changeToSheet = (before, after, sheet, previousUrl) => {
+    const { iconUrl } = sheet;
+    if (iconUrl !== previousUrl) {
+        return 'its thumbnail was changed';
+    }
+
+    // Empty when the sheet has no thumbnail, and nothing is stored under that name.
+    const name = iconUrl.slice(after.folderUrl.length);
+    if (!after.stored.has(name)) {
+        return before.stored.has(name) ? `${name} was deleted` : null;
+    }
+
+    return after.isNew(name, before, previousUrl) ? `${name} was stored again` : null;
+};
+
+/**
  * Lists the sheets that a run did not leave as it should have.
  *
- * For a run of `create-sheet-thumbnails` that excludes no sheets. Every sheet should have a new
- * thumbnail then, except those that BSI never captures: they should be as they were.
+ * For a run of `create-sheet-thumbnails` that excludes sheets by their number, or none at all. Every
+ * other sheet should have a new thumbnail then, except those that BSI never captures. Those, and the
+ * excluded ones, should be as they were.
  *
  * @param {AppThumbnails} before - What there was before the run.
  * @param {AppThumbnails} after - What there is after it.
@@ -201,7 +255,11 @@ export const findThumbnailProblems = async (before, after) => {
         .map(({ title }) => `Sheet "${title}" is gone from the app`);
 
     // An app like that would pass whatever the run did.
-    if (!after.sheets.some((sheet) => sheet.shouldHaveIcon)) {
+    if (
+        !after.sheets.some(
+            (sheet, index) => sheet.shouldHaveIcon && !isExcluded(after.options, index + 1)
+        )
+    ) {
         problems.push('The app has no sheet that should get a thumbnail');
     }
 
@@ -212,9 +270,12 @@ export const findThumbnailProblems = async (before, after) => {
         const label = `Sheet ${number} "${sheet.title}"`;
         const previousUrl = before.sheets.find(({ id }) => id === sheet.id)?.iconUrl ?? '';
 
-        if (!sheet.shouldHaveIcon) {
-            if (sheet.iconUrl !== previousUrl) {
-                problems.push(`${label} is hidden or empty, but its thumbnail was changed`);
+        if (!sheet.shouldHaveIcon || isExcluded(after.options, number)) {
+            const change = changeToSheet(before, after, sheet, previousUrl);
+            if (change) {
+                problems.push(
+                    `${label} is ${sheet.shouldHaveIcon ? 'excluded' : 'hidden or empty'}, but ${change}`
+                );
             }
             return;
         }

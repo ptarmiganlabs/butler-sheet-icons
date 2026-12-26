@@ -47,7 +47,7 @@ jest.unstable_mockModule('../../qseow/qseow-enigma.js', () => ({
     setupEnigmaConnection: () => ({}),
 }));
 
-const { findThumbnailProblems, readCloudThumbnails, readQseowThumbnails } =
+const { excludedSheets, findThumbnailProblems, readCloudThumbnails, readQseowThumbnails } =
     await import('../applied-thumbnails.js');
 
 const PLATFORMS = {
@@ -83,13 +83,14 @@ describe.each(Object.keys(PLATFORMS))('findThumbnailProblems, %s', (platform) =>
      * Does what a run does, sheet by sheet: takes a picture, stores it, points the sheet at it.
      *
      * @param {object} [wrong] - What goes wrong with sheet 2: a function in place of one step.
+     * @param {string} [excluded] - The number of the sheet that the run leaves out.
      *
      * @returns {void}
      */
-    const run = (wrong = {}) => {
+    const run = (wrong = {}, excluded = options.excludeSheetNumber) => {
         sheets.forEach((sheet, index) => {
             const number = index + 1;
-            if (!sheet.shouldHaveIcon) {
+            if (!sheet.shouldHaveIcon || excluded === String(number)) {
                 return;
             }
 
@@ -277,6 +278,71 @@ describe.each(Object.keys(PLATFORMS))('findThumbnailProblems, %s', (platform) =>
         ]);
     });
 
+    test('has nothing to say about a sheet that is excluded and left as it was', async () => {
+        options.excludeSheetNumber = '3';
+
+        expect(await check()).toEqual([]);
+        run({}, '');
+        expect(await check()).toEqual([]);
+    });
+
+    test('finds a new thumbnail on an excluded sheet, in a first run and in a later one', async () => {
+        options.excludeSheetNumber = '3';
+        const ignoring = () => run({}, '');
+
+        expect(await check(ignoring)).toEqual([
+            'Sheet 3 "Drafts" is excluded, but its thumbnail was changed',
+        ]);
+        // On a client-managed server the new image has the name of the old one.
+        const again = {
+            qseow: `${nameStart}3.png was stored again`,
+            cloud: 'its thumbnail was changed',
+        };
+        expect(await check(ignoring)).toEqual([
+            `Sheet 3 "Drafts" is excluded, but ${again[platform]}`,
+        ]);
+    });
+
+    test('finds an excluded sheet whose image the run deleted', async () => {
+        options.excludeSheetNumber = '3';
+        run({}, '');
+        const cleanUp = () => {
+            run();
+            stored.delete(`${nameStart}3.png`);
+        };
+
+        expect(await check(cleanUp)).toEqual([
+            `Sheet 3 "Drafts" is excluded, but ${nameStart}3.png was deleted`,
+        ]);
+    });
+
+    test('takes no blame for an image that was missing before the run', async () => {
+        options.excludeSheetNumber = '3';
+        run({}, '');
+        stored.delete(`${nameStart}3.png`);
+
+        expect(await check()).toEqual([]);
+    });
+
+    test('finds the wrong sheet left out', async () => {
+        options.excludeSheetNumber = '3';
+
+        expect(await check(() => run({}, '2'))).toEqual([
+            'Sheet 2 "Margins" has no thumbnail',
+            'Sheet 3 "Drafts" is excluded, but its thumbnail was changed',
+        ]);
+    });
+
+    test('names the excluded sheets that would have been captured', async () => {
+        const titles = async (excludeSheetNumber) =>
+            excludedSheets(await read({ ...options, excludeSheetNumber }, APP_ID)).map(
+                ({ title }) => title
+            );
+
+        expect(await titles(['3', '4', '5'])).toEqual(['Drafts']);
+        expect(await titles(undefined)).toEqual([]);
+    });
+
     test('finds a sheet that is gone', async () => {
         const remove = () => {
             run();
@@ -290,5 +356,11 @@ describe.each(Object.keys(PLATFORMS))('findThumbnailProblems, %s', (platform) =>
         sheets = sheets.slice(3);
 
         expect(await check()).toEqual(['The app has no sheet that should get a thumbnail']);
+    });
+
+    test('does not pass an app in which every sheet is excluded', async () => {
+        options.excludeSheetNumber = ['1', '2', '3'];
+
+        expect(await check(() => {})).toEqual(['The app has no sheet that should get a thumbnail']);
     });
 });

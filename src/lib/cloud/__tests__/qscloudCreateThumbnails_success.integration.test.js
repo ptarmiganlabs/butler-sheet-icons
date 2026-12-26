@@ -5,6 +5,7 @@ import { qscloudCreateThumbnails } from '../cloud-create-thumbnails.js';
 import { resolveCloudAppSelection } from '../cloud-app-selection.js';
 import QlikSaas from '../cloud-repo.js';
 import {
+    excludedSheets,
     findThumbnailProblems,
     readCloudThumbnails,
 } from '../../test-helpers/applied-thumbnails.js';
@@ -47,6 +48,9 @@ const options = {
     // suites finds the readable image of its sheet in place, left there by the other one.
     blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '1',
     blurFactor: process.env.BSI_BLUR_FACTOR || '10',
+    // Neither sheet 1, blurred above, nor sheet 2, which the round trip suite needs a readable image
+    // of. The round trip suite excludes no sheet, so every sheet is captured there.
+    excludeSheetNumber: process.env.BSI_EXCLUDE_SHEET_NUMBER || '3',
 };
 
 /**
@@ -82,6 +86,7 @@ test(
                 'BSI_BLUR_SHEET_TAG',
                 'BSI_BLUR_SHEET_NUMBER',
                 'BSI_BLUR_FACTOR',
+                'BSI_EXCLUDE_SHEET_NUMBER',
             ],
         });
 
@@ -106,21 +111,25 @@ test(
         expect(resultExitCode(data)).toBe(0);
 
         let blurredSheets = 0;
+        let sheetsLeftOut = 0;
 
         for (const [appId, thumbnailsBefore] of before) {
-            // Every sheet shows the picture this run took of it, and the blurred one cannot be read
-            // in the app. Only the tenant can answer this: it refuses an upload to a name that is
-            // taken, so a run over an app that already has thumbnails puts the new images beside the
-            // old ones and then switches the sheets over (issue #1217).
+            // Every sheet shows the picture this run took of it, except the excluded one, which is as
+            // it was (issue #909). And the blurred one cannot be read in the app. Only the tenant can
+            // answer this: it refuses an upload to a name that is taken, so a run over an app that
+            // already has thumbnails puts the new images beside the old ones and then switches the
+            // sheets over (issue #1217).
             const thumbnails = await readCloudThumbnails(options, appId);
             expect(await findThumbnailProblems(thumbnailsBefore, thumbnails)).toEqual([]);
             blurredSheets += sheetsBlurredByNumber(
                 thumbnails.sheets,
                 options.blurSheetNumber
             ).length;
+            sheetsLeftOut += excludedSheets(thumbnails).length;
         }
 
         expect(blurredSheets).toBeGreaterThan(0);
+        expect(sheetsLeftOut).toBeGreaterThan(0);
     },
     defaultTestTimeout
 );

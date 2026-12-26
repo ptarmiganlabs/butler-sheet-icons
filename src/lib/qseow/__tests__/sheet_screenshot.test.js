@@ -154,6 +154,50 @@ describe('captureSheetImage', () => {
         });
     });
 
+    describe('the selection bar in part 3 (#1333)', () => {
+        /**
+         * A page as May 2026 lays it out: the menu bar, the selection bar, and then the rest.
+         *
+         * @returns {object} The page stub, already as tall as part 3 needs it.
+         */
+        const createMay2026Page = () => {
+            const page = createPage();
+            const menuBar = {
+                boundingBox: jest.fn().mockResolvedValue({ x: 0, y: 0, width: 1230, height: 48 }),
+            };
+            page.elementHandle.boundingBox.mockResolvedValue({
+                x: 0,
+                y: 89,
+                width: 1230,
+                height: 779,
+            });
+            page.$.mockImplementation(async (selector) =>
+                selector === '#qs-toolbar-container' ? menuBar : page.elementHandle
+            );
+            return page;
+        };
+
+        test('is captured although it is above the element', async () => {
+            const page = createMay2026Page();
+            await capture(page, { includesheetpart: '3' });
+
+            expect(page.elementHandle.screenshot).toHaveBeenCalledWith({
+                path: `${IMG_DIR}/qseow/${APP_ID}/thumbnail-${APP_ID}-1.png`,
+                clip: { x: 0, y: -41, width: 1230, height: 820 },
+            });
+        });
+
+        test.each(['1', '2', '4'])('part %s is its element and nothing more', async (part) => {
+            const page = createMay2026Page();
+            await capture(page, { includesheetpart: part });
+
+            expect(page.$).not.toHaveBeenCalledWith('#qs-toolbar-container');
+            expect(page.elementHandle.screenshot).toHaveBeenCalledWith({
+                path: `${IMG_DIR}/qseow/${APP_ID}/thumbnail-${APP_ID}-1.png`,
+            });
+        });
+    });
+
     describe('return value', () => {
         test('names the file after the app and the sheet position', async () => {
             const page = createPage();

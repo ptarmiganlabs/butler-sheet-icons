@@ -221,6 +221,87 @@ describe('fitSheetPartToThumbnailAspect', () => {
         });
     });
 
+    describe('a sheet part that starts below something else on the page (#1333)', () => {
+        const BELOW = { ...CONTEXT, sheetPart: '3', below: '#menu' };
+
+        /**
+         * Puts a menu bar at the top of a page stub, 48 pixels tall unless told otherwise.
+         *
+         * @param {object} page - Page stub from `createPage`.
+         * @param {object|null} [box] - The menu bar's box, or null when it has none.
+         *
+         * @returns {object} The same page stub.
+         */
+        const withMenu = (page, box = { x: 0, y: 0, width: 1230, height: 48 }) => {
+            page.$.mockImplementation(async (selector) =>
+                selector === '#menu' ? { boundingBox: async () => box } : page.element
+            );
+            return page;
+        };
+
+        test('takes in what is between the two, and is 3:2 as a whole', async () => {
+            // As on May 2026: the menu to 48, the selection bar to 89, the element from there on.
+            const page = withMenu(createPage({ width: 1230, chrome: 89 }));
+
+            const result = await fitSheetPartToThumbnailAspect(page, '#stage', BELOW);
+
+            // 820 for the picture and 48 for the menu.
+            expect(page.viewport().height).toBe(868);
+            expect(result).toMatchObject({
+                element: page.element,
+                box: { x: 0, y: 48, width: 1230, height: 820 },
+                clip: { x: 0, y: -41, width: 1230, height: 820 },
+                resized: true,
+                fits: true,
+            });
+        });
+
+        test('keeps the clip for the next sheet, which already fits', async () => {
+            const page = withMenu(createPage({ width: 1230, chrome: 89, viewportHeight: 868 }));
+
+            const result = await fitSheetPartToThumbnailAspect(page, '#stage', BELOW);
+
+            expect(page.setViewport).not.toHaveBeenCalled();
+            expect(result).toMatchObject({ clip: { x: 0, y: -41, width: 1230, height: 820 } });
+        });
+
+        test.each([
+            ['the element starts right below it', { x: 0, y: 0, width: 1230, height: 89 }],
+            ['it reaches into the element', { x: 0, y: 0, width: 1230, height: 120 }],
+            ['it is not drawn', null],
+        ])('is the element alone when %s', async (_when, box) => {
+            const page = withMenu(createPage({ width: 1230, chrome: 89 }), box);
+
+            const result = await fitSheetPartToThumbnailAspect(page, '#stage', BELOW);
+
+            expect(page.viewport().height).toBe(909);
+            expect(result.box).toMatchObject({ y: 89, height: 820 });
+            expect(result.clip).toBeUndefined();
+        });
+
+        test('is the element alone when there is no such thing on the page', async () => {
+            const page = createPage({ width: 1230, chrome: 89 });
+            page.$.mockImplementation(async (selector) =>
+                selector === '#menu' ? null : page.element
+            );
+
+            const result = await fitSheetPartToThumbnailAspect(page, '#stage', BELOW);
+
+            expect(result).toMatchObject({ box: { y: 89, height: 820 }, fits: true });
+            expect(result.clip).toBeUndefined();
+        });
+
+        test('an element without a size is still reported, not measured further', async () => {
+            const page = withMenu(createPage({ width: 1230, chrome: 89 }));
+            page.element.boundingBox.mockResolvedValue(null);
+
+            const result = await fitSheetPartToThumbnailAspect(page, '#stage', BELOW);
+
+            expect(result).toMatchObject({ box: null, fits: false });
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+        });
+    });
+
     // The fix is selector-generic, so every value --includesheetpart accepts gets it.
     describe.each([
         ['QSEoW', QSEOW_SHEET_PART_SELECTORS],

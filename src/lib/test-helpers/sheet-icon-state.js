@@ -48,6 +48,8 @@ import {
  *     asked, matching the `hasSheetIcon` predicate the removal paths use.
  * @property {boolean} shouldHaveIcon - Whether a run that excludes no sheets gives this one an
  *     icon. It does not for a hidden sheet, nor for one without objects.
+ * @property {boolean} published - Whether the sheet's owner has shared it with others.
+ * @property {boolean} approved - Whether it belongs to the published app itself.
  */
 
 /**
@@ -113,6 +115,8 @@ export const readSheetIconState = async (configEnigma, appId, ctx) =>
                 shouldHaveIcon:
                     sheet.qData?.cells?.length !== 0 &&
                     !(await isHidden(app, sheet.qData?.showCondition)),
+                published: sheet.qMeta?.published === true,
+                approved: sheet.qMeta?.approved === true,
             });
         }
 

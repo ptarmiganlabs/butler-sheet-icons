@@ -20,10 +20,29 @@ export const QSEOW_SHEET_PART_SELECTORS = Object.freeze({
     1: '#grid-wrap',
     // Include the sheet title (no selections or app info)
     2: '#qv-stage-container > div > div.qv-panel-content.flex-row',
-    // Include the sheet title and selection bar (no app info)
+    // Include the sheet title and selection bar (no app info). Newer releases have the selection bar
+    // further up on the page: see QSEOW_SHEET_PART_STARTS_BELOW.
     3: '#qv-stage-container > div',
     // The entire sheet, including sheet title, top menu and status bars
     4: '#qv-page-container',
+});
+
+/**
+ * The sheet parts that start higher up than their element does, and what they start below.
+ *
+ * Qlik Sense used to draw the selection bar inside the element of part 3. On May 2026 the bar is
+ * above that element, in a row that it shares with the buttons for assets, sheets and bookmarks, so
+ * part 3 gave the same picture as part 2 and no run said so (issue #1333). The elements of that row
+ * have generated class names, which leaves nothing to select it by. The menu bar above it does have
+ * an id, so part 3 is everything from there down.
+ *
+ * Where the bar is still inside the element, that element starts right below the menu bar, and this
+ * adds nothing.
+ *
+ * @type {Readonly<Record<string, string>>}
+ */
+export const QSEOW_SHEET_PART_STARTS_BELOW = Object.freeze({
+    3: '#qs-toolbar-container',
 });
 
 /**

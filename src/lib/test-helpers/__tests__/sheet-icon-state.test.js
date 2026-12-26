@@ -14,10 +14,11 @@ const { readSheetIconState } = await import('../sheet-icon-state.js');
  *
  * @param {object} qData - What the engine's sheet list has about the sheet.
  * @param {object} [evaluated] - What the engine makes of the sheet's show condition.
+ * @param {object} [qMeta] - What the engine says about the sheet's status.
  *
  * @returns {Promise<object>} The sheet's state.
  */
-const readSheet = async (qData, evaluated) => {
+const readSheet = async (qData, evaluated, qMeta = {}) => {
     const app = {
         createSessionObject: async ({ qAppObjectListDef }) => ({
             getLayout: async () => ({
@@ -25,7 +26,7 @@ const readSheet = async (qData, evaluated) => {
                     qItems: [
                         {
                             qInfo: { qId: 'a' },
-                            qMeta: { title: 'First' },
+                            qMeta: { title: 'First', ...qMeta },
                             // Only what was asked for, like the engine.
                             qData: Object.fromEntries(
                                 Object.keys(qAppObjectListDef.qData).map((key) => [key, qData[key]])
@@ -60,7 +61,15 @@ describe('readSheetIconState', () => {
             title: 'First',
             iconUrl: '/content/x/thumbnail-1.png',
             shouldHaveIcon: true,
+            published: false,
+            approved: false,
         });
+    });
+
+    test('says whether the sheet is shared with others, and whether it is part of the app', async () => {
+        const status = { published: true, approved: true };
+
+        expect(await readSheet({ cells }, undefined, status)).toMatchObject(status);
     });
 
     test.each([
