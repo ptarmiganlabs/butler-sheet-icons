@@ -1,44 +1,80 @@
-import { describe, test, expect } from '@jest/globals';
-import { sheetTitlesMissingIcon } from '../sheet-icon-state.js';
+import { jest, describe, test, expect } from '@jest/globals';
 
-// The restore assertion of both remove-sheet-icons round-trip suites rests on this helper, and
-// those suites run only against a live server. These cases pin its logic where it is cheap to.
+// Which sheets should have a thumbnail is what the live suites measure a run by, and those suites
+// run only against a live server. These cases pin it where it is cheap to.
 
-const sheet = (id, iconUrl = '') => ({ id, title: `Sheet ${id}`, iconUrl });
+const withEngineSession = jest.fn();
 
-describe('sheetTitlesMissingIcon', () => {
-    test('accepts icons on sheets that had none before', () => {
-        // The case the Cloud suite failed on: 2 of 7 sheets with an icon before, 6 after.
-        const before = [sheet('a', 'u'), sheet('b', 'u'), sheet('c'), sheet('d')];
-        const after = [sheet('a', 'v'), sheet('b', 'v'), sheet('c', 'v'), sheet('d')];
+jest.unstable_mockModule('../../util/engine-session.js', () => ({ withEngineSession }));
 
-        expect(sheetTitlesMissingIcon(before, after)).toEqual([]);
+const { readSheetIconState } = await import('../sheet-icon-state.js');
+
+/**
+ * Reads the state of an app with one sheet.
+ *
+ * @param {object} qData - What the engine's sheet list has about the sheet.
+ * @param {object} [evaluated] - What the engine makes of the sheet's show condition.
+ *
+ * @returns {Promise<object>} The sheet's state.
+ */
+const readSheet = async (qData, evaluated) => {
+    const app = {
+        createSessionObject: async ({ qAppObjectListDef }) => ({
+            getLayout: async () => ({
+                qAppObjectList: {
+                    qItems: [
+                        {
+                            qInfo: { qId: 'a' },
+                            qMeta: { title: 'First' },
+                            // Only what was asked for, like the engine.
+                            qData: Object.fromEntries(
+                                Object.keys(qAppObjectListDef.qData).map((key) => [key, qData[key]])
+                            ),
+                        },
+                    ],
+                },
+            }),
+        }),
+        getObject: async () => ({
+            getProperties: async () => ({
+                thumbnail: { qStaticContentUrlDef: { qUrl: '/content/x/thumbnail-1.png' } },
+            }),
+        }),
+        evaluateEx: jest.fn(async () => evaluated),
+    };
+    withEngineSession.mockImplementation(async (config, ctx, use) =>
+        use({ openDoc: async () => app })
+    );
+
+    const [sheet] = await readSheetIconState({}, 'app-1', {});
+
+    return sheet;
+};
+
+describe('readSheetIconState', () => {
+    const cells = [{ name: 'chart' }];
+
+    test('says what the sheet shows, and that a run gives it a thumbnail', async () => {
+        expect(await readSheet({ cells })).toEqual({
+            id: 'a',
+            title: 'First',
+            iconUrl: '/content/x/thumbnail-1.png',
+            shouldHaveIcon: true,
+        });
     });
 
-    test('names a sheet whose icon did not come back', () => {
-        const before = [sheet('a', 'u'), sheet('b', 'u')];
-        const after = [sheet('a', 'v'), sheet('b')];
-
-        expect(sheetTitlesMissingIcon(before, after)).toEqual(['Sheet b']);
-    });
-
-    test('names a sheet that is gone from the app altogether', () => {
-        const before = [sheet('a', 'u'), sheet('b', 'u')];
-        const after = [sheet('a', 'v')];
-
-        expect(sheetTitlesMissingIcon(before, after)).toEqual(['Sheet b']);
-    });
-
-    test('lists missing sheets in the rank order of the state before', () => {
-        const before = [sheet('z', 'u'), sheet('a', 'u'), sheet('m', 'u')];
-        const after = [sheet('z'), sheet('a'), sheet('m')];
-
-        expect(sheetTitlesMissingIcon(before, after)).toEqual(['Sheet z', 'Sheet a', 'Sheet m']);
-    });
-
-    test('has nothing to report when no sheet had an icon before', () => {
-        expect(sheetTitlesMissingIcon([sheet('a'), sheet('b')], [sheet('a'), sheet('b')])).toEqual(
-            []
-        );
+    test.each([
+        ['has no objects', { cells: [] }, undefined, false],
+        ['is hidden', { cells, showCondition: 'False' }, undefined, false],
+        [
+            'is hidden now',
+            { cells, showCondition: '=1=2' },
+            { qIsNumeric: true, qNumber: 0 },
+            false,
+        ],
+        ['is shown now', { cells, showCondition: '=1=1' }, { qIsNumeric: true, qNumber: -1 }, true],
+        ['has a text for a condition', { cells, showCondition: 'x' }, { qText: '-' }, true],
+    ])('knows whether a run captures a sheet that %s', async (_, qData, evaluated, expected) => {
+        expect((await readSheet(qData, evaluated)).shouldHaveIcon).toBe(expected);
     });
 });

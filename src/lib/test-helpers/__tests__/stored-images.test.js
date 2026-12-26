@@ -1,15 +1,21 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
-// The checks of blurred sheets in both create suites rest on these helpers, and those suites run
-// only against a live server. These cases pin the logic where it is cheap to.
+// The check of what a run left behind rests on these helpers, and the suites that use it run only
+// against a live server. These cases pin the logic where it is cheap to.
 
 const axios = jest.fn();
 const createQpsSession = jest.fn();
 const deleteQpsSession = jest.fn();
+const qrsGetList = jest.fn();
 const realQpsSession = await import('../../qseow/qseow-qps-session.js');
 const realSessionLogin = await import('../../qseow/qseow-session-login.js');
 
 jest.unstable_mockModule('axios', () => ({ default: axios }));
+jest.unstable_mockModule('qrs-interact', () => ({ default: class {} }));
+jest.unstable_mockModule('../../qseow/qseow-qrs.js', () => ({
+    setupQseowQrsConnection: () => ({}),
+}));
+jest.unstable_mockModule('../../qseow/qrs-response.js', () => ({ qrsGetList }));
 jest.unstable_mockModule('../../qseow/qseow-qps-session.js', () => ({
     ...realQpsSession,
     createQpsSession,
@@ -20,7 +26,7 @@ jest.unstable_mockModule('../../qseow/qseow-session-login.js', () => ({
     resolveQpsSessionCookieName: async () => 'X-Qlik-Session-form',
 }));
 
-const { readableCloudImages, readLibraryImages, sheetsBlurredByNumber } =
+const { readLibraryImageDates, readLibraryImages, sheetsBlurredByNumber } =
     await import('../stored-images.js');
 
 describe('sheetsBlurredByNumber', () => {
@@ -44,21 +50,22 @@ describe('sheetsBlurredByNumber', () => {
     });
 });
 
-describe('readableCloudImages', () => {
-    test('finds the readable images of the sheet, whatever number was added', () => {
-        const names = ['thumbnail-1.png', 'thumbnail-1-2.png', 'thumbnail-1-13.png'];
-        expect(readableCloudImages(names, 1)).toEqual(names);
-    });
+describe('readLibraryImageDates', () => {
+    test("asks for the app's images in the library, and lists their dates by name", async () => {
+        qrsGetList.mockResolvedValue([
+            { logicalPath: "/content/Joe's/thumbnail-app-1-1.png", modifiedDate: '2026-01-01' },
+            { logicalPath: "/content/Joe's/thumbnail-app-1-2.png", modifiedDate: '2026-01-02' },
+        ]);
 
-    test('takes neither blurred images nor those of other sheets', () => {
-        const names = [
-            'thumbnail-1-blurred.png',
-            'thumbnail-1-blurred-2.png',
-            'thumbnail-11.png',
-            'thumbnail-2-1.png',
-            'my-thumbnail-1.png',
-        ];
-        expect(readableCloudImages(names, 1)).toEqual([]);
+        expect(await readLibraryImageDates({ contentlibrary: "Joe's" }, 'app-1')).toEqual(
+            new Map([
+                ['thumbnail-app-1-1.png', '2026-01-01'],
+                ['thumbnail-app-1-2.png', '2026-01-02'],
+            ])
+        );
+        expect(decodeURIComponent(qrsGetList.mock.calls[0][1])).toBe(
+            String.raw`staticcontentreference/full?filter=logicalPath so '/content/Joe\'s/thumbnail-app-1-'`
+        );
     });
 });
 

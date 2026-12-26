@@ -1,20 +1,14 @@
 import { test, expect } from '@jest/globals';
 import 'dotenv/config';
-import fs from 'node:fs';
-import path from 'node:path';
 
-import { logger } from '../../../globals.js';
 import { qscloudCreateThumbnails } from '../cloud-create-thumbnails.js';
 import { resolveCloudAppSelection } from '../cloud-app-selection.js';
-import { listExistingCloudThumbnails } from '../cloud-delete-thumbnails.js';
-import { setupEnigmaConnection } from '../cloud-enigma.js';
 import QlikSaas from '../cloud-repo.js';
-import { readSheetIconState } from '../../test-helpers/sheet-icon-state.js';
 import {
-    readableCloudImages,
-    readCloudImage,
-    sheetsBlurredByNumber,
-} from '../../test-helpers/stored-images.js';
+    findThumbnailProblems,
+    readCloudThumbnails,
+} from '../../test-helpers/applied-thumbnails.js';
+import { sheetsBlurredByNumber } from '../../test-helpers/stored-images.js';
 import { browserInstalled } from '../../browser/browser-installed.js';
 import { browserUninstallAll } from '../../browser/browser-uninstall.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
@@ -99,63 +93,34 @@ test(
         const installedBrowsers1 = await browserInstalled(options);
         expect(installedBrowsers1.length).toEqual(0);
 
+        const saasInstance = new QlikSaas({ url: options.tenanturl, token: options.apikey });
+        const { appIds } = await resolveCloudAppSelection(saasInstance, options);
+        const before = new Map();
+        for (const appId of appIds) {
+            before.set(appId, await readCloudThumbnails(options, appId));
+        }
+        expect(before.size).toBeGreaterThan(0);
+
         const data = await qscloudCreateThumbnails(options);
 
         expect(resultExitCode(data)).toBe(0);
 
-        // Every sheet shows an image that exists. Only the tenant can answer this: it refuses an
-        // upload to a name that is taken, so a run over an app that already has thumbnails puts the
-        // new images beside the old ones and then switches the sheets over (issue #1217).
-        const saasInstance = new QlikSaas({ url: options.tenanturl, token: options.apikey });
-        const { appIds } = await resolveCloudAppSelection(saasInstance, options);
-        const logPrefix = 'CLOUD CREATE THUMBNAILS TEST';
-        let sheetsChecked = 0;
-        let blurredSheetsChecked = 0;
+        let blurredSheets = 0;
 
-        for (const appId of new Set(appIds)) {
-            const folder = `/api/v1/apps/${appId}/media/files/thumbnails/`;
-            const images = await listExistingCloudThumbnails(
-                appId,
-                saasInstance,
-                logger,
-                logPrefix
-            );
-            const sheets = await readSheetIconState(setupEnigmaConnection(appId, options), appId, {
-                logPrefix,
-                loglevel: options.loglevel,
-                connectionLabel: `Qlik Sense Cloud tenant ${options.tenanturl}`,
-            });
-            const shown = sheets
-                .filter((sheet) => sheet.iconUrl.startsWith(folder))
-                .map((sheet) => sheet.iconUrl.slice(folder.length));
-
-            const names = images.map((image) => image.name);
-
-            expect(names).toEqual(expect.arrayContaining(shown));
-            sheetsChecked += shown.length;
-
-            // The blurred sheet cannot be read in the app: it shows the blurred image, and the app
-            // has no readable one of it. Until 6.1.0 it had, for everybody who may open the app.
-            for (const sheet of sheetsBlurredByNumber(sheets, options.blurSheetNumber)) {
-                const blurredOnDisk = fs.readFileSync(
-                    path.join(
-                        options.imagedir,
-                        'cloud',
-                        appId,
-                        `thumbnail-${sheet.number}-blurred.png`
-                    )
-                );
-
-                expect(blurredOnDisk.equals(await readCloudImage(options, sheet.iconUrl))).toBe(
-                    true
-                );
-                expect(readableCloudImages(names, sheet.number)).toEqual([]);
-                blurredSheetsChecked += 1;
-            }
+        for (const [appId, thumbnailsBefore] of before) {
+            // Every sheet shows the picture this run took of it, and the blurred one cannot be read
+            // in the app. Only the tenant can answer this: it refuses an upload to a name that is
+            // taken, so a run over an app that already has thumbnails puts the new images beside the
+            // old ones and then switches the sheets over (issue #1217).
+            const thumbnails = await readCloudThumbnails(options, appId);
+            expect(await findThumbnailProblems(thumbnailsBefore, thumbnails)).toEqual([]);
+            blurredSheets += sheetsBlurredByNumber(
+                thumbnails.sheets,
+                options.blurSheetNumber
+            ).length;
         }
 
-        expect(sheetsChecked).toBeGreaterThan(0);
-        expect(blurredSheetsChecked).toBeGreaterThan(0);
+        expect(blurredSheets).toBeGreaterThan(0);
     },
     defaultTestTimeout
 );

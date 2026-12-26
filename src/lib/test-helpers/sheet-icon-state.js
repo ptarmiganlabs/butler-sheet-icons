@@ -33,7 +33,11 @@
  */
 
 import { withEngineSession } from '../util/engine-session.js';
-import { getSheetList, sortSheetsByRank, SHEET_LIST_FIELDS_EXTENDED } from '../util/sheet-list.js';
+import {
+    getSheetList,
+    sortSheetsByRank,
+    SHEET_LIST_FIELDS_WITH_SHOW_CONDITION,
+} from '../util/sheet-list.js';
 
 /**
  * @typedef {object} SheetIconState
@@ -42,7 +46,33 @@ import { getSheetList, sortSheetsByRank, SHEET_LIST_FIELDS_EXTENDED } from '../u
  * @property {string} iconUrl - The sheet's thumbnail URL, or `''` when it carries no icon.
  *     Empty string rather than null/undefined so `Boolean(iconUrl)` is the single question
  *     asked, matching the `hasSheetIcon` predicate the removal paths use.
+ * @property {boolean} shouldHaveIcon - Whether a run that excludes no sheets gives this one an
+ *     icon. It does not for a hidden sheet, nor for one without objects.
  */
+
+/**
+ * Whether an app hides a sheet, going by the sheet's show condition.
+ *
+ * Worked out here a second time, on purpose. A run decides which sheets to leave out with a
+ * function of its own, and that function is among the things the suites test.
+ *
+ * @param {object} app - Open engine app handle.
+ * @param {string} [showCondition] - The condition: an expression, or `false`.
+ *
+ * @returns {Promise<boolean>} True when the sheet is hidden.
+ */
+const isHidden = async (app, showCondition) => {
+    if (!showCondition) {
+        return false;
+    }
+    if (showCondition.toLowerCase() === 'false') {
+        return true;
+    }
+
+    const { qIsNumeric, qNumber } = await app.evaluateEx({ qExpression: showCondition });
+
+    return qIsNumeric === true && qNumber === 0;
+};
 
 /**
  * Opens an app over a fresh engine session and reports what icon each of its sheets carries.
@@ -65,7 +95,7 @@ import { getSheetList, sortSheetsByRank, SHEET_LIST_FIELDS_EXTENDED } from '../u
 export const readSheetIconState = async (configEnigma, appId, ctx) =>
     withEngineSession(configEnigma, ctx, async (global) => {
         const app = await global.openDoc(appId, '', '', '', false);
-        const sheets = await getSheetList(app, SHEET_LIST_FIELDS_EXTENDED);
+        const sheets = await getSheetList(app, SHEET_LIST_FIELDS_WITH_SHOW_CONDITION);
         sortSheetsByRank(sheets);
 
         const state = [];
@@ -80,6 +110,9 @@ export const readSheetIconState = async (configEnigma, appId, ctx) =>
                 id: sheet.qInfo.qId,
                 title: sheet?.qMeta?.title ?? '',
                 iconUrl: properties?.thumbnail?.qStaticContentUrlDef?.qUrl ?? '',
+                shouldHaveIcon:
+                    sheet.qData?.cells?.length !== 0 &&
+                    !(await isHidden(app, sheet.qData?.showCondition)),
             });
         }
 
@@ -115,30 +148,3 @@ export const sheetIdsWithIcon = (state) =>
  */
 export const sheetTitlesWithIcon = (state) =>
     state.filter((sheet) => Boolean(sheet.iconUrl)).map((sheet) => sheet.title);
-
-/**
- * The titles of the sheets that carried an icon in `before` and carry none in `after`, in the
- * rank order of `before`.
- *
- * The restore step of the round-trip suites asks this rather than comparing the two id lists
- * for equality. A create run gives an icon to every sheet it captures, so a sheet that had none
- * before the round trip legitimately has one after it: the app may have started with icons on
- * only some sheets, left that way by an interrupted run, a run with other exclusion options, or
- * a tenant the suite has not run against for a while. On 2026-12-12 the Cloud suite failed on
- * exactly that, with 2 of 7 sheets carrying icons before and 6 after. What the round trip must
- * prove is the other direction: no icon that was removed failed to come back.
- *
- * A sheet that is missing from `after` altogether counts as having lost its icon.
- *
- * @param {SheetIconState[]} before - Result of {@link readSheetIconState} before the removal.
- * @param {SheetIconState[]} after - Result of {@link readSheetIconState} after the restore.
- *
- * @returns {string[]} Sheet titles, empty when every icon came back.
- */
-export const sheetTitlesMissingIcon = (before, after) => {
-    const idsWithIconAfter = new Set(sheetIdsWithIcon(after));
-
-    return before
-        .filter((sheet) => Boolean(sheet.iconUrl) && !idsWithIconAfter.has(sheet.id))
-        .map((sheet) => sheet.title);
-};
