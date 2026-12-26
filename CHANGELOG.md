@@ -1,5 +1,54 @@
 # Changelog
 
+## [6.1.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.0.1...butler-sheet-icons-v6.1.0) (2026-12-25)
+
+
+### Features
+
+* report sheet numbers and titles that match no sheet ([4b47ac7](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4b47ac7f8044efbacc0df1e5ec4925cf353edba7)), closes [#1280](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1280)
+* say in the JSON report who an app has to be given back to ([5334b66](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/5334b6605a9baa5658c231461f9a53a8be665111)), closes [#1277](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1277)
+* say which apps use section access ([6aa0aad](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/6aa0aad0b94c9f75edcedcd48969e9facd59bb56))
+
+
+### Bug Fixes
+
+* count an app stopped during a page load as interrupted, not failed ([59e2d7a](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/59e2d7a124bf48d7925ad0c6c41153c8bc1668a1)), closes [#1304](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/1304)
+* detect a cached browser that lost its executable permission ([8eb6e15](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/8eb6e15eb6a1544614edf2ab4a4bca68c65de5a3)), closes [#931](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/931)
+* hide more kinds of Authorization headers in the log ([4c4c625](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4c4c62537a14dc689462e8222b6b3f94ec46c668))
+* keep cookies from Qlik Sense Cloud out of the debug log ([e903d55](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/e903d55ad007cd314b6fec14ccdcb34b297e4b46))
+* keep long messages from holding up a run ([3cd8b9c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/3cd8b9cbf8437fffa201fed8f263274b24118f49))
+* keep passwords out of the messages that refuse a command line ([e3d61de](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/e3d61def7a38a6ebd7ec0a608c2f74556e3bea33))
+* keep Qlik Sense Cloud thumbnails until the new ones are in place ([de73510](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/de735103abdb0fcc61dff1890ab739485d6ed869))
+* keep the images when an icon cannot be removed on Qlik Sense Cloud ([20148c6](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/20148c66a0cfd6d6d764dba62e279f915b05f574))
+* keep uploaded pictures out of the debug log ([ff01cbd](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ff01cbd7a44d501104e39763feca82c4e1c6bc85))
+* name the right page in the findings about staged browsers ([1091fdd](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/1091fdd35616c6a328e290e7342829e1bcbd42f7))
+* say why a cached browser cannot be started ([4d947d0](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4d947d0c8d269aca3486382a58aba339f7bc0f8a)), closes [#931](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/931)
+* upload only the blurred picture of a blurred sheet ([728a766](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/728a766ebeb02a70022040a0490b2f83b542e927))
+* wait when Qlik Sense Cloud says there were too many requests ([aa40d15](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/aa40d1598db6ff8e48828565457db5115dd4f4fa))
+
+
+### Miscellaneous
+
+* **deps-dev:** update cross-spawn to 7.1.2 ([013edca](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/013edca6ed694d344df1bcab1a2eac48bad9974a))
+* **deps:** bump axios from 1.21.1 to 1.22.0 ([1affeb8](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/1affeb8069237dd959383ba0921d4b11a05bf5a9))
+* **deps:** bump the actions group across 1 directory with 15 updates ([758fb20](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/758fb200ae912711ce57a24b2cca875ff74c6d1d))
+* **deps:** update jimp to 1.7.0 and zod to 4.6.7 ([b46c5f9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b46c5f94bddc7458002edbdd39a7185e8e4d01b6))
+* sign the macOS binary in a job that runs no repository code ([ca51432](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ca514327d82fe55642649cc229238e7a0fe1a89f))
+
+
+### Documentation
+
+* archive the seven drafts published for 6.1.0 ([b13498c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b13498c17e930bc987e6eddbb70376b33bb276a7))
+* archive the two drafts published for 6.0.1 ([d68bd1a](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/d68bd1a403e59b060569a08df7e3efd37a1a5f5e))
+* describe cached browsers that cannot be started ([ce9882d](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/ce9882d067e69f3535e5d5635bf76c67dcd1823d)), closes [#931](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/931)
+* describe how a run tells which apps use section access ([4d9f4b5](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4d9f4b52213c694cce296a766782204158e25565))
+* describe how the JSON report names apps to give back ([fc4d782](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/fc4d7826c45223a0a757e3e3d679404170c2005c))
+* describe the cookies that the debug log no longer shows ([8bfbe64](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/8bfbe642a7a077472a1c98f4e64e5ce396eb32ae))
+* describe the pictures that the debug log no longer shows ([42a7465](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/42a746599022b881dd86574ad34f1cf55d446477))
+* describe what thumbnails show in apps with section access ([3739209](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/3739209f7fc98ef2b490d84097b683fa5a0af50e))
+* describe which pictures of blurred sheets are uploaded ([8387d1c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/8387d1ca8ef49dc7eb7d9c103bebff489ff47b6a))
+* stage the lost executable permission and platform rule pages ([19e7b0b](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/19e7b0b0bd9aac4e6a11b8b868e5ed2bca19f81f)), closes [#931](https://github.com/ptarmiganlabs/butler-sheet-icons/issues/931)
+
 ## [6.0.1](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.0.0...butler-sheet-icons-v6.0.1) (2026-12-18)
 
 
