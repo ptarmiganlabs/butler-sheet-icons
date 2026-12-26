@@ -1,3 +1,18 @@
+<!--
+PUBLISHED 2026-12-26 to the doc site, with 6.1.0: ptarmiganlabs/butler-sheet-icons-docs#160 (into
+`next`, 2026-12-25) and ptarmiganlabs/butler-sheet-icons-docs#161 (`next` into `main`).
+
+Where it went:
+- guide/concepts/sheet-blurring.md - the section "What is uploaded to Qlik Sense", a warning at the
+  top of the page, and the changed bullet about blurred copies.
+- guide/configuration/qlik-sense-cloud.md - how thumbnails are replaced, and the warnings about old
+  images.
+- guide/concepts/run-card.md, guide/concepts/how-it-works.md, guide/advanced/ci-cd.md and
+  reference/qseow.md - the smaller changes.
+
+The release text of 6.1.0 begins with a note for people who blur sheets, as asked for below.
+-->
+
 # Only the blurred picture of a blurred sheet is uploaded
 
 **Status:** pending publication
@@ -46,10 +61,10 @@ Upgrade, and run Butler Sheet Icons once more with the same options as before. T
 
 Butler Sheet Icons uploads one picture for each sheet, the one that the sheet is going to show:
 
-| The sheet is | Uploaded | Stays on the computer that runs BSI |
-| --- | --- | --- |
-| blurred | the blurred picture | both pictures |
-| not blurred | the regular picture | both pictures |
+| The sheet is | Uploaded            | Stays on the computer that runs BSI |
+| ------------ | ------------------- | ----------------------------------- |
+| blurred      | the blurred picture | both pictures                       |
+| not blurred  | the regular picture | both pictures                       |
 
 Who could open the readable pictures depends on where they are stored:
 
@@ -64,10 +79,10 @@ Otherwise, run `create-sheet-thumbnails` again for the same apps, **with the sam
 
 - **Client-managed Qlik Sense:** the blurred picture is stored over the readable one, under the same file name. So a blurred sheet has two files in the content library, and both are blurred:
 
-  ```text
-  thumbnail-<app id>-3.png
-  thumbnail-<app id>-3-blurred.png
-  ```
+    ```text
+    thumbnail-<app id>-3.png
+    thumbnail-<app id>-3-blurred.png
+    ```
 
 - **Qlik Sense Cloud:** the readable picture is deleted from the app's media library.
 
