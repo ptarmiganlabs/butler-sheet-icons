@@ -1,7 +1,7 @@
 import { Jimp } from 'jimp';
 
 import { sleep } from '../../globals.js';
-import { QSEOW_SHEET_PART_SELECTORS } from './sheet-parts.js';
+import { QSEOW_SHEET_PART_SELECTORS, QSEOW_SHEET_PART_STARTS_BELOW } from './sheet-parts.js';
 import { sheetWasStillLoading, stillLoadingWarning } from '../util/sheet-loading.js';
 import { fitSheetPartToThumbnailAspect } from '../util/thumbnail-aspect-fit.js';
 import { keepEvidenceOfFailure } from '../util/sheet-failure-evidence.js';
@@ -82,11 +82,16 @@ export async function captureSheetImage(
         // bring the captured element to 3:2 by resizing the browser. Done at most once per page;
         // later sheets of the app keep the new size. Capture the element it returns, because the
         // new layout can replace the one found before it.
-        const { element: sheetMainPart } = await fitSheetPartToThumbnailAspect(page, selector, {
-            logger,
-            logPrefix: 'QSEOW APP',
-            sheetPart: options.includesheetpart,
-        });
+        const { element: sheetMainPart, clip } = await fitSheetPartToThumbnailAspect(
+            page,
+            selector,
+            {
+                logger,
+                logPrefix: 'QSEOW APP',
+                sheetPart: options.includesheetpart,
+                below: QSEOW_SHEET_PART_STARTS_BELOW[options.includesheetpart],
+            }
+        );
 
         // Checked before the shutter rather than after: the two are
         // milliseconds apart, and of the two ways to be wrong, a
@@ -100,6 +105,7 @@ export async function captureSheetImage(
 
         await sheetMainPart.screenshot({
             path: fileName,
+            ...(clip && { clip }),
         });
 
         // And once more after the shutter: a dialog that arrived while the browser was being resized is
