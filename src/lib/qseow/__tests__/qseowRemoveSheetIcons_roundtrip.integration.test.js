@@ -99,7 +99,8 @@ const options = {
     browserVersion: process.env.BSI_BROWSER_VERSION || 'recommended',
     blurSheetStatus: process.env.BSI_BLUR_SHEET_STATUS || [],
     blurSheetTag: process.env.BSI_BLUR_SHEET_TAG || '',
-    blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '5',
+    // Another sheet than the create suite blurs: see there.
+    blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '2',
     blurFactor: process.env.BSI_BLUR_FACTOR || '10',
     // Off. Left out, it would count as on. The picture of the app overview after the update costs a
     // second sign-in, and nothing in this suite looks at it. Qlik Sense allows a user five sessions

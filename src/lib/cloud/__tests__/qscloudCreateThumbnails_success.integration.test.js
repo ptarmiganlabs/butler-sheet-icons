@@ -1,5 +1,7 @@
 import { test, expect } from '@jest/globals';
 import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import { logger } from '../../../globals.js';
 import { qscloudCreateThumbnails } from '../cloud-create-thumbnails.js';
@@ -8,6 +10,11 @@ import { listExistingCloudThumbnails } from '../cloud-delete-thumbnails.js';
 import { setupEnigmaConnection } from '../cloud-enigma.js';
 import QlikSaas from '../cloud-repo.js';
 import { readSheetIconState } from '../../test-helpers/sheet-icon-state.js';
+import {
+    readableCloudImages,
+    readCloudImage,
+    sheetsBlurredByNumber,
+} from '../../test-helpers/stored-images.js';
 import { browserInstalled } from '../../browser/browser-installed.js';
 import { browserUninstallAll } from '../../browser/browser-uninstall.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
@@ -42,7 +49,9 @@ const options = {
     browserVersion: process.env.BSI_BROWSER_VERSION || 'recommended',
     blurSheetStatus: process.env.BSI_BLUR_SHEET_STATUS || [],
     blurSheetTag: process.env.BSI_BLUR_SHEET_TAG || '',
-    blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '5',
+    // A sheet that every app has. The round trip suite blurs another one, so that each of the two
+    // suites finds the readable image of its sheet in place, left there by the other one.
+    blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '1',
     blurFactor: process.env.BSI_BLUR_FACTOR || '10',
 };
 
@@ -101,6 +110,7 @@ test(
         const { appIds } = await resolveCloudAppSelection(saasInstance, options);
         const logPrefix = 'CLOUD CREATE THUMBNAILS TEST';
         let sheetsChecked = 0;
+        let blurredSheetsChecked = 0;
 
         for (const appId of new Set(appIds)) {
             const folder = `/api/v1/apps/${appId}/media/files/thumbnails/`;
@@ -119,11 +129,33 @@ test(
                 .filter((sheet) => sheet.iconUrl.startsWith(folder))
                 .map((sheet) => sheet.iconUrl.slice(folder.length));
 
-            expect(images.map((image) => image.name)).toEqual(expect.arrayContaining(shown));
+            const names = images.map((image) => image.name);
+
+            expect(names).toEqual(expect.arrayContaining(shown));
             sheetsChecked += shown.length;
+
+            // The blurred sheet cannot be read in the app: it shows the blurred image, and the app
+            // has no readable one of it. Until 6.1.0 it had, for everybody who may open the app.
+            for (const sheet of sheetsBlurredByNumber(sheets, options.blurSheetNumber)) {
+                const blurredOnDisk = fs.readFileSync(
+                    path.join(
+                        options.imagedir,
+                        'cloud',
+                        appId,
+                        `thumbnail-${sheet.number}-blurred.png`
+                    )
+                );
+
+                expect(blurredOnDisk.equals(await readCloudImage(options, sheet.iconUrl))).toBe(
+                    true
+                );
+                expect(readableCloudImages(names, sheet.number)).toEqual([]);
+                blurredSheetsChecked += 1;
+            }
         }
 
         expect(sheetsChecked).toBeGreaterThan(0);
+        expect(blurredSheetsChecked).toBeGreaterThan(0);
     },
     defaultTestTimeout
 );
