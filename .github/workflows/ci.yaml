@@ -208,6 +208,17 @@ jobs:
       - name: Install dependencies
         run: npm ci --include=dev --include=prod
 
+      # In a step of its own, so that a red run tells a broken test environment, such as an API key
+      # that has expired, from tests that fail (issue #1103). Only here: the other jobs that talk to
+      # the tenant wait for this one.
+      - name: Check Qlik Sense Cloud
+        run: node scripts/check-qscloud.mjs
+        env:
+          BSI_CLOUD_TENANT_URL: ${{ secrets.BSI_CLOUD_TENANT_URL }}
+          BSI_CLOUD_API_KEY: ${{ secrets.BSI_CLOUD_API_KEY }}
+          BSI_CLOUD_APP_ID: ${{ secrets.BSI_CLOUD_APP_ID }}
+          BSI_CLOUD_COLLECTION_ID: ${{ secrets.BSI_CLOUD_COLLECTION_ID }}
+
       - name: Run QS cloud tests
         run: npm run test:integration:cloud
         env:
