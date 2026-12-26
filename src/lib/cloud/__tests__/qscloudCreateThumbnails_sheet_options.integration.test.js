@@ -143,20 +143,25 @@ test(
                 loginPagePrefix: 'loginpage',
             });
 
-            captures = await captureSheetParts(browser, CLOUD_SHEET_PARTS, async (page, part) => {
-                const imgDir = imageDirFor(part);
-                const { fileNameShort } = await takeSheetScreenshot(
-                    page,
-                    appUrl,
-                    imgDir,
-                    appId,
-                    { qInfo: { qId: id }, qMeta: { title } },
-                    index + 1,
-                    { ...options, includesheetpart: part },
-                    logger
-                );
-                return `${imgDir}/cloud/${appId}/${fileNameShort}`;
-            });
+            captures = await captureSheetParts(
+                browser,
+                CLOUD_SHEET_PARTS,
+                pageTimeout,
+                async (page, part) => {
+                    const imgDir = imageDirFor(part);
+                    const { fileNameShort } = await takeSheetScreenshot(
+                        page,
+                        appUrl,
+                        imgDir,
+                        appId,
+                        { qInfo: { qId: id }, qMeta: { title } },
+                        index + 1,
+                        { ...options, includesheetpart: part },
+                        logger
+                    );
+                    return `${imgDir}/cloud/${appId}/${fileNameShort}`;
+                }
+            );
         } finally {
             await closeBrowserQuietly(browser, 'CLOUD APP');
         }

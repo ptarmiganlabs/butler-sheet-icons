@@ -99,6 +99,7 @@ describe('captureSheetParts', () => {
                     setViewport: async (size) => {
                         viewport = size;
                     },
+                    setDefaultTimeout: jest.fn(),
                     close: jest.fn(async () => {}),
                 };
                 pages.push(page);
@@ -111,6 +112,8 @@ describe('captureSheetParts', () => {
         const browser = makeBrowser();
         const capture = async (page, part) => {
             expect(page.viewport()).toEqual({ width: 1230, height: 810, deviceScaleFactor: 1 });
+            // As long as the program waits, and not Puppeteer's 30 seconds.
+            expect(page.setDefaultTimeout).toHaveBeenCalledWith(90000);
             await page.setViewport({ width: 1230, height: 900 + Number(part) });
 
             // The start of a PNG file: 16 bytes that are the same in every one, then its size.
@@ -122,7 +125,7 @@ describe('captureSheetParts', () => {
             return file;
         };
 
-        expect(await captureSheetParts(browser, ['1', '4'], capture)).toEqual([
+        expect(await captureSheetParts(browser, ['1', '4'], 90000, capture)).toEqual([
             {
                 part: '1',
                 viewport: { width: 1230, height: 901 },
@@ -144,7 +147,7 @@ describe('captureSheetParts', () => {
             throw new Error('Waiting for selector failed');
         };
 
-        await expect(captureSheetParts(browser, ['1', '2'], capture)).rejects.toThrow(
+        await expect(captureSheetParts(browser, ['1', '2'], 90000, capture)).rejects.toThrow(
             'Waiting for selector failed'
         );
         expect(browser.pages).toHaveLength(1);

@@ -39,12 +39,14 @@ import {
  *
  * @param {object} browser - The browser.
  * @param {readonly string[]} parts - The values of `--includesheetpart`, from the smallest part up.
+ * @param {number} pageTimeout - How long a page waits for something to appear, in milliseconds. The
+ *     program sets this on its own pages. Without it, Puppeteer gives up after 30 seconds.
  * @param {(page: object, part: string) => Promise<string>} capture - Captures the sheet and says which
  *     file the picture is in.
  *
  * @returns {Promise<CapturedPart[]>} What was captured, in the same order.
  */
-export const captureSheetParts = async (browser, parts, capture) => {
+export const captureSheetParts = async (browser, parts, pageTimeout, capture) => {
     const captures = [];
 
     for (const part of parts) {
@@ -53,6 +55,7 @@ export const captureSheetParts = async (browser, parts, capture) => {
         const page = await browser.newPage();
         try {
             await page.setViewport({ ...CAPTURE_VIEWPORT, deviceScaleFactor: 1 });
+            page.setDefaultTimeout(pageTimeout);
             const image = fs.readFileSync(await capture(page, part));
 
             captures.push({

@@ -148,20 +148,25 @@ test(
                 loginPagePrefix: 'loginpage',
             });
 
-            captures = await captureSheetParts(browser, QSEOW_SHEET_PARTS, async (page, part) => {
-                const { fileName } = await captureSheetImage(
-                    page,
-                    session.appUrl,
-                    imageDirFor(part),
-                    appId,
-                    { qInfo: { qId: id }, qMeta: { title } },
-                    index + 1,
-                    { ...options, includesheetpart: part },
-                    logger,
-                    pageTimeout
-                );
-                return fileName;
-            });
+            captures = await captureSheetParts(
+                browser,
+                QSEOW_SHEET_PARTS,
+                pageTimeout,
+                async (page, part) => {
+                    const { fileName } = await captureSheetImage(
+                        page,
+                        session.appUrl,
+                        imageDirFor(part),
+                        appId,
+                        { qInfo: { qId: id }, qMeta: { title } },
+                        index + 1,
+                        { ...options, includesheetpart: part },
+                        logger,
+                        pageTimeout
+                    );
+                    return fileName;
+                }
+            );
         } finally {
             const { userMenuButton, legacyLogoutButton } = getQseowHubSelectors(
                 options.senseVersion
