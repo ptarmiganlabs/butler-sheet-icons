@@ -218,8 +218,9 @@ const sendRequest = async (
  * away for being one too many.
  *
  * Qlik Cloud takes 100 uploads and deletes a minute from one user, and answers the rest with a 429
- * that says how long to wait. BSI gets there: a sheet can take four of them, two old images to
- * delete and two new ones to upload, at some 0.2 seconds each. That is an app with 25 sheets.
+ * that says how long to wait. BSI gets there: a sheet takes two of them, an old image to delete and
+ * a new one to upload, at some 0.2 seconds each. That is an app with 50 sheets. In the first run
+ * after an upgrade from a version before 6.1.0 it is about 30: those left two images for each sheet.
  *
  * An interrupt ends the wait at once: `sleep` rejects, and so does the request.
  *

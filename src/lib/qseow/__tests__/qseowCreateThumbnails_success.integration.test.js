@@ -1,9 +1,14 @@
 import { test, expect } from '@jest/globals';
 import 'dotenv/config';
 import winston from 'winston';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Writable } from 'node:stream';
 
 import { qseowCreateThumbnails } from '../qseow-create-thumbnails.js';
+import { setupEnigmaConnection } from '../qseow-enigma.js';
+import { readSheetIconState } from '../../test-helpers/sheet-icon-state.js';
+import { readLibraryImages, sheetsBlurredByNumber } from '../../test-helpers/stored-images.js';
 import { assertEnv, getTestTimeout } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
 import { logger } from '../../../globals.js';
@@ -44,7 +49,9 @@ const options = {
     browserVersion: process.env.BSI_BROWSER_VERSION || 'recommended',
     blurSheetStatus: process.env.BSI_BLUR_SHEET_STATUS || [],
     blurSheetTag: process.env.BSI_BLUR_SHEET_TAG || '',
-    blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '5',
+    // A sheet that every app has. The round trip suite blurs another one, so that each of the two
+    // suites finds the readable image of its sheet in place, left there by the other one.
+    blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '1',
     blurFactor: process.env.BSI_BLUR_FACTOR || '10',
 };
 
@@ -112,6 +119,35 @@ test(
 
         expect(resultExitCode(data)).toBe(0);
         expect(capturedErrors.join('\n')).toBe('');
+
+        // The blurred sheet cannot be read in Qlik Sense: it shows the blurred image, and that is
+        // also what the content library has under the name of the readable one. Until 6.1.0 the
+        // readable image was there, for anybody who may read the library.
+        let sheetsChecked = 0;
+
+        for (const appId of new Set(options.appid)) {
+            const sheets = await readSheetIconState(setupEnigmaConnection(appId, options), appId, {
+                logPrefix: 'QSEOW CREATE THUMBNAILS TEST',
+                loglevel: options.loglevel,
+                connectionLabel: `server ${options.host}`,
+            });
+
+            for (const sheet of sheetsBlurredByNumber(sheets, options.blurSheetNumber)) {
+                const readableName = `thumbnail-${appId}-${sheet.number}.png`;
+                const blurredName = `thumbnail-${appId}-${sheet.number}-blurred.png`;
+                const blurredOnDisk = fs.readFileSync(
+                    path.join(options.imagedir, 'qseow', appId, blurredName)
+                );
+
+                expect(sheet.iconUrl).toBe(`/content/${options.contentlibrary}/${blurredName}`);
+
+                const stored = await readLibraryImages(options, [readableName, blurredName]);
+                expect(stored.map((image) => blurredOnDisk.equals(image))).toEqual([true, true]);
+                sheetsChecked += 1;
+            }
+        }
+
+        expect(sheetsChecked).toBeGreaterThan(0);
     },
     defaultTestTimeout
 );
