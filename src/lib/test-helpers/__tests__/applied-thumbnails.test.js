@@ -96,7 +96,15 @@ describe.each(Object.keys(PLATFORMS))('findThumbnailProblems, %s', (platform) =>
             const faulty = number === 2 ? wrong : {};
             const blurred = options.blurSheetNumber.includes(String(number)) ? '-blurred' : '';
             const name = `${nameStart}${number}${blurred}.png`;
-            const save = (image) => fs.writeFileSync(path.join(imageDir, name), image);
+            const save = (image) => {
+                const file = path.join(imageDir, name);
+                fs.writeFileSync(file, image);
+                // A real run takes its pictures seconds after the app was read. Here it can be the
+                // same millisecond, and on Linux and Windows a new file can get an earlier time
+                // than the clock shows.
+                const secondLater = new Date(Date.now() + 1000);
+                fs.utimesSync(file, secondLater, secondLater);
+            };
             const store = (image) => {
                 const storedAs = nameToStore(name);
                 stored.set(storedAs, {
