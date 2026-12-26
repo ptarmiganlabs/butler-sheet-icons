@@ -12,6 +12,12 @@ on:
         description: Build and sign the Windows binary from this commit, and release nothing
         type: boolean
         default: false
+      # What weekly-qscloud-tests.yaml asks for: everything a merge is tested with, and nothing
+      # that can cut a release.
+      tests_only:
+        description: Run the tests on this commit, and release nothing
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -207,6 +213,17 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --include=dev --include=prod
+
+      # In a step of its own, so that a red run tells a broken test environment, such as an API key
+      # that has expired, from tests that fail (issue #1103). Only here: the other jobs that talk to
+      # the tenant wait for this one. weekly-qscloud-tests.yaml goes by the names of these steps.
+      - name: Check Qlik Sense Cloud
+        run: node scripts/check-qscloud.mjs
+        env:
+          BSI_CLOUD_TENANT_URL: ${{ secrets.BSI_CLOUD_TENANT_URL }}
+          BSI_CLOUD_API_KEY: ${{ secrets.BSI_CLOUD_API_KEY }}
+          BSI_CLOUD_APP_ID: ${{ secrets.BSI_CLOUD_APP_ID }}
+          BSI_CLOUD_COLLECTION_ID: ${{ secrets.BSI_CLOUD_COLLECTION_ID }}
 
       - name: Run QS cloud tests
         run: npm run test:integration:cloud
@@ -601,8 +618,9 @@ jobs:
     # feature branch. Skipping it here also skips every release-* job, since they gate on its
     # releases_created output - which is what makes the pipeline safe to dry-run from a branch.
     #
-    # A signing rehearsal must not cut a release either, whichever branch it is dispatched from.
-    if: github.ref == 'refs/heads/main' && !inputs.rehearse_signing
+    # Neither a signing rehearsal nor a run of the tests alone may cut a release, whichever branch
+    # it is dispatched from.
+    if: github.ref == 'refs/heads/main' && !inputs.rehearse_signing && !inputs.tests_only
     runs-on: ubuntu-latest
     permissions:
       contents: write
