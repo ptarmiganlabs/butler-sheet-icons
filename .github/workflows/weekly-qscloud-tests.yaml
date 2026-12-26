@@ -1,0 +1,91 @@
+name: weekly-qscloud-tests
+
+# The live tests against Qlik Sense Cloud, every week, whether or not anything was merged.
+#
+# Qlik Sense Cloud is updated all the time and has no version to go by. A change in its web pages can
+# break Butler Sheet Icons without a commit here, and ci.yaml runs only when there is one: in 2026,
+# main had quiet stretches of 47, 43 and 35 days. This is how such a change is found before a user
+# finds it (issue #1103). Weekly was decided on 2026-12-22.
+#
+# There is no second copy of the tests here. This starts ci.yaml on main, with `tests_only`, waits for
+# it, and says what came of it. So it takes the same place in the queue for the tenant as a merge
+# does, and a merge is tested with exactly what this proves to work.
+#
+# scripts/report-scheduled-run.mjs tells a broken test environment from tests that fail, and keeps one
+# issue open for as long as the weekly run does not pass. This workflow is red then, too.
+#
+# What it can't do is notice that GitHub did not start it. That has happened, for weeks at a time.
+#
+# To try it by hand:
+#   gh workflow run weekly-qscloud-tests.yaml -R ptarmiganlabs/butler-sheet-icons --ref main
+
+on:
+  schedule:
+    # Tuesdays. The tests against client-managed Qlik Sense run on Mondays, from another repository.
+    - cron: '40 2 * * 2'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: weekly-qscloud-tests
+  cancel-in-progress: false
+
+jobs:
+  weekly-qscloud-tests:
+    # Waits and reports. Nothing is built or tested here.
+    runs-on: ubuntu-latest
+    # ci.yaml takes about half an hour. It can have to wait for the tenant while the runs of several
+    # merges go first.
+    timeout-minutes: 200
+    permissions:
+      actions: write # start ci.yaml, and read the run
+      contents: read
+      issues: write # the one issue about it
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # On main always: the tenant's credentials are in an environment that admits no other branch.
+      - name: Start the tests on main
+        id: start
+        run: |
+          set -euo pipefail
+          run_id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yaml/dispatches" \
+            -H 'X-GitHub-Api-Version: 2026-03-10' \
+            -f ref=main -f 'inputs[tests_only]=true' --jq .workflow_run_id)
+          case "$run_id" in
+            '' | *[!0-9]*) echo "::error::GitHub did not say which run it started"; exit 1 ;;
+          esac
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run_id"
+
+      # A question that GitHub does not answer is asked again a minute later. The next step reports,
+      # whatever state the run is in by then.
+      - name: Wait for them
+        timeout-minutes: 185
+        continue-on-error: true
+        env:
+          RUN_ID: ${{ steps.start.outputs.run_id }}
+        run: |
+          until [ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq .status || true)" = completed ]; do
+            sleep 60
+          done
+
+      # The names are those of steps in ci.yaml. src/__tests__/scheduled-run-report.test.js holds the
+      # two together.
+      - name: Report
+        run: node scripts/report-scheduled-run.mjs
+        env:
+          RUN_ID: ${{ steps.start.outputs.run_id }}
+          TESTED: Qlik Sense Cloud
+          CHECK_STEPS: |
+            Check Qlik Sense Cloud
+          TEST_STEPS: |
+            Run QS cloud tests
+            Run QS Cloud commands (arm64 image)
+            Run QS Cloud commands (amd64 image)
+          ASSIGNEE: mountaindude

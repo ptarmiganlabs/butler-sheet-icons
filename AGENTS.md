@@ -129,6 +129,18 @@ The section above is about the browser BSI drives. This one is about the browser
 - **Look at the specific thing that changed** — the sheet, the hub thumbnail, or the content library entry — and report what you actually saw, not what should have happened.
 - **If you have no browser tooling, say so.** Give the user the exact URL and what to look for. Do not describe the change as verified.
 
+## Scheduled live tests
+
+The live tests also run every week with nothing merged, because Qlik Sense can change without a commit here.
+
+- **Qlik Sense Cloud:** `weekly-qscloud-tests.yaml`, on Tuesdays. It starts `ci.yaml` on `main` with `tests_only`, which runs what a merge runs and never gets to release-please. There is no second copy of the tests to keep in step.
+- **Client-managed Qlik Sense:** in another repository, on Mondays, because GitHub's runners do not reach a server.
+- **A red run has to say whose fault it is.** `scripts/check-qscloud.mjs` runs in a step of its own before the tests, and fails when the tenant, the API key or the test app is the problem. `scripts/report-scheduled-run.mjs` goes by the names of the steps: a failed check is a broken test environment, a failed test is not. If the same commit has passed before, it says so, because then the cause is not in the code here.
+- **There is one issue for as long as it lasts.** The first weekly run that does not pass opens it, the next ones comment, and the first that passes closes it.
+- **Renaming a step** that talks to the tenant, or adding a job that does, means changing the lists in `weekly-qscloud-tests.yaml`. `src/__tests__/scheduled-run-report.test.js` fails until they agree.
+- The other repository uses `scripts/report-scheduled-run.mjs` too, pinned to a commit. Keep it free of npm packages.
+- GitHub has left out scheduled runs for weeks at a time, and nothing here notices that. Look before relying on one: `gh run list -R ptarmiganlabs/butler-sheet-icons --workflow weekly-qscloud-tests.yaml`.
+
 ## SEA (Single Executable App)
 
 - SEA config: `build-script/sea-config.json` — bundles `build.cjs` and enigma.js JSON schemas as assets
