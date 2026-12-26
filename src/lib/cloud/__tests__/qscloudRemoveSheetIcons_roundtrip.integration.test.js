@@ -9,9 +9,12 @@ import { resolveCloudAppSelection } from '../cloud-app-selection.js';
 import {
     readSheetIconState,
     sheetIdsWithIcon,
-    sheetTitlesMissingIcon,
     sheetTitlesWithIcon,
 } from '../../test-helpers/sheet-icon-state.js';
+import {
+    findThumbnailProblems,
+    readCloudThumbnails,
+} from '../../test-helpers/applied-thumbnails.js';
 import { assertEnv, getTestTimeout, getCloudTenantHost } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
 import { resultExitCode } from '../../util/run-outcome.js';
@@ -309,29 +312,20 @@ test(
         // ---------------------------------------------------------------------------------
         // Restore, and close the round trip: the icons an administrator removed can be put back.
         // ---------------------------------------------------------------------------------
+        const removed = new Map();
+        for (const appId of appIds) {
+            removed.set(appId, await readCloudThumbnails(options, appId));
+        }
+
         expect(resultExitCode(await qscloudCreateThumbnails(options))).toBe(0);
 
-        const iconsRestored = await readIconState(appIds);
-        const mediaRestored = await readThumbnailMediaCounts(saasInstance, appIds);
-
-        for (const appId of appIds) {
-            // Every sheet that carried an icon carries one again, named by title when one does
-            // not. Not "the same sheets": the arrange step runs only when no sheet has an icon,
-            // so an app that starts with icons on some of its sheets is taken as it is, and the
-            // restore then gives an icon to every sheet it captures. Arranging that case too is
-            // no way round it, because one sheet of the CI app is always excluded (hidden by a
-            // show condition): the app never reaches "every sheet has an icon", and the arrange
-            // would run a full create pass on every run - the cost the comment above warns about.
-            // The URLs are not compared: a sheet's image gets a name that is free in the app, so
-            // the restored one can have another name than the one that was removed.
-            expect(sheetTitlesMissingIcon(iconsBefore[appId], iconsRestored[appId])).toEqual([]);
-
-            // And the media files are back. Not compared to `mediaBefore`: removal deletes every
-            // image in the folder, including ones left by earlier runs, so a restored count is
-            // legitimately lower than the count it replaced.
-            if (sheetIdsWithIcon(iconsBefore[appId]).length > 0) {
-                expect(mediaRestored[appId]).toBeGreaterThan(0);
-            }
+        // Every sheet that a run captures shows its new picture, whether or not it had one before the
+        // removal. The arrange step runs only when no sheet has an icon, so an app that starts with
+        // icons on some of its sheets is taken as it is: on 2026-12-12, 2 of 7 sheets had one before
+        // the round trip and 6 after it.
+        for (const [appId, thumbnailsRemoved] of removed) {
+            const restored = await readCloudThumbnails(options, appId);
+            expect(await findThumbnailProblems(thumbnailsRemoved, restored)).toEqual([]);
         }
     },
     defaultTestTimeout

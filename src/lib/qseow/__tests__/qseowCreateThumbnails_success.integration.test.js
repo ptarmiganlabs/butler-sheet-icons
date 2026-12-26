@@ -1,14 +1,14 @@
 import { test, expect } from '@jest/globals';
 import 'dotenv/config';
 import winston from 'winston';
-import fs from 'node:fs';
-import path from 'node:path';
 import { Writable } from 'node:stream';
 
 import { qseowCreateThumbnails } from '../qseow-create-thumbnails.js';
-import { setupEnigmaConnection } from '../qseow-enigma.js';
-import { readSheetIconState } from '../../test-helpers/sheet-icon-state.js';
-import { readLibraryImages, sheetsBlurredByNumber } from '../../test-helpers/stored-images.js';
+import {
+    findThumbnailProblems,
+    readQseowThumbnails,
+} from '../../test-helpers/applied-thumbnails.js';
+import { sheetsBlurredByNumber } from '../../test-helpers/stored-images.js';
 import { assertEnv, getTestTimeout } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
 import { logger } from '../../../globals.js';
@@ -98,6 +98,11 @@ test(
             ],
         });
 
+        const before = new Map();
+        for (const appId of options.appid) {
+            before.set(appId, await readQseowThumbnails(options, appId));
+        }
+
         const capturedErrors = [];
         const capture = new winston.transports.Stream({
             level: 'error',
@@ -120,34 +125,20 @@ test(
         expect(resultExitCode(data)).toBe(0);
         expect(capturedErrors.join('\n')).toBe('');
 
-        // The blurred sheet cannot be read in Qlik Sense: it shows the blurred image, and that is
-        // also what the content library has under the name of the readable one. Until 6.1.0 the
-        // readable image was there, for anybody who may read the library.
-        let sheetsChecked = 0;
+        let blurredSheets = 0;
 
-        for (const appId of new Set(options.appid)) {
-            const sheets = await readSheetIconState(setupEnigmaConnection(appId, options), appId, {
-                logPrefix: 'QSEOW CREATE THUMBNAILS TEST',
-                loglevel: options.loglevel,
-                connectionLabel: `server ${options.host}`,
-            });
-
-            for (const sheet of sheetsBlurredByNumber(sheets, options.blurSheetNumber)) {
-                const readableName = `thumbnail-${appId}-${sheet.number}.png`;
-                const blurredName = `thumbnail-${appId}-${sheet.number}-blurred.png`;
-                const blurredOnDisk = fs.readFileSync(
-                    path.join(options.imagedir, 'qseow', appId, blurredName)
-                );
-
-                expect(sheet.iconUrl).toBe(`/content/${options.contentlibrary}/${blurredName}`);
-
-                const stored = await readLibraryImages(options, [readableName, blurredName]);
-                expect(stored.map((image) => blurredOnDisk.equals(image))).toEqual([true, true]);
-                sheetsChecked += 1;
-            }
+        for (const [appId, thumbnailsBefore] of before) {
+            // Every sheet shows the picture this run took of it, and the blurred one cannot be read
+            // in the content library.
+            const thumbnails = await readQseowThumbnails(options, appId);
+            expect(await findThumbnailProblems(thumbnailsBefore, thumbnails)).toEqual([]);
+            blurredSheets += sheetsBlurredByNumber(
+                thumbnails.sheets,
+                options.blurSheetNumber
+            ).length;
         }
 
-        expect(sheetsChecked).toBeGreaterThan(0);
+        expect(blurredSheets).toBeGreaterThan(0);
     },
     defaultTestTimeout
 );

@@ -1,10 +1,8 @@
 /**
- * What the live create suites need to see that a blurred sheet cannot be read in Qlik Sense.
+ * Reads the images that are stored for an app's sheets, for the live suites.
  *
- * Which image a sheet shows is only half of it. Until 6.1.0, BSI also stored the readable image of
- * every blurred sheet, next to the blurred one it showed. Nothing about the sheet gave that away:
- * only a look at what is stored does. So the suites compare the stored images with the ones the run
- * left on disk.
+ * Which image a sheet shows is only half of what a run leaves behind. The suites compare the stored
+ * images with the ones the run left on disk: see `applied-thumbnails.js`.
  *
  * Under `test-helpers/` for the reason given in `sheet-icon-state.js`.
  */
@@ -12,9 +10,13 @@
 import https from 'node:https';
 
 import axios from 'axios';
+import qrsInteract from 'qrs-interact';
 
+import { qrsFilterValue, qrsPathWithFilter } from '../qseow/qrs-filter.js';
+import { qrsGetList } from '../qseow/qrs-response.js';
 import { buildQseowAppUrls } from '../qseow/qseow-app-session.js';
 import { createQpsSession, deleteQpsSession } from '../qseow/qseow-qps-session.js';
+import { setupQseowQrsConnection } from '../qseow/qseow-qrs.js';
 import { resolveQpsSessionCookieName } from '../qseow/qseow-session-login.js';
 
 /**
@@ -35,19 +37,30 @@ export const sheetsBlurredByNumber = (state, blurSheetNumber) =>
         .filter((sheet) => sheet.iconUrl && blurSheetNumber.includes(sheet.number.toString()));
 
 /**
- * The names under which a Qlik Sense Cloud app has a readable image of a sheet.
+ * When each of an app's images in a content library was uploaded.
  *
- * `thumbnail-1.png` for sheet 1, or the same with a number added: Qlik Cloud refuses an upload to a
- * name that is taken, so BSI picks another one then.
+ * These dates are the only sign of an upload that can be relied on. An image keeps its name from run
+ * to run, so a sheet is given the address it had, and Qlik Sense then leaves the dates of the sheet
+ * and the app as they were.
  *
- * @param {string[]} names - Names of the images in the app's media library.
- * @param {number} sheetNumber - The sheet's number.
+ * @param {object} options - The run's options: the server, the certificate and the API user.
+ * @param {string} appId - The app whose images to list.
  *
- * @returns {string[]} The names of the readable images. Empty when there is none.
+ * @returns {Promise<Map<string, string>>} The date of every image, by the image's name.
  */
-export const readableCloudImages = (names, sheetNumber) => {
-    const readable = new RegExp(String.raw`^thumbnail-${sheetNumber}(-\d+)?\.png$`);
-    return names.filter((name) => readable.test(name));
+export const readLibraryImageDates = async (options, appId) => {
+    const start = `/content/${options.contentlibrary}/thumbnail-${appId}-`;
+    const files = await qrsGetList(
+        new qrsInteract(setupQseowQrsConnection(options)),
+        qrsPathWithFilter(
+            'staticcontentreference/full',
+            `logicalPath so '${qrsFilterValue(start)}'`
+        )
+    );
+
+    return new Map(
+        files.map(({ logicalPath, modifiedDate }) => [logicalPath.split('/').pop(), modifiedDate])
+    );
 };
 
 /**

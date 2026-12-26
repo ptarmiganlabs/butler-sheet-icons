@@ -11,9 +11,12 @@ import { qrsGetList } from '../qrs-response.js';
 import {
     readSheetIconState,
     sheetIdsWithIcon,
-    sheetTitlesMissingIcon,
     sheetTitlesWithIcon,
 } from '../../test-helpers/sheet-icon-state.js';
+import {
+    findThumbnailProblems,
+    readQseowThumbnails,
+} from '../../test-helpers/applied-thumbnails.js';
 import { assertEnv, getTestTimeout } from '../../util/env-check.js';
 import { collectAppIds } from '../../commands/helpers.js';
 import { resultExitCode } from '../../util/run-outcome.js';
@@ -294,18 +297,21 @@ test(
         // ---------------------------------------------------------------------------------
         // Restore, and close the round trip: the icons an administrator removed can be put back.
         // ---------------------------------------------------------------------------------
+        const removed = new Map();
+        for (const appId of options.appid) {
+            removed.set(appId, await readQseowThumbnails(options, appId));
+        }
+
         expect(resultExitCode(await qseowCreateThumbnails(options))).toBe(0);
 
-        const iconsRestored = await readIconState();
-
-        for (const appId of options.appid) {
-            // Every sheet that carried an icon carries one again, named by title when one does
-            // not. Not "the same sheets": the arrange step runs only when no sheet has an icon,
-            // so an app that starts with icons on some of its sheets is taken as it is, and the
-            // restore then gives an icon to every sheet it captures. The Cloud twin failed on
-            // exactly that. The URLs are not compared: they encode the content library, which the
-            // run's own options decide.
-            expect(sheetTitlesMissingIcon(iconsBefore[appId], iconsRestored[appId])).toEqual([]);
+        // Every sheet that a run captures shows its new picture, whether or not it had one before the
+        // removal: the arrange step runs only when no sheet has an icon, so an app that starts with
+        // icons on some of its sheets is taken as it is. No sheet has an icon at this point, so this
+        // is also where it shows whether a run points the sheets at their images. In the create suite
+        // it cannot show on this platform: the sheets have the same addresses before the run.
+        for (const [appId, thumbnailsRemoved] of removed) {
+            const restored = await readQseowThumbnails(options, appId);
+            expect(await findThumbnailProblems(thumbnailsRemoved, restored)).toEqual([]);
         }
     },
     defaultTestTimeout
