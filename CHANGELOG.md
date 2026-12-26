@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.1.1](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.1.0...butler-sheet-icons-v6.1.1) (2026-12-26)
+
+
+### Documentation
+
+* archive the draft about blurred sheets, published with 6.1.0 ([b9c400f](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b9c400f87fe58902b403db6365ff532f420cf85c))
+
 ## [6.1.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.0.1...butler-sheet-icons-v6.1.0) (2026-12-25)
 
 
