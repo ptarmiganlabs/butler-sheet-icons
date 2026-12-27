@@ -191,6 +191,7 @@ describe('sign-macos.yaml', () => {
         expect(Object.keys(on)).toEqual(['workflow_call']);
         expect(inputs.map(([name, { required, type }]) => [name, required, type])).toEqual([
             ['sha256', true, 'string'],
+            ['notices-sha256', true, 'string'],
             ['zip', true, 'string'],
             ['retention-days', true, 'number'],
             ['ref', false, 'string'],
@@ -199,7 +200,7 @@ describe('sign-macos.yaml', () => {
 
         for (const [, , caller] of CALLERS) {
             expect(Object.keys(job(caller).with)).toEqual(
-                expect.arrayContaining(['sha256', 'zip', 'retention-days'])
+                expect.arrayContaining(['sha256', 'notices-sha256', 'zip', 'retention-days'])
             );
         }
     });
@@ -237,6 +238,8 @@ describe('sign-macos.yaml', () => {
             [
                 ['Download the unsigned binary', 'actions/download-artifact'],
                 ['Verify the binary is the one the build job made', undefined],
+                ['Download the licence texts', 'actions/download-artifact'],
+                ['Verify the licence texts are the ones the build job made', undefined],
                 ['Sign with the Developer ID', undefined],
                 ['Verify the signature', undefined],
                 ['Zip it', undefined],
@@ -323,8 +326,12 @@ describe('sign-macos.yaml', () => {
         expect(job(TEST).permissions).toEqual({ contents: 'read' });
     });
 
-    test('takes the unsigned binary, and hands on the zip it was notarized in', () => {
-        expect(artifacts(SIGN, 'download')).toEqual([['macos-arm64-unsigned', 'to-sign']]);
+    test('takes the unsigned binary and the licence texts, and hands on the zip they are in', () => {
+        // The texts are kept apart from what gets signed.
+        expect(artifacts(SIGN, 'download')).toEqual([
+            ['macos-arm64-unsigned', 'to-sign'],
+            ['macos-arm64-notices', 'notices'],
+        ]);
         expect(artifacts(SIGN, 'upload')).toEqual([['${{ inputs.zip }}', '${{ inputs.zip }}']]);
         expect(artifacts(TEST, 'download')).toEqual([['${{ inputs.zip }}', 'signed']]);
         expect(artifacts(TEST, 'upload')).toEqual([]);
@@ -354,7 +361,14 @@ describe('sign-macos.yaml', () => {
     test.each(CALLERS)('is given what it takes by %s', (build, script, caller) => {
         expect(artifacts(build, 'upload')).toEqual([
             ['macos-arm64-unsigned', 'butler-sheet-icons'],
+            ['macos-arm64-notices', 'build/THIRD-PARTY-NOTICES.txt'],
         ]);
+        // Running the signing job again, days later, takes both.
+        const kept = job(build)
+            .steps.filter(({ uses }) => uses?.startsWith('actions/upload-artifact@'))
+            .map((step) => step.with['retention-days']);
+
+        expect(kept).toEqual([job(caller).with['retention-days'], kept[0]]);
         expect(job(build)['runs-on']).toBe('macos-15');
         expect(job(build).permissions).toEqual({ contents: 'read' });
         // Without a condition of its own, it runs only after a build that succeeded. What it may do
@@ -365,15 +379,24 @@ describe('sign-macos.yaml', () => {
         ]);
     });
 
-    test.each(CALLERS)('signs only the binary that %s reported', (build, script, caller) => {
-        expect(job(build).outputs.sha256).toBe('${{ steps.build.outputs.sha256 }}');
+    test.each(CALLERS)('takes only the two files that %s reported', (build, script, caller) => {
+        expect(job(build).outputs).toMatchObject({
+            sha256: '${{ steps.build.outputs.sha256 }}',
+            notices_sha256: '${{ steps.build.outputs.notices_sha256 }}',
+        });
         expect(job(build).steps.find(({ id }) => id === 'build').run).toContain(
             `bash ./scripts/${script}\nsha256=$(shasum -a 256 butler-sheet-icons |`
         );
-        expect(job(caller).with.sha256).toBe(`\${{ needs.${build.split(' ')[1]}.outputs.sha256 }}`);
+        expect(job(caller).with).toMatchObject({
+            sha256: `\${{ needs.${build.split(' ')[1]}.outputs.sha256 }}`,
+            'notices-sha256': `\${{ needs.${build.split(' ')[1]}.outputs.notices_sha256 }}`,
+        });
         expect(stepOf(SIGN, 'Verify the binary is the one the build job made').env).toEqual({
             BUILT: '${{ inputs.sha256 }}',
         });
+        expect(
+            stepOf(SIGN, 'Verify the licence texts are the ones the build job made').env
+        ).toEqual({ MADE: '${{ inputs.notices-sha256 }}' });
     });
 
     test('names the zip as it is told to, and tests the binary the caller built', () => {
@@ -386,6 +409,7 @@ describe('sign-macos.yaml', () => {
         ]);
         expect(workflows.get('sign-macos.yaml').env).toEqual({
             BINARY: 'butler-sheet-icons',
+            NOTICES: 'THIRD-PARTY-NOTICES.txt',
             ZIP_NAME: '${{ inputs.zip }}',
         });
         // REQUIRE_BINARY turns a binary that is not there into a failure.
@@ -509,6 +533,8 @@ test('the canary runs every week, and by hand, and can write nothing', () => {
 describePosix("the steps' own shell", () => {
     // Says so when it runs, which nothing in the signing job may make it do.
     const UNSIGNED = '#!/bin/bash\necho "the binary ran" >> "$CALLS"\n';
+    const NOTICES = 'THIRD-PARTY-NOTICES.txt';
+    const LICENCE_TEXTS = 'The licence texts, by Göran and others.\n';
     const CERTIFICATE_PASSWORD = 'certificate-password';
     const APP_PASSWORD = 'app-password';
 
@@ -517,11 +543,12 @@ describePosix("the steps' own shell", () => {
     beforeEach(() => {
         dir = mkdtempSync(path.join(os.tmpdir(), 'bsi-signing-workflow-'));
 
-        for (const folder of ['bin', 'temp', 'to-sign']) {
+        for (const folder of ['bin', 'temp', 'to-sign', 'notices']) {
             mkdirSync(path.join(dir, folder));
         }
 
         writeFileSync(path.join(dir, 'to-sign', 'butler-sheet-icons'), UNSIGNED, { mode: 0o755 });
+        writeFileSync(path.join(dir, 'notices', NOTICES), LICENCE_TEXTS);
 
         for (const file of ['output', 'summary', 'calls']) {
             writeFileSync(path.join(dir, file), '');
@@ -611,30 +638,40 @@ describePosix("the steps' own shell", () => {
             runStep(SIGN, 'Verify the binary is the one the build job made', {
                 env: { BUILT: built },
             });
+        const checkNotices = (made) =>
+            runStep(SIGN, 'Verify the licence texts are the ones the build job made', {
+                env: { MADE: made },
+            });
+        /** What a build script leaves: the binary, and what bundling left in build/. */
+        const BUILDS = `printf 'built' > "$DIST_FILE_NAME"; mkdir build; printf 'texts' > build/${NOTICES}`;
 
         test.each(CALLERS)('what %s reports is the hash of what it uploads', (build, script) => {
             // The script itself is a stand-in: what is run here is what the job does around it.
             mkdirSync(path.join(dir, 'scripts'));
             writeFileSync(
                 path.join(dir, 'scripts', script),
-                `printf 'built' > "$DIST_FILE_NAME"; echo '{"version":"1.2.3-abc1234"}' > package.json`
+                `${BUILDS}; echo '{"version":"1.2.3-abc1234"}' > package.json`
             );
 
             const step = job(build).steps.find(({ run }) => run?.includes(`scripts/${script}`));
 
             expect(runStep(build, step.name)).toMatchObject({ status: 0 });
 
-            const [, file] = artifacts(build, 'upload')[0];
+            const [[, file], [, notices]] = artifacts(build, 'upload');
             const [, reported] = written('output').match(/^sha256=(.*)$/m);
+            const [, noticesReported] = written('output').match(/^notices_sha256=(.*)$/m);
 
             cpSync(path.join(dir, file), path.join(dir, 'to-sign', file));
+            cpSync(path.join(dir, notices), path.join(dir, 'notices', path.basename(notices)));
             expect(check(reported)).toMatchObject({ status: 0 });
+            expect(checkNotices(noticesReported)).toMatchObject({ status: 0 });
         });
 
         test.each(
             CALLERS.flatMap(([build, script]) => [
-                [build, 'fails', script, `printf 'built' > "$DIST_FILE_NAME"; exit 3`],
-                [build, 'leaves no binary', script, ''],
+                [build, 'fails', script, `${BUILDS}; exit 3`],
+                [build, 'leaves no binary', script, `${BUILDS}; rm "$DIST_FILE_NAME"`],
+                [build, 'leaves no licence texts', script, `${BUILDS}; rm build/*`],
             ])
         )('%s stops when its script %s', (build, _, script, body) => {
             mkdirSync(path.join(dir, 'scripts'));
@@ -667,11 +704,13 @@ describePosix("the steps' own shell", () => {
             writeFileSync(path.join(dir, 'package.json'), '{"version":"1.2.3"}');
             writeFileSync(
                 path.join(dir, 'scripts', 'insider-build-mac.sh'),
-                `touch butler-sheet-icons; echo '{"version":"1.2.3-abc1234"}' > package.json`
+                `${BUILDS}; echo '{"version":"1.2.3-abc1234"}' > package.json`
             );
 
             expect(runStep(build, 'Build the macOS binary, not yet signed').status).toBe(0);
-            expect(written('output')).toBe(`sha256=${sha256('')}\nversion=1.2.3-abc1234\n`);
+            expect(written('output')).toBe(
+                `sha256=${sha256('built')}\nnotices_sha256=${sha256('texts')}\nversion=1.2.3-abc1234\n`
+            );
             expect(job(build).outputs.version).toBe('${{ steps.build.outputs.version }}');
             expect(job('insiders-build.yaml insiders-sign-macos').with.version).toBe(
                 '${{ needs.insiders-build-macos.outputs.version }}'
@@ -679,13 +718,16 @@ describePosix("the steps' own shell", () => {
         });
 
         test.each([
-            ['any other binary', sha256('another')],
-            ['every binary when the build job reported nothing', ''],
-        ])('refuses %s', (_, built) => {
-            expect(check(built)).toMatchObject({
+            ['any other file', sha256('another')],
+            ['every file when the build job reported nothing', ''],
+        ])('refuses %s', (_, hash) => {
+            const refused = {
                 status: 1,
                 output: expect.stringContaining('Refusing to sign'),
-            });
+            };
+
+            expect(check(hash)).toMatchObject(refused);
+            expect(checkNotices(hash)).toMatchObject(refused);
         });
     });
 
@@ -927,6 +969,28 @@ describePosix("the steps' own shell", () => {
         const ZIP_NAME = 'butler-sheet-icons-v1.2.3-macos-arm64.zip';
 
         /**
+         * Runs the step that makes the zip.
+         *
+         * @param {string} [before] - What goes wrong before the zip is made, in shell. The folder
+         *     that is zipped is in $5.
+         *
+         * @returns {{status: (number|null), output: string, calls: string[]}} How it ended.
+         */
+        const zipIt = (before = ':') => {
+            // The real ditto where there is one. It reaches nothing but the files it is given.
+            const ditto =
+                process.platform === 'darwin'
+                    ? '/usr/bin/ditto "$@"'
+                    : `[[ "$1 $2 $3 $4" == "-c -k --norsrc --keepParent" ]] || exit 64
+                    zip="$PWD/$6"
+                    cd "$(dirname "$5")" && command zip -q -r "$zip" "$(basename "$5")"`;
+
+            standIn('ditto', `${before}\n${ditto}`);
+
+            return runStep(SIGN, 'Zip it', { env: { ZIP_NAME } });
+        };
+
+        /**
          * Runs the step that makes the zip, and the one that has Apple notarize it.
          *
          * @param {string} answer - What notarytool prints.
@@ -936,17 +1000,7 @@ describePosix("the steps' own shell", () => {
          * @returns {{status: (number|null), output: string, calls: string[]}} How notarizing ended.
          */
         const zipAndNotarize = (answer, exitCode = 0, logExitCode = 0) => {
-            // The real ditto where there is one. It reaches nothing but the files it is given.
-            if (process.platform !== 'darwin') {
-                standIn(
-                    'ditto',
-                    `[[ "$1 $2 $3 $4" == "-c -k --norsrc --keepParent" ]] || exit 64
-                    zip="$PWD/$6"
-                    cd "$(dirname "$5")" && command zip -q -r "$zip" "$(basename "$5")"`
-                );
-            }
-
-            expect(runStep(SIGN, 'Zip it', { env: { ZIP_NAME } })).toMatchObject({ status: 0 });
+            expect(zipIt()).toMatchObject({ status: 0 });
 
             standIn(
                 'xcrun',
@@ -977,24 +1031,60 @@ describePosix("the steps' own shell", () => {
         const ACCEPTED = '{"id":"1-2-3","status":"Accepted"}';
         const hashOfZip = () => sha256(readFileSync(path.join(dir, ZIP_NAME)));
 
-        test('holds one folder with the binary in it, to run as it is unpacked', () => {
-            // As it arrives: an artifact does not keep the executable bit.
+        test('holds one folder with the binary, to run as it is unpacked, and the licence texts', () => {
+            // As they arrive: an artifact does not keep the executable bit.
             chmodSync(path.join(dir, 'to-sign', 'butler-sheet-icons'), 0o644);
+            chmodSync(path.join(dir, 'notices', NOTICES), 0o600);
+            // Nothing but the one file is taken out of the artifact.
+            writeFileSync(path.join(dir, 'notices', 'something-else.txt'), '');
             zipAndNotarize(ACCEPTED);
 
             const listed = spawnSync('unzip', ['-Z1', ZIP_NAME], { cwd: dir, encoding: 'utf8' });
 
-            expect(listed.stdout.trim().split('\n')).toEqual([
+            expect(listed.stdout.trim().split('\n').sort()).toEqual([
                 'butler-sheet-icons/',
+                `butler-sheet-icons/${NOTICES}`,
                 'butler-sheet-icons/butler-sheet-icons',
             ]);
 
             spawnSync('unzip', ['-q', ZIP_NAME, '-d', 'unpacked'], { cwd: dir });
 
-            const unpacked = path.join(dir, 'unpacked', 'butler-sheet-icons', 'butler-sheet-icons');
+            const unpacked = ['butler-sheet-icons', NOTICES].map((file) =>
+                path.join(dir, 'unpacked', 'butler-sheet-icons', file)
+            );
 
-            expect(readFileSync(unpacked, 'utf8')).toBe(UNSIGNED);
-            expect(statSync(unpacked).mode & 0o777).toBe(0o755);
+            expect(unpacked.map((file) => readFileSync(file, 'utf8'))).toEqual([
+                UNSIGNED,
+                LICENCE_TEXTS,
+            ]);
+            expect(unpacked.map((file) => statSync(file).mode & 0o777)).toEqual([0o755, 0o644]);
+        });
+
+        test.each([
+            ['without the licence texts', `rm "$5/${NOTICES}"`, 'does not hold exactly'],
+            ['without the binary', 'rm "$5/butler-sheet-icons"', 'does not hold exactly'],
+            ['with something else in it', 'touch "$5/more"', 'does not hold exactly'],
+            [
+                'with other licence texts',
+                `echo other > "$5/${NOTICES}"`,
+                `The ${NOTICES} in ${ZIP_NAME} is not the one`,
+            ],
+            [
+                'with another binary',
+                'echo other > "$5/butler-sheet-icons"',
+                `The butler-sheet-icons in ${ZIP_NAME} is not the one`,
+            ],
+        ])('is refused %s, before Apple is asked', (_, before, said) => {
+            expect(zipIt(before)).toMatchObject({
+                status: 1,
+                output: expect.stringContaining(said),
+            });
+        });
+
+        test('is not made without the licence texts', () => {
+            rmSync(path.join(dir, 'notices', NOTICES));
+            expect(zipIt().status).not.toBe(0);
+            expect(existsSync(path.join(dir, ZIP_NAME))).toBe(false);
         });
 
         test('is what Apple is asked about, and what is handed on is its hash', () => {

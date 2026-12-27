@@ -21,8 +21,8 @@ cp "$(node -p 'process.execPath')" ${DIST_FILE_NAME}
 # Inject the blob
 node scripts/bundle.mjs inject ${DIST_FILE_NAME}
 
-# Compress insider's build
-tar -czf "${DIST_FILE_NAME}--linux-x64--${GITHUB_SHA}.tgz" "${DIST_FILE_NAME}"
+# Compress insider's build, with the licence texts that bundling left in build/, as in a release
+tar -czf "${DIST_FILE_NAME}--linux-x64--${GITHUB_SHA}.tgz" "${DIST_FILE_NAME}" -C build THIRD-PARTY-NOTICES.txt
 
 ls -la
 

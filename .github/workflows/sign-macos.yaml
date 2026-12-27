@@ -13,12 +13,17 @@ name: sign-macos
 #   test                     repository code and npm, no credential    -> whether it works
 #
 # The build job runs scripts/release-macos.sh, or scripts/insider-build-mac.sh, and uploads the
-# binary as the artifact macos-arm64-unsigned.
+# binary as the artifact macos-arm64-unsigned. The licence texts of what is in it, which bundling
+# leaves in build/, are the artifact macos-arm64-notices. They go into the zip beside the binary.
 on:
   workflow_call:
     inputs:
       sha256:
         description: SHA-256 of the binary to sign, from the outputs of the job that built it
+        required: true
+        type: string
+      notices-sha256:
+        description: SHA-256 of the licence texts that go with the binary, from the same outputs
         required: true
         type: string
       zip:
@@ -65,6 +70,7 @@ defaults:
 
 env:
   BINARY: butler-sheet-icons
+  NOTICES: THIRD-PARTY-NOTICES.txt
   # Not called ZIP: zip and unzip take options from variables named after themselves.
   ZIP_NAME: ${{ inputs.zip }}
 
@@ -104,6 +110,25 @@ jobs:
           echo "to sign: $actual"
           if [[ "$actual" != "$BUILT" ]]; then
             echo "::error::Refusing to sign: this is not the binary the build job made."
+            exit 1
+          fi
+
+      - name: Download the licence texts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64-notices
+          path: notices
+
+      # Before signing, like the check above, so that a run that can't end in a zip signs nothing.
+      - name: Verify the licence texts are the ones the build job made
+        env:
+          MADE: ${{ inputs.notices-sha256 }}
+        run: |
+          actual=$(shasum -a 256 "notices/$NOTICES" | cut -d ' ' -f 1)
+          echo "made  : $MADE"
+          echo "to zip: $actual"
+          if [[ "$actual" != "$MADE" ]]; then
+            echo "::error::Refusing to sign: these are not the licence texts the build job made."
             exit 1
           fi
 
@@ -207,17 +232,32 @@ jobs:
           done
 
       # The zip that ships, made here so that what Apple notarizes is what is published, byte for
-      # byte. It holds one folder named after the binary, with the binary in it. --norsrc leaves out
-      # extended attributes, which would otherwise put a stray ._butler-sheet-icons beside it. An
-      # artifact does not keep the executable bit, so it is set again here.
+      # byte. It holds one folder named after the binary, with the binary and the licence texts in it.
+      # --norsrc leaves out extended attributes, which would otherwise put a stray
+      # ._butler-sheet-icons beside it. An artifact does not keep the executable bit, so it is set
+      # again here. What the finished zip holds is read back out of it: those entries and no others,
+      # and both files as they were signed and made.
       - name: Zip it
         run: |
           folder="$RUNNER_TEMP/zip/$BINARY"
           mkdir -p "$folder"
-          cp "to-sign/$BINARY" "$folder/"
+          cp "to-sign/$BINARY" "notices/$NOTICES" "$folder/"
           chmod 755 "$folder/$BINARY"
+          chmod 644 "$folder/$NOTICES"
           ditto -c -k --norsrc --keepParent "$folder" "$ZIP_NAME"
           unzip -l "$ZIP_NAME"
+
+          expected=$(printf '%s\n' "$BINARY/" "$BINARY/$NOTICES" "$BINARY/$BINARY")
+          if [[ "$(unzip -Z1 "$ZIP_NAME" | LC_ALL=C sort)" != "$expected" ]]; then
+            echo "::error::$ZIP_NAME does not hold exactly $BINARY and $NOTICES, in one folder."
+            exit 1
+          fi
+          for file in "to-sign/$BINARY" "notices/$NOTICES"; do
+            if ! unzip -p "$ZIP_NAME" "$BINARY/${file#*/}" | cmp - "$file"; then
+              echo "::error::The ${file#*/} in $ZIP_NAME is not the one that went into it."
+              exit 1
+            fi
+          done
 
       # Notarizing changes nothing in the zip. Apple records the binary's hash, and Gatekeeper looks
       # that up online: a bare executable has nowhere to staple a ticket.
