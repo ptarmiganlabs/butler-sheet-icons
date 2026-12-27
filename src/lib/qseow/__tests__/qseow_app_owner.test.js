@@ -4,7 +4,7 @@ import { jest, describe, test, expect, beforeEach } from '@jest/globals';
  * Tests for the QSEoW half of `--change-app-owner` (issue #1209): the QRS calls that read and
  * change an app's owner, and finding the user who is to own the apps.
  *
- * `qrs-interact` is replaced by a recorder, so each test can see exactly which requests went to
+ * `QrsClient` is replaced by a recorder, so each test can see exactly which requests went to
  * QRS, in which order, with which body and which content type.
  */
 
@@ -21,8 +21,8 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 
 const requests = [];
 let respond;
-jest.unstable_mockModule('qrs-interact', () => ({
-    default: jest.fn(function QrsInteractMock(config) {
+jest.unstable_mockModule('../qrs-client.js', () => ({
+    QrsClient: jest.fn(function QrsClientMock(config) {
         this.Get = async (path) => {
             requests.push({ method: 'GET', path, contentType: config.headers['Content-Type'] });
             return respond('GET', path);

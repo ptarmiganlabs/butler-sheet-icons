@@ -4,7 +4,7 @@ import * as real from '../../../qseow/qseow-preflight.js?bsi-real';
 
 export * from '../../../qseow/qseow-preflight.js?bsi-real';
 
-const qrsInteractInstance = {
+const qrsClient = {
     Get: async (url) => {
         const missing = (process.env.BSI_FAKE_MISSING_TAGS ?? '').split(',');
         const tag = /\(name eq '(.*)'\)$/.exec(decodeURIComponent(url))?.[1];
@@ -17,7 +17,7 @@ const qrsInteractInstance = {
 };
 
 export const runQseowAppTagPreflight = (options, live) =>
-    real.runQseowAppTagPreflight(options, live, { qrsInteractInstance });
+    real.runQseowAppTagPreflight(options, live, { qrsClient });
 
 export const runQseowSheetTagPreflight = (options, live) =>
-    real.runQseowSheetTagPreflight(options, live, { qrsInteractInstance });
+    real.runQseowSheetTagPreflight(options, live, { qrsClient });

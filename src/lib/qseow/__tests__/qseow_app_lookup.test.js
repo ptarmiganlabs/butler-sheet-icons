@@ -23,8 +23,8 @@ jest.unstable_mockModule('../qseow-qrs.js', () => ({
 }));
 
 const Get = jest.fn();
-jest.unstable_mockModule('qrs-interact', () => ({
-    default: jest.fn().mockImplementation(() => ({ Get })),
+jest.unstable_mockModule('../qrs-client.js', () => ({
+    QrsClient: jest.fn().mockImplementation(() => ({ Get })),
 }));
 
 const { listAppsByTag } = await import('../qseow-app-lookup.js');

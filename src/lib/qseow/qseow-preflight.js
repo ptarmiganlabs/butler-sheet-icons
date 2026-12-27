@@ -1,8 +1,8 @@
-import qrsInteract from 'qrs-interact';
 import { logger } from '../../globals.js';
 import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { QseowError } from '../util/errors.js';
 import { isSupplied } from '../util/option-values.js';
+import { QrsClient } from './qrs-client.js';
 import { qrsFilterAnyOf, qrsPathWithFilter, toFilterValueList } from './qrs-filter.js';
 import { qrsGetCount, qrsGetList } from './qrs-response.js';
 
@@ -115,13 +115,13 @@ const LISTED_TAG_LIMIT = 25;
  *
  * Only a help for the reader: when the list cannot be read, the refusal stands without it.
  *
- * @param {object} qrsInteractInstance - A configured `qrs-interact` instance.
+ * @param {object} qrsClient - The client for the repository service.
  *
  * @returns {Promise<string[]|null>} The tag names, sorted, or null when they could not be read.
  */
-const readTagNames = async (qrsInteractInstance) => {
+const readTagNames = async (qrsClient) => {
     try {
-        const tags = await qrsGetList(qrsInteractInstance, 'tag');
+        const tags = await qrsGetList(qrsClient, 'tag');
 
         return tags
             .map((tag) => tag?.name)
@@ -205,7 +205,7 @@ export const namedSheetTags = (options) => namedTags(SHEET_TAGS, options);
  * @param {object} kind - {@link SHEET_TAGS} or {@link APP_TAGS}.
  * @param {object} options - The run's options bag.
  * @param {object} [deps] - Injection seam for tests.
- * @param {object} [deps.qrsInteractInstance] - A configured `qrs-interact` instance. Built from
+ * @param {object} [deps.qrsClient] - The client for the repository service. Built from
  *     the options when not given.
  *
  * @returns {Promise<Array<{option: string, tags: string[]}>>} The options that named tags, with
@@ -214,7 +214,7 @@ export const namedSheetTags = (options) => namedTags(SHEET_TAGS, options);
  *
  * @throws {QseowError} When a tag does not exist, or QRS could not answer.
  */
-const verifyTagsExist = async (kind, options, { qrsInteractInstance } = {}) => {
+const verifyTagsExist = async (kind, options, { qrsClient } = {}) => {
     const checks = namedTags(kind, options);
 
     if (checks.length === 0) {
@@ -222,7 +222,7 @@ const verifyTagsExist = async (kind, options, { qrsInteractInstance } = {}) => {
         return [];
     }
 
-    const qrs = qrsInteractInstance ?? new qrsInteract(setupQseowQrsConnection(options));
+    const qrs = qrsClient ?? new QrsClient(setupQseowQrsConnection(options));
     const missing = [];
 
     for (const check of checks) {
@@ -285,7 +285,7 @@ const verifyTagsExist = async (kind, options, { qrsInteractInstance } = {}) => {
  * @param {string|string[]} [options.blurSheetTag] - Tags naming sheets to blur.
  * @param {string|string[]} [options.excludeSheetTag] - Tags naming sheets to exclude.
  * @param {object} [deps] - Injection seam for tests.
- * @param {object} [deps.qrsInteractInstance] - A configured `qrs-interact` instance. Built from
+ * @param {object} [deps.qrsClient] - The client for the repository service. Built from
  *     the options when not given.
  *
  * @returns {Promise<Array<{option: string, tags: string[]}>>} The options that named tags, with
@@ -308,7 +308,7 @@ export const verifyQseowSheetTagsExist = (options, deps) =>
  * @param {object} options - The run's options bag.
  * @param {string|string[]} [options.qliksensetag] - The tag(s) apps are selected by.
  * @param {object} [deps] - Injection seam for tests.
- * @param {object} [deps.qrsInteractInstance] - A configured `qrs-interact` instance. Built from
+ * @param {object} [deps.qrsClient] - The client for the repository service. Built from
  *     the options when not given.
  *
  * @returns {Promise<Array<{option: string, tags: string[]}>>} `--qliksensetag` with its tags, all

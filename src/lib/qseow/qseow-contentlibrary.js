@@ -1,8 +1,7 @@
-import qrsInteract from 'qrs-interact';
-
 import { logger } from '../../globals.js';
 import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { qrsGetList } from './qrs-response.js';
+import { QrsClient } from './qrs-client.js';
 import { qrsFilterAnyOf, qrsPathWithFilter } from './qrs-filter.js';
 import { logError } from '../util/log-error.js';
 
@@ -22,7 +21,7 @@ export const qseowVerifyContentLibraryExists = async (options) => {
 
         const qseowConfigQrs = setupQseowQrsConnection(options);
 
-        const qrsInteractInstance = new qrsInteract(qseowConfigQrs);
+        const qrsClient = new QrsClient(qseowConfigQrs);
 
         const { contentlibrary } = options;
 
@@ -34,7 +33,7 @@ export const qseowVerifyContentLibraryExists = async (options) => {
         // matters: the caller turns `false` into "Content library '<name>' does not exist -
         // aborting", which is the wrong advice, and the wrong thing to go fix, when the real
         // problem is that QRS or a proxy in front of it returned something unreadable.
-        const matches = await qrsGetList(qrsInteractInstance, apiUrl);
+        const matches = await qrsGetList(qrsClient, apiUrl);
 
         if (matches.length > 0) {
             logger.debug(`Content library '${contentlibrary}' exists`);

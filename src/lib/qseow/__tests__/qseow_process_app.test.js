@@ -55,8 +55,8 @@ const mockJimp = jest.unstable_mockModule('jimp', () => ({
     },
 }));
 
-const mockQrsInteract = jest.unstable_mockModule('qrs-interact', () => ({
-    default: jest.fn(),
+const mockQrsClient = jest.unstable_mockModule('../qrs-client.js', () => ({
+    QrsClient: jest.fn(),
 }));
 
 const mockGlobals = jest.unstable_mockModule('../../../globals.js', () => ({
@@ -167,7 +167,7 @@ let resultExitCode;
 let isSheetFailure;
 let puppeteer;
 let enigma;
-let qrsInteract;
+let QrsClient;
 let logger;
 let browserInstall;
 let detectAvailableBrowser;
@@ -185,7 +185,7 @@ beforeAll(async () => {
         mockEnigma,
         mockFs,
         mockJimp,
-        mockQrsInteract,
+        mockQrsClient,
         mockGlobals,
         mockQseowEnigma,
         mockQseowUpload,
@@ -201,7 +201,7 @@ beforeAll(async () => {
 
     puppeteer = (await import('puppeteer-core')).default;
     enigma = (await import('enigma.js')).default;
-    qrsInteract = (await import('qrs-interact')).default;
+    QrsClient = (await import('../qrs-client.js')).QrsClient;
     ({ logger } = await import('../../../globals.js'));
     ({ browserInstall } = await import('../../browser/browser-install.js'));
     ({ detectAvailableBrowser } = await import('../../browser/browser-detect.js'));
@@ -413,7 +413,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
      */
     function setupHappyPath() {
         const mockGet = jest.fn();
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
         wireQrsGetSequence(mockGet);
         wireEnigmaSession();
         const browser = buildMockBrowser();
@@ -431,7 +431,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
      */
     async function qrsPathsFor(overrides) {
         const mockGet = jest.fn();
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
         wireQrsGetSequence(mockGet);
         wireEnigmaSession();
         puppeteer.launch.mockResolvedValue(buildMockBrowser());
@@ -473,7 +473,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
         // --exclude-sheet-tag is variadic, so this arrives as an array. Interpolating it
         // produced `tags.name eq 'a,b'` - one literal matching no tag, so nothing was excluded.
         const mockGet = jest.fn();
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
         wireQrsGetSequence(mockGet);
         wireEnigmaSession();
         puppeteer.launch.mockResolvedValue(buildMockBrowser());
@@ -588,7 +588,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
                 return Promise.resolve({ body: [] });
             });
 
-            qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+            QrsClient.mockImplementation(() => ({ Get: mockGet }));
             wireEnigmaSession();
             puppeteer.launch.mockResolvedValue(buildMockBrowser());
             qseowUploadToContentLibrary.mockClear();
@@ -710,7 +710,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
          */
         const gotoUrl = async (overrides) => {
             const mockGet = jest.fn();
-            qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+            QrsClient.mockImplementation(() => ({ Get: mockGet }));
             wireQrsGetSequence(mockGet);
             wireEnigmaSession();
             const browser = buildMockBrowser();
@@ -769,7 +769,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             // "no show condition" rather than as an error - silently disabling that exclusion rule.
             const session = wireEnigmaSession();
             const mockGet = jest.fn();
-            qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+            QrsClient.mockImplementation(() => ({ Get: mockGet }));
             wireQrsGetSequence(mockGet);
             puppeteer.launch.mockResolvedValue(buildMockBrowser());
 
@@ -787,7 +787,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             // remove a line from every run.
             wireEnigmaSession();
             const mockGet = jest.fn();
-            qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+            QrsClient.mockImplementation(() => ({ Get: mockGet }));
             wireQrsGetSequence(mockGet);
             puppeteer.launch.mockResolvedValue(buildMockBrowser());
 
@@ -1133,7 +1133,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             // after the screenshots were already taken.
             const order = [];
             const mockGet = jest.fn();
-            qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+            QrsClient.mockImplementation(() => ({ Get: mockGet }));
             wireQrsGetSequence(mockGet);
             const session = wireEnigmaSession();
             puppeteer.launch.mockResolvedValue(buildMockBrowser());
@@ -1546,7 +1546,7 @@ describe('qseow-process-app.js — a sheet with no metadata does not abort the a
             }
             return Promise.resolve({ body: [] });
         });
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
 
         const mockApp = {
             createSessionObject: jest.fn().mockResolvedValue({
@@ -1730,7 +1730,7 @@ describe('qseow-process-app.js — a blurred thumbnail that cannot be created', 
             }
             return Promise.resolve({ body: [] });
         });
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
 
         const mockApp = {
             createSessionObject: jest.fn().mockResolvedValue({
@@ -1834,13 +1834,13 @@ describe('qseow-process-app.js — a blurred thumbnail that cannot be created', 
 });
 
 describe('qseow-process-app.js — a QRS reply that is not a list', () => {
-    // The three per-app lookups used to read `.body` straight off the qrs-interact result. A
+    // The three per-app lookups used to read `.body` straight off the client's result. A
     // reply that parsed as JSON but was not an array then flowed on: the sheet-id map blew up as
     // `TypeError: ... .forEach is not a function`, the app-metadata read reported
     // `App name: "undefined"` and carried on, and the tag lookup reported a fabricated sheet
     // count. Reading through qrsGetList makes the response itself the reported problem.
     //
-    // Only the 200-with-wrong-shape case is reachable: qrs-interact rejects every other status,
+    // Only the 200-with-wrong-shape case is reachable: the client rejects every other status,
     // and its unguarded JSON.parse throws on a non-JSON body before the promise resolves.
     const options = {
         senseVersion: '2023-Nov',
@@ -1914,7 +1914,7 @@ describe('qseow-process-app.js — a QRS reply that is not a list', () => {
             return Promise.resolve({ statusCode: 200, body: [] });
         });
 
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
     }
 
     const badBodies = [
@@ -2045,7 +2045,7 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
             }
             return Promise.resolve({ body: [] });
         });
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
 
         const sheets = ['sheet-a', 'sheet-b'].map((id, i) => ({
             qInfo: { qId: id },
@@ -2442,7 +2442,7 @@ describe('qseow-process-app.js — an interrupt inside the sheet loop (#1210)', 
             }
             return Promise.resolve({ body: [] });
         });
-        qrsInteract.mockImplementation(() => ({ Get: mockGet }));
+        QrsClient.mockImplementation(() => ({ Get: mockGet }));
 
         const sheets = ['sheet-a', 'sheet-b'].map((id, i) => ({
             qInfo: { qId: id },

@@ -1,11 +1,11 @@
 import { test, expect } from '@jest/globals';
 import 'dotenv/config';
-import qrsInteract from 'qrs-interact';
 
 import { qseowRemoveSheetIcons } from '../qseow-remove-sheet-icons.js';
 import { qseowCreateThumbnails } from '../qseow-create-thumbnails.js';
 import { setupEnigmaConnection } from '../qseow-enigma.js';
 import { setupQseowQrsConnection } from '../qseow-qrs.js';
+import { QrsClient } from '../qrs-client.js';
 import { qrsPathWithFilter } from '../qrs-filter.js';
 import { qrsGetList } from '../qrs-response.js';
 import {
@@ -141,18 +141,18 @@ const readIconState = async () => {
  * The write-proof, and independent of the engine the commands use. Keyed by `engineObjectId` so
  * it lines up with the sheet ids the engine read-back reports.
  *
- * @param {object} qrsInteractInstance - Configured `qrs-interact` instance.
+ * @param {object} qrsClient - The client for the repository service.
  *
  * @returns {Promise<object>} App id to a map of sheet id to `modifiedDate`.
  */
-const readSheetModifiedDates = async (qrsInteractInstance) => {
+const readSheetModifiedDates = async (qrsClient) => {
     const snapshot = {};
 
     for (const appId of options.appid) {
         // App ids are interpolated unquoted, matching every other GUID filter in this codebase -
         // QRS parses bare GUIDs. Through `qrsPathWithFilter` so the filter is encoded once.
         const sheets = await qrsGetList(
-            qrsInteractInstance,
+            qrsClient,
             qrsPathWithFilter('app/object/full', `app.id eq ${appId} and objectType eq 'sheet'`)
         );
 
@@ -215,7 +215,7 @@ test(
             ],
         });
 
-        const qrsInteractInstance = new qrsInteract(setupQseowQrsConnection(options));
+        const qrsClient = new QrsClient(setupQseowQrsConnection(options));
 
         // ---------------------------------------------------------------------------------
         // Arrange: the apps must start with icons, or "every icon is gone" would pass without
@@ -240,7 +240,7 @@ test(
 
         expect(anyIcon(iconsBefore)).toBe(true);
 
-        const datesBefore = await readSheetModifiedDates(qrsInteractInstance);
+        const datesBefore = await readSheetModifiedDates(qrsClient);
 
         // ---------------------------------------------------------------------------------
         // Dry run first. It is the only safety net this command has - there is no undo - and it
@@ -249,7 +249,7 @@ test(
         // ---------------------------------------------------------------------------------
         expect(resultExitCode(await qseowRemoveSheetIcons({ ...options, dryRun: true }))).toBe(0);
 
-        expect(await readSheetModifiedDates(qrsInteractInstance)).toEqual(datesBefore);
+        expect(await readSheetModifiedDates(qrsClient)).toEqual(datesBefore);
 
         const iconsAfterDryRun = await readIconState();
         for (const appId of options.appid) {
@@ -264,7 +264,7 @@ test(
         expect(resultExitCode(await qseowRemoveSheetIcons(options))).toBe(0);
 
         const iconsAfterRemoval = await readIconState();
-        const datesAfterRemoval = await readSheetModifiedDates(qrsInteractInstance);
+        const datesAfterRemoval = await readSheetModifiedDates(qrsClient);
 
         for (const appId of options.appid) {
             // No sheet carries an icon any more. Compared by title so a failure names the sheets
@@ -292,7 +292,7 @@ test(
         // Not "no icons", which was already true before this run and would pass either way: the
         // question is whether anything was written, and QRS answers it. The control case above
         // is what makes an unchanged snapshot evidence rather than a metric that never moves.
-        expect(await readSheetModifiedDates(qrsInteractInstance)).toEqual(datesAfterRemoval);
+        expect(await readSheetModifiedDates(qrsClient)).toEqual(datesAfterRemoval);
 
         // ---------------------------------------------------------------------------------
         // Restore, and close the round trip: the icons an administrator removed can be put back.

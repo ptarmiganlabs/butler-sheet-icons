@@ -31,7 +31,7 @@ jest.unstable_mockModule('../../qseow/qseow-qrs.js', () => ({
     setupQseowQrsConnection: () => ({}),
 }));
 // It reads the certificate as soon as it is made.
-jest.unstable_mockModule('qrs-interact', () => ({ default: jest.fn() }));
+jest.unstable_mockModule('../../qseow/qrs-client.js', () => ({ QrsClient: jest.fn() }));
 
 const {
     findSelectionProblems,

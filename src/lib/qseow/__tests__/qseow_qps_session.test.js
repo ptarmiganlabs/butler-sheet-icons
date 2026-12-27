@@ -17,8 +17,8 @@ jest.unstable_mockModule('axios', () => ({ default: axiosMock }));
 // The virtual proxy lookup goes through QRS; only its Get is used.
 const qrsGet = jest.fn();
 const qrsConfigs = [];
-jest.unstable_mockModule('qrs-interact', () => ({
-    default: class {
+jest.unstable_mockModule('../qrs-client.js', () => ({
+    QrsClient: class {
         /**
          * Records the connection the lookup built.
          *

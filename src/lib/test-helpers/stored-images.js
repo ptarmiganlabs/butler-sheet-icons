@@ -10,8 +10,8 @@
 import https from 'node:https';
 
 import axios from 'axios';
-import qrsInteract from 'qrs-interact';
 
+import { QrsClient } from '../qseow/qrs-client.js';
 import { qrsFilterValue, qrsPathWithFilter } from '../qseow/qrs-filter.js';
 import { qrsGetList } from '../qseow/qrs-response.js';
 import { buildQseowAppUrls } from '../qseow/qseow-app-session.js';
@@ -51,7 +51,7 @@ export const sheetsBlurredByNumber = (state, blurSheetNumber) =>
 export const readLibraryImageDates = async (options, appId) => {
     const start = `/content/${options.contentlibrary}/thumbnail-${appId}-`;
     const files = await qrsGetList(
-        new qrsInteract(setupQseowQrsConnection(options)),
+        new QrsClient(setupQseowQrsConnection(options)),
         qrsPathWithFilter(
             'staticcontentreference/full',
             `logicalPath so '${qrsFilterValue(start)}'`

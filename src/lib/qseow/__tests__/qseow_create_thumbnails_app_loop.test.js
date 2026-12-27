@@ -33,7 +33,7 @@ jest.unstable_mockModule('../qseow-qrs.js', () => ({
     setupQseowQrsConnection: jest.fn().mockReturnValue({ hostname: 'sense.example.com' }),
 }));
 
-jest.unstable_mockModule('qrs-interact', () => ({ default: jest.fn() }));
+jest.unstable_mockModule('../qrs-client.js', () => ({ QrsClient: jest.fn() }));
 
 jest.unstable_mockModule('../qseow-process-app.js', () => ({
     qseowProcessApp: jest.fn().mockResolvedValue(true),
@@ -73,7 +73,7 @@ jest.unstable_mockModule('../qseow-app-owner.js', () => ({
 }));
 
 const { logger } = await import('../../../globals.js');
-const qrsInteract = (await import('qrs-interact')).default;
+const { QrsClient } = await import('../qrs-client.js');
 const { qseowCreateThumbnails } = await import('../qseow-create-thumbnails.js');
 const { qseowProcessApp } = await import('../qseow-process-app.js');
 const { qseowPlanApp } = await import('../qseow-plan-app.js');
@@ -98,7 +98,7 @@ const OPTIONS = {
 const errorLog = () => logger.error.mock.calls.map((call) => String(call[0])).join('\n');
 
 /**
- * A `qrs-interact` instance whose tag counts say every tag exists, and whose other calls go to
+ * A `QrsClient` whose tag counts say every tag exists, and whose other calls go to
  * `Get`.
  *
  * The --qliksensetag pre-flight (issue #1286) counts the tag before the app list is read. These
@@ -166,7 +166,7 @@ describe('qseowCreateThumbnails app loop', () => {
             statusCode: 200,
             body: [{ id: 'tagged-app' }, { id: 'app-1' }],
         });
-        qrsInteract.mockImplementation(() => withEveryTag(Get));
+        QrsClient.mockImplementation(() => withEveryTag(Get));
         runOverApps.mockResolvedValue(true);
 
         await qseowCreateThumbnails({ ...OPTIONS, appid: ['app-1', 'app-2'], qliksensetag: 'BSI' });
@@ -195,13 +195,13 @@ describe('qseowCreateThumbnails app loop', () => {
 
     describe('QRS tag lookup', () => {
         /**
-         * Wires the qrs-interact mock and returns the mock `Get`.
+         * Wires the `QrsClient` mock and returns the mock `Get`.
          *
          * @returns {jest.Mock} The mock `Get` method.
          */
         const wireQrs = () => {
             const Get = jest.fn().mockResolvedValue({ body: [] });
-            qrsInteract.mockImplementation(() => withEveryTag(Get));
+            QrsClient.mockImplementation(() => withEveryTag(Get));
             return Get;
         };
 

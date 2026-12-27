@@ -1,7 +1,7 @@
-import qrsInteract from 'qrs-interact';
 import { logger } from '../../globals.js';
 import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { QseowError } from '../util/errors.js';
+import { QrsClient } from './qrs-client.js';
 import { qrsFilterAnyOf, qrsPathWithFilter, toFilterValueList } from './qrs-filter.js';
 import { qrsGetList, qrsGetCount } from './qrs-response.js';
 
@@ -17,7 +17,7 @@ import { qrsGetList, qrsGetCount } from './qrs-response.js';
  * literally named `undefined`, which costs a round trip per app and, on a site that happens to
  * have a tag by that name, would act on sheets nobody nominated.
  *
- * @param {object} qrsInteractInstance - Configured `qrs-interact` instance.
+ * @param {object} qrsClient - The client for the repository service.
  * @param {string} appSheetsFilter - Filter term restricting results to sheets in one app.
  * @param {string|string[]|undefined} tagOption - Raw CLI option value naming the tags.
  * @param {string} optionName - The option's CLI spelling, used only in log messages.
@@ -27,12 +27,7 @@ import { qrsGetList, qrsGetCount } from './qrs-response.js';
  *
  * @throws {Error} When QRS answers with something that is not a list (a `QseowError` from `qrsGetList`).
  */
-export const getSheetsTaggedWith = async (
-    qrsInteractInstance,
-    appSheetsFilter,
-    tagOption,
-    optionName
-) => {
+export const getSheetsTaggedWith = async (qrsClient, appSheetsFilter, tagOption, optionName) => {
     // Variadic options arrive as arrays, so the tag term has to be an `or` group over every tag
     // given: interpolating the array produced `tags.name eq 'A,B'`, one literal matching no tag.
     const tags = toFilterValueList(tagOption);
@@ -49,7 +44,7 @@ export const getSheetsTaggedWith = async (
     // a list answers that with a plausible number rather than failing - a quoted JSON string would
     // report its character count as though that many sheets carried the tag.
     const taggedSheets = await qrsGetList(
-        qrsInteractInstance,
+        qrsClient,
         qrsPathWithFilter('app/object/full', tagFilter)
     );
 
@@ -153,13 +148,13 @@ export const readQseowPlanFacts = async (options, appIds) => {
     }
 
     try {
-        const qrsInteractInstance = new qrsInteract(setupQseowQrsConnection(options));
+        const qrsClient = new QrsClient(setupQseowQrsConnection(options));
 
         const sumCounts = async (endpoint, filterForChunk) => {
             let sum = 0;
             for (const chunk of chunked(uniqueAppIds)) {
                 sum += await qrsGetCount(
-                    qrsInteractInstance,
+                    qrsClient,
                     qrsPathWithFilter(endpoint, filterForChunk(chunk))
                 );
             }
@@ -215,13 +210,13 @@ export const readQseowPlanFacts = async (options, appIds) => {
 export const readQseowAppContext = async (appId, options) => {
     const qseowConfigQrs = setupQseowQrsConnection(options);
 
-    const qrsInteractInstance = new qrsInteract(qseowConfigQrs);
+    const qrsClient = new QrsClient(qseowConfigQrs);
     logger.debug(`QSEoW QRS config: ${JSON.stringify(qseowConfigQrs, null, 2)}`);
 
     // Get app top level metadata
     const appMetadataPath = qrsPathWithFilter('app', `id eq ${appId}`);
     logger.debug(`GET app top level metadata: ${appMetadataPath}`);
-    const appMetadata = await qrsGetList(qrsInteractInstance, appMetadataPath);
+    const appMetadata = await qrsGetList(qrsClient, appMetadataPath);
 
     // An empty list is a real answer - the filter matched no app - but the reads of
     // appMetadata[0] further down sit inside the engine session, so leaving it unchecked
@@ -241,14 +236,14 @@ export const readQseowAppContext = async (appId, options) => {
     // and the blur tag name different sets of sheets, and conflating them would blur every
     // sheet the operator asked to leave alone.
     const tagSheetAppMetadata = await getSheetsTaggedWith(
-        qrsInteractInstance,
+        qrsClient,
         appSheetsFilter,
         options.excludeSheetTag,
         '--exclude-sheet-tag'
     );
 
     const blurTagSheetAppMetadata = await getSheetsTaggedWith(
-        qrsInteractInstance,
+        qrsClient,
         appSheetsFilter,
         options.blurSheetTag,
         '--blur-sheet-tag'
@@ -256,7 +251,7 @@ export const readQseowAppContext = async (appId, options) => {
 
     // Create mapping between repo db sheet id and engine sheet id
     const repoSheets = await qrsGetList(
-        qrsInteractInstance,
+        qrsClient,
         qrsPathWithFilter('app/object/full', appSheetsFilter)
     );
 

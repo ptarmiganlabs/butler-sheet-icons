@@ -21,11 +21,11 @@ const tagCount = jest.fn(async (path) => {
         .replace(/\\\\/g, '\\');
     return { statusCode: 200, body: { value: missingTags.includes(name) ? 0 : 1 } };
 });
-const qrsInteract = jest.fn(function QrsInteract() {
+const QrsClient = jest.fn(function QrsClient() {
     this.Get = (path) => (String(path).startsWith('tag/count?') ? tagCount(path) : Get(path));
 });
 
-jest.unstable_mockModule('qrs-interact', () => ({ default: qrsInteract }));
+jest.unstable_mockModule('../qrs-client.js', () => ({ QrsClient }));
 
 const setupEnigmaConnection = jest.fn().mockReturnValue({ url: 'wss://sense.example.com' });
 

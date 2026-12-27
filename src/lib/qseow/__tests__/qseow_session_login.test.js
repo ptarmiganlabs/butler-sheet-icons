@@ -72,8 +72,8 @@ const axiosMock = jest.fn(async (config) => {
 jest.unstable_mockModule('axios', () => ({ default: axiosMock }));
 
 const qrsGet = jest.fn();
-jest.unstable_mockModule('qrs-interact', () => ({
-    default: class {
+jest.unstable_mockModule('../qrs-client.js', () => ({
+    QrsClient: class {
         /**
          * Answers a QRS read.
          *

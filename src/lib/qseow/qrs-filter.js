@@ -10,17 +10,10 @@
  *    doubling the quote (`''`) and the alternative of double-quoting the value are both
  *    rejected with `400::Cannot parse the expression`.
  *
- * 2. URL encoding. `qrs-interact` runs the query string through `encodeURI`, which leaves `&`
- *    alone - so a tag named `R&D` truncates the query string and QRS answers
- *    `400::Missing parameter value(s)`. Pre-encoding only the `&` does not help either:
- *    `decodeURI` does not decode reserved-character escapes, so the library's
- *    `stringToEncode == decodeURI(stringToEncode)` guard still passes and `encodeURI` turns the
- *    `%` of `%26` into `%2526`.
- *
- *    The way through is to encode the whole filter with `encodeURIComponent`. Spaces become
- *    `%20`, which `decodeURI` *does* decode, so the library's guard fails and it passes the
- *    query string along untouched. Hence `qrsPathWithFilter` - every filter must go through it,
- *    or the double-encoding comes back.
+ * 2. URL encoding. `QrsClient` sends a path as it is given. A tag named `R&D` would cut the query
+ *    string short, and QRS then answers `400::Missing parameter value(s)`. `encodeURI` does not
+ *    help, because it leaves `&` alone: the whole filter has to go through `encodeURIComponent`.
+ *    Hence `qrsPathWithFilter` - every filter must go through it.
  */
 
 /**
@@ -80,13 +73,12 @@ export const qrsFilterAnyOf = (field, values) => {
 };
 
 /**
- * Joins a QRS endpoint to a filter expression, encoding the filter so `qrs-interact` leaves it
- * alone.
+ * Joins a QRS endpoint to a filter expression, encoding the filter for the query string.
  *
  * @param {string} endpoint - QRS endpoint, e.g. `'app/full'`.
  * @param {string} filter - Filter expression, built with the helpers above.
  *
- * @returns {string} Path ready to hand to `qrsInteract.Get`.
+ * @returns {string} Path ready to hand to `QrsClient`.
  */
 export const qrsPathWithFilter = (endpoint, filter) =>
     `${endpoint}?filter=${encodeURIComponent(filter)}`;

@@ -19,8 +19,8 @@ jest.unstable_mockModule('../qseow-qrs.js', () => ({
 
 // Only the app lookup builds its own instance; the pre-flight is always handed one here.
 const lookupGet = jest.fn(async () => ({ statusCode: 200, body: [] }));
-jest.unstable_mockModule('qrs-interact', () => ({
-    default: jest.fn().mockImplementation(() => ({ Get: lookupGet })),
+jest.unstable_mockModule('../qrs-client.js', () => ({
+    QrsClient: jest.fn().mockImplementation(() => ({ Get: lookupGet })),
 }));
 
 const { logger } = await import('../../../globals.js');
@@ -37,7 +37,7 @@ const { getSheetsTaggedWith } = await import('../qseow-tagged-sheets.js');
 const { listAppsByTag } = await import('../qseow-app-lookup.js');
 
 /**
- * A fake `qrs-interact` instance over a repository holding the given tags.
+ * A fake `QrsClient` over a repository holding the given tags.
  *
  * `tag/count` answers by exact name, `tag` lists every tag. Either can be made to fail.
  *
@@ -143,7 +143,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs([]);
 
         await expect(
-            verifyQseowSheetTagsExist({ blurSheetTag: '' }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: '' }, { qrsClient: qrs })
         ).resolves.toEqual([]);
         expect(qrs.Get).not.toHaveBeenCalled();
     });
@@ -154,7 +154,7 @@ describe('verifyQseowSheetTagsExist', () => {
         await expect(
             verifyQseowSheetTagsExist(
                 { blurSheetTag: ['Secret'], excludeSheetTag: ['Draft'] },
-                { qrsInteractInstance: qrs }
+                { qrsClient: qrs }
             )
         ).resolves.toEqual([
             { option: '--blur-sheet-tag', tags: ['Secret'] },
@@ -172,7 +172,7 @@ describe('verifyQseowSheetTagsExist', () => {
     test('counts each tag by exact name through the tag count endpoint', async () => {
         const qrs = fakeQrs(['Secret']);
 
-        await verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsInteractInstance: qrs });
+        await verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsClient: qrs });
 
         expect(urlsAsked(qrs)).toEqual([
             `tag/count?filter=${encodeURIComponent("(name eq 'Secret')")}`,
@@ -183,10 +183,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs(["O'Brien's sheets"]);
 
         await expect(
-            verifyQseowSheetTagsExist(
-                { blurSheetTag: ["O'Brien's sheets"] },
-                { qrsInteractInstance: qrs }
-            )
+            verifyQseowSheetTagsExist({ blurSheetTag: ["O'Brien's sheets"] }, { qrsClient: qrs })
         ).resolves.toHaveLength(1);
         expect(urlsAsked(qrs)[0]).toBe(
             `tag/count?filter=${encodeURIComponent("(name eq 'O\\'Brien\\'s sheets')")}`
@@ -198,7 +195,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs([tag]);
 
         await expect(
-            verifyQseowSheetTagsExist({ blurSheetTag: [tag] }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: [tag] }, { qrsClient: qrs })
         ).resolves.toHaveLength(1);
 
         // The quote escaped for the QRS filter, then `&` and `#` encoded for the query string:
@@ -213,10 +210,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const preflightQrs = fakeQrs([tag]);
         const perAppQrs = { Get: jest.fn(async () => ({ statusCode: 200, body: [] })) };
 
-        await verifyQseowSheetTagsExist(
-            { blurSheetTag: [tag] },
-            { qrsInteractInstance: preflightQrs }
-        );
+        await verifyQseowSheetTagsExist({ blurSheetTag: [tag] }, { qrsClient: preflightQrs });
         await getSheetsTaggedWith(perAppQrs, "objectType eq 'sheet'", [tag], '--blur-sheet-tag');
 
         // The quoted tag literal, as it reaches QRS in each request.
@@ -232,7 +226,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs(['Secret', 'Draft']);
 
         const err = await rejectionOf(
-            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsClient: qrs })
         );
 
         expect(err).toBeInstanceOf(QseowError);
@@ -248,7 +242,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs(['Secret', 'Draft', 'archive']);
 
         await rejectionOf(
-            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsClient: qrs })
         );
 
         expect(logged('error')).toContain(
@@ -266,7 +260,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs(many);
 
         await rejectionOf(
-            verifyQseowSheetTagsExist({ blurSheetTag: ['nope'] }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: ['nope'] }, { qrsClient: qrs })
         );
 
         expect(logged('error')).toContain('(30): "tag-00",');
@@ -278,7 +272,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs([]);
 
         await rejectionOf(
-            verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsClient: qrs })
         );
 
         expect(logged('error')).toContain('The Qlik Sense repository has no tags at all.');
@@ -288,7 +282,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs(['Secret'], { listStatus: 500 });
 
         const err = await rejectionOf(
-            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secrte'] }, { qrsClient: qrs })
         );
 
         expect(err.message).toContain('--blur-sheet-tag "Secrte"');
@@ -302,7 +296,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const err = await rejectionOf(
             verifyQseowSheetTagsExist(
                 { blurSheetTag: ['Secret'], excludeSheetTag: ['Drfat'] },
-                { qrsInteractInstance: qrs }
+                { qrsClient: qrs }
             )
         );
 
@@ -321,7 +315,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const err = await rejectionOf(
             verifyQseowSheetTagsExist(
                 { blurSheetTag: ['Secret', 'Hidden'], excludeSheetTag: ['Drfat'] },
-                { qrsInteractInstance: qrs }
+                { qrsClient: qrs }
             )
         );
 
@@ -335,7 +329,7 @@ describe('verifyQseowSheetTagsExist', () => {
 
         await verifyQseowSheetTagsExist(
             { blurSheetTag: ['Secret'], excludeSheetTag: ['Secret'] },
-            { qrsInteractInstance: qrs }
+            { qrsClient: qrs }
         );
 
         expect(urlsAsked(qrs)).toHaveLength(2);
@@ -347,7 +341,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs(['Secret']);
 
         const err = await rejectionOf(
-            verifyQseowSheetTagsExist({ blurSheetTag: ' ' }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: ' ' }, { qrsClient: qrs })
         );
 
         expect(err.message).toContain('--blur-sheet-tag " "');
@@ -357,7 +351,7 @@ describe('verifyQseowSheetTagsExist', () => {
         const qrs = fakeQrs(['Secret'], { countStatus: 403 });
 
         const err = await rejectionOf(
-            verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsInteractInstance: qrs })
+            verifyQseowSheetTagsExist({ blurSheetTag: ['Secret'] }, { qrsClient: qrs })
         );
 
         expect(err).toBeInstanceOf(QseowError);
@@ -394,7 +388,7 @@ describe('runQseowSheetTagPreflight', () => {
         const qrs = fakeQrs(['Secret']);
         const live = fakeLive();
 
-        await runQseowSheetTagPreflight({ blurSheetTag: [''] }, live, { qrsInteractInstance: qrs });
+        await runQseowSheetTagPreflight({ blurSheetTag: [''] }, live, { qrsClient: qrs });
 
         expect(live.calls).toEqual([]);
         expect(qrs.Get).not.toHaveBeenCalled();
@@ -406,7 +400,7 @@ describe('runQseowSheetTagPreflight', () => {
         await runQseowSheetTagPreflight(
             { blurSheetTag: ['Secret'], excludeSheetTag: ['Draft', 'Old'] },
             live,
-            { qrsInteractInstance: fakeQrs(['Secret', 'Draft', 'Old']) }
+            { qrsClient: fakeQrs(['Secret', 'Draft', 'Old']) }
         );
 
         expect(live.calls).toEqual([
@@ -420,7 +414,7 @@ describe('runQseowSheetTagPreflight', () => {
 
         await expect(
             runQseowSheetTagPreflight({ blurSheetTag: ['Secrte'] }, live, {
-                qrsInteractInstance: fakeQrs(['Secret']),
+                qrsClient: fakeQrs(['Secret']),
             })
         ).rejects.toThrow('--blur-sheet-tag "Secrte"');
         expect(live.calls).toEqual(['begin sheet tags', 'failed sheet tags']);
@@ -431,7 +425,7 @@ describe('runQseowSheetTagPreflight', () => {
 
         await expect(
             runQseowSheetTagPreflight({ excludeSheetTag: ['Draft'] }, live, {
-                qrsInteractInstance: fakeQrs(['Draft'], { countStatus: 500 }),
+                qrsClient: fakeQrs(['Draft'], { countStatus: 500 }),
             })
         ).rejects.toThrow('Could not check');
         expect(live.calls).toEqual(['begin sheet tags', 'failed sheet tags']);
@@ -440,12 +434,12 @@ describe('runQseowSheetTagPreflight', () => {
     test('runs the check without a live view, as on a dry run', async () => {
         await expect(
             runQseowSheetTagPreflight({ blurSheetTag: ['Secrte'] }, null, {
-                qrsInteractInstance: fakeQrs(['Secret']),
+                qrsClient: fakeQrs(['Secret']),
             })
         ).rejects.toThrow('Sheet tag not found');
         await expect(
             runQseowSheetTagPreflight({ blurSheetTag: ['Secret'] }, null, {
-                qrsInteractInstance: fakeQrs(['Secret']),
+                qrsClient: fakeQrs(['Secret']),
             })
         ).resolves.toBeUndefined();
     });
@@ -488,7 +482,7 @@ describe('verifyQseowAppTagsExist', () => {
         const qrs = fakeQrs([]);
 
         await expect(
-            verifyQseowAppTagsExist({ qliksensetag: '   ' }, { qrsInteractInstance: qrs })
+            verifyQseowAppTagsExist({ qliksensetag: '   ' }, { qrsClient: qrs })
         ).resolves.toEqual([]);
         expect(qrs.Get).not.toHaveBeenCalled();
     });
@@ -497,7 +491,7 @@ describe('verifyQseowAppTagsExist', () => {
         const qrs = fakeQrs(['Monthly']);
 
         await expect(
-            verifyQseowAppTagsExist({ qliksensetag: 'Monthly' }, { qrsInteractInstance: qrs })
+            verifyQseowAppTagsExist({ qliksensetag: 'Monthly' }, { qrsClient: qrs })
         ).resolves.toEqual([{ option: '--qliksensetag', tags: ['Monthly'] }]);
         expect(urlsAsked(qrs)).toEqual([
             `tag/count?filter=${encodeURIComponent("(name eq 'Monthly')")}`,
@@ -512,7 +506,7 @@ describe('verifyQseowAppTagsExist', () => {
         const qrs = fakeQrs(['Monthly', 'BSI']);
 
         const err = await rejectionOf(
-            verifyQseowAppTagsExist({ qliksensetag: 'Montly' }, { qrsInteractInstance: qrs })
+            verifyQseowAppTagsExist({ qliksensetag: 'Montly' }, { qrsClient: qrs })
         );
 
         expect(err).toBeInstanceOf(QseowError);
@@ -537,7 +531,7 @@ describe('verifyQseowAppTagsExist', () => {
         const qrs = fakeQrs([tag]);
 
         await expect(
-            verifyQseowAppTagsExist({ qliksensetag: tag }, { qrsInteractInstance: qrs })
+            verifyQseowAppTagsExist({ qliksensetag: tag }, { qrsClient: qrs })
         ).resolves.toHaveLength(1);
         await listAppsByTag({ qliksensetag: tag });
 
@@ -554,7 +548,7 @@ describe('verifyQseowAppTagsExist', () => {
         const qrs = fakeQrs(['Q1 25']);
 
         const err = await rejectionOf(
-            verifyQseowAppTagsExist({ qliksensetag: "Q1'25" }, { qrsInteractInstance: qrs })
+            verifyQseowAppTagsExist({ qliksensetag: "Q1'25" }, { qrsClient: qrs })
         );
 
         expect(err.message).toBe(
@@ -568,7 +562,7 @@ describe('verifyQseowAppTagsExist', () => {
         const err = await rejectionOf(
             verifyQseowAppTagsExist(
                 { qliksensetag: ['Monthly', 'Weekly', 'Daily'] },
-                { qrsInteractInstance: qrs }
+                { qrsClient: qrs }
             )
         );
 
@@ -583,7 +577,7 @@ describe('verifyQseowAppTagsExist', () => {
         const qrs = fakeQrs(['Monthly'], { countStatus: 403 });
 
         const err = await rejectionOf(
-            verifyQseowAppTagsExist({ qliksensetag: 'Monthly' }, { qrsInteractInstance: qrs })
+            verifyQseowAppTagsExist({ qliksensetag: 'Monthly' }, { qrsClient: qrs })
         );
 
         expect(err).toBeInstanceOf(QseowError);
@@ -598,7 +592,7 @@ describe('verifyQseowAppTagsExist', () => {
 
         await verifyQseowAppTagsExist(
             { qliksensetag: 'Monthly', blurSheetTag: ['Secrte'] },
-            { qrsInteractInstance: qrs }
+            { qrsClient: qrs }
         );
 
         expect(urlsAsked(qrs)).toEqual([
@@ -612,7 +606,7 @@ describe('runQseowAppTagPreflight', () => {
         const qrs = fakeQrs(['Monthly']);
         const live = fakeLive();
 
-        await runQseowAppTagPreflight({ qliksensetag: '' }, live, { qrsInteractInstance: qrs });
+        await runQseowAppTagPreflight({ qliksensetag: '' }, live, { qrsClient: qrs });
 
         expect(live.calls).toEqual([]);
         expect(qrs.Get).not.toHaveBeenCalled();
@@ -622,7 +616,7 @@ describe('runQseowAppTagPreflight', () => {
         const live = fakeLive();
 
         await runQseowAppTagPreflight({ qliksensetag: 'Monthly' }, live, {
-            qrsInteractInstance: fakeQrs(['Monthly']),
+            qrsClient: fakeQrs(['Monthly']),
         });
 
         expect(live.calls).toEqual(['begin app tag', 'done app tag: --qliksensetag "Monthly"']);
@@ -633,7 +627,7 @@ describe('runQseowAppTagPreflight', () => {
 
         await expect(
             runQseowAppTagPreflight({ qliksensetag: 'Montly' }, live, {
-                qrsInteractInstance: fakeQrs(['Monthly']),
+                qrsClient: fakeQrs(['Monthly']),
             })
         ).rejects.toThrow('--qliksensetag "Montly"');
         expect(live.calls).toEqual(['begin app tag', 'failed app tag']);
@@ -642,7 +636,7 @@ describe('runQseowAppTagPreflight', () => {
     test('runs the check without a live view', async () => {
         await expect(
             runQseowAppTagPreflight({ qliksensetag: 'Montly' }, null, {
-                qrsInteractInstance: fakeQrs(['Monthly']),
+                qrsClient: fakeQrs(['Monthly']),
             })
         ).rejects.toThrow('App tag not found');
     });
