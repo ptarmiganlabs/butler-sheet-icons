@@ -118,7 +118,7 @@ export const buildQseowConnectionOptions = (envPrefix) => ({
 
     rejectUnauthorized: new Option(
         '--rejectUnauthorized <true|false>',
-        'Ignore warnings when Sense certificate does not match the --host paramater'
+        "Refuse to connect if the Qlik Sense server's certificate can't be verified, because its issuer isn't trusted or because it is for another name than --host. With false, any certificate is accepted."
     )
         .default(false)
         .makeOptionMandatory()
