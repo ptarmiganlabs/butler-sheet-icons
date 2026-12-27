@@ -21,10 +21,10 @@ The default is still `false`, which means that the certificate isn't checked.
 A standard installation of Qlik Sense issues its own certificates, and other computers don't know that issuer. With `--rejectUnauthorized true`, the run then stops with a message such as this one:
 
 ```
-error: QSEOW CONTENT LIBRARY 1: QRS request error:Error: self-signed certificate in certificate chain
+error: QSEOW CONTENT LIBRARY 1: QRS request error:Error: unable to verify the first certificate; if the root CA is installed locally, try running Node.js with --use-system-ca
 ```
 
-To have the certificate checked, tell Butler Sheet Icons to trust the issuer. Export the certificates from the QMC, and point the environment variable `NODE_EXTRA_CA_CERTS` to the file `root.pem` before you start Butler Sheet Icons:
+The advice at the end of that message is for people who start Node.js themselves. With Butler Sheet Icons, tell it to trust the issuer instead. Export the certificates from the QMC, and point the environment variable `NODE_EXTRA_CA_CERTS` to the file `root.pem` before you start Butler Sheet Icons:
 
 ```powershell
 $env:NODE_EXTRA_CA_CERTS = "C:\certs\root.pem"
@@ -44,6 +44,6 @@ The value of `--host` also has to be a name that is in the server's certificate.
 <!--
 For whoever publishes this:
 - It belongs under "SSL/TLS Configuration" on the QSEoW configuration page (docs/guide/configuration/qseow.md), with "Requires BSI <version of the release>".
-- Confirm on a live server that the engine (4747) and the repository service (4242) present the same certificate.
-- Confirm on a live server that a run with `--rejectUnauthorized true` works with `NODE_EXTRA_CA_CERTS` pointing to an exported `root.pem`, and what the message says without it. So far this has been tried against a test server with a self-signed certificate.
+- Checked on a live server (May 2026) on 2026-12-27: the engine and the repository service present the same certificate, a call to the repository service works with `NODE_EXTRA_CA_CERTS` pointing to the exported `root.pem`, and without it the message is the one above.
+- Not checked there: a whole run with `--rejectUnauthorized true`. That has worked against a test server with a self-signed certificate.
 -->
