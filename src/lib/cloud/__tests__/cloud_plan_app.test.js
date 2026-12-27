@@ -52,8 +52,8 @@ const wireApp = (items, { evaluateEx } = {}) => {
     return app;
 };
 
-const saasWithName = (name) => ({
-    Get: jest.fn(async () => ({ attributes: { name, publishTime: '' } })),
+const saasWithName = (name, publishTime = '') => ({
+    Get: jest.fn(async () => ({ attributes: { name, publishTime } })),
 });
 
 const OPTIONS = { tenanturl: 'tenant', loglevel: 'info' };
@@ -98,6 +98,31 @@ describe('cloudPlanApp', () => {
             { n: 1, id: 'a', title: 'Keep', action: 'skip', reason: '--exclude-sheet-title' },
             { n: 2, id: 'b', title: 'Blur me', action: 'blur', reason: '--blur-sheet-title' },
         ]);
+    });
+
+    test.each([
+        ['published', '2026-01-01T00:00:00.000Z', ['blur', 'update']],
+        ['not published', '', ['blur', 'blur']],
+    ])('blurs the public sheets of an app that is %s', async (_what, publishTime, expected) => {
+        const flags = { description: '', published: true };
+        wireApp([
+            sheetItem('a', 1, { qMeta: { ...flags, title: 'Approved', approved: true } }),
+            // Added by a user after the app was published, or simply public if it never was.
+            sheetItem('b', 2, { qMeta: { ...flags, title: 'Not approved', approved: false } }),
+        ]);
+        const report = createRunReport({
+            command: 'qscloud create-sheet-thumbnails',
+            dryRun: true,
+        });
+
+        await cloudPlanApp(
+            'app-1',
+            saasWithName('Finance', publishTime),
+            { ...OPTIONS, blurSheetStatus: ['public'] },
+            report
+        );
+
+        expect(report.apps[0].sheets.map(({ action }) => action)).toEqual(expected);
     });
 
     test.each([

@@ -110,7 +110,13 @@ export const cloudPlanApp = async (appId, saasInstance, options, report) => {
 
                     const { blurSheet, blurReason } = excludeSheet
                         ? { blurSheet: false, blurReason: null }
-                        : determineSheetBlurStatus(sheet, options, iSheetNum, logger);
+                        : determineSheetBlurStatus(
+                              sheet,
+                              options,
+                              appIsPublished,
+                              iSheetNum,
+                              logger
+                          );
 
                     recordPlannedSheet(appEntry, {
                         n: iSheetNum,

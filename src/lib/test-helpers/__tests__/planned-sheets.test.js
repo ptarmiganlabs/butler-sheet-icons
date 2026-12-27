@@ -126,6 +126,23 @@ describe('findSelectionProblems', () => {
         ]);
     });
 
+    test('expects both statuses to blur a public sheet in a Qlik Cloud app that is not published', async () => {
+        const sheets = SHEETS.map((sheet) =>
+            sheet.status === 'public' ? { ...sheet, alsoBlurredBy: 'published' } : sheet
+        );
+        const both = (values, { status }) => values.length > 0 && status !== 'private';
+
+        expect(await findSelectionProblems(sheets, planner())).toEqual([
+            '--blur-sheet-status "published": sheet 1 "Overview" should be blurred, but would be given a readable thumbnail',
+        ]);
+        // Leaving sheets out has no such second status.
+        expect(
+            await findSelectionProblems(sheets, planner({ excludeSheetStatus: both }))
+        ).toContain(
+            '--exclude-sheet-status "published": sheet 1 "Overview" should be given a readable thumbnail, but would be left out'
+        );
+    });
+
     test('finds a rule that picks one sheet too many', async () => {
         const offByOne = (values, sheet) => values.includes(String(SHEETS.indexOf(sheet)));
 
@@ -209,16 +226,17 @@ describe('what is known about the sheets, and what a dry run says', () => {
     });
 
     test.each([
-        [true, ['public', 'published', 'private']],
-        [false, ['public', 'public', 'private']],
+        [true, ['public', 'published', 'private'], [undefined, undefined, undefined]],
+        [false, ['public', 'public', 'private'], ['published', 'published', undefined]],
     ])(
         'knows the status of a sheet in Qlik Cloud, app published: %s',
-        async (published, expected) => {
+        async (published, expected, alsoBlurredBy) => {
             readCloudAppContext.mockResolvedValue({ appIsPublished: published });
 
             const facts = await readCloudSheetFacts(TENANT, 'app-1');
 
             expect(facts.map(({ status }) => status)).toEqual(expected);
+            expect(facts.map((sheet) => sheet.alsoBlurredBy)).toEqual(alsoBlurredBy);
             expect(facts[0]).not.toHaveProperty('tags');
         }
     );

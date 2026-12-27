@@ -1561,6 +1561,40 @@ describe('process-cloud-app.js — the image transform hook (#1158)', () => {
         ]);
     });
 
+    test.each([
+        ['published', '2026-01-01T00:00:00.000Z', ['update', 'update']],
+        ['not published', null, ['blur', 'update']],
+    ])(
+        '--blur-sheet-status public goes by whether the app is %s',
+        async (_what, publishTime, expected) => {
+            const { saasInstance, sheets, mockApp } = setupTwoSheetsWithHook();
+            // A sheet that is to be blurred is asked for the image it shows now.
+            mockApp.getObject = jest.fn().mockResolvedValue({
+                getProperties: jest.fn().mockResolvedValue({}),
+            });
+            const answer = saasInstance.Get.getMockImplementation();
+            saasInstance.Get.mockImplementation(async (path) => {
+                const body = await answer(path);
+                return body.attributes ? { attributes: { ...body.attributes, publishTime } } : body;
+            });
+            // A public sheet, if the app is not published. Otherwise one that a user added to it.
+            Object.assign(sheets[0].qMeta, { published: true, approved: false });
+            const report = createRunReport({
+                command: 'qscloud create-sheet-thumbnails',
+                dryRun: false,
+            });
+
+            await processCloudApp(
+                'test-app-id',
+                saasInstance,
+                { ...OPTIONS, blurSheetStatus: ['public'] },
+                report
+            );
+
+            expect(report.apps[0].sheets.map(({ action }) => action)).toEqual(expected);
+        }
+    );
+
     test("is called once per captured sheet, with both files as absolute paths and the loop's own context", async () => {
         const { saasInstance, browser, sheets } = setupTwoSheetsWithHook();
 
