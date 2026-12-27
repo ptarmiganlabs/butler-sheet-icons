@@ -40,6 +40,18 @@ describe('setupQseowQrsConnection', () => {
         expect(JSON.stringify(config)).not.toContain('some-proxy');
     });
 
+    test.each([
+        ['true', true],
+        [true, true],
+        ['false', false],
+        [false, false],
+        [undefined, false],
+    ])('passes --rejectUnauthorized %p on as %p', (asked, expected) => {
+        const config = setupQseowQrsConnection({ ...BASE_OPTIONS, rejectUnauthorized: asked });
+
+        expect(config.rejectUnauthorized).toBe(expected);
+    });
+
     test('resolves relative cert paths against the BSI executable directory', () => {
         const config = setupQseowQrsConnection(BASE_OPTIONS);
 

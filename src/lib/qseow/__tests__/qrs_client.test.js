@@ -131,6 +131,18 @@ describe('QrsClient: what it sends', () => {
         });
     });
 
+    test.each([
+        ['true', true],
+        [true, true],
+        ['false', false],
+        [false, false],
+        [undefined, false],
+    ])('--rejectUnauthorized %p makes the certificate check %p', async (asked, checked) => {
+        await makeClient({ rejectUnauthorized: asked }).Get('tag');
+
+        expect(httpsRequest.mock.calls[0][0].rejectUnauthorized).toBe(checked);
+    });
+
     test.each(['tag', '/tag'])(
         'asks for %p directly below /qrs, as the API user',
         async (asked) => {

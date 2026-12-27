@@ -11,6 +11,8 @@ import { logger, bsiExecutablePath } from '../../globals.js';
  * @param {string} options.certkeyfile - Path to the certificate key file.
  * @param {string} options.apiuserdir - User directory for the API user.
  * @param {string} options.apiuserid - User ID for the API user.
+ * @param {boolean|string} [options.rejectUnauthorized] - Whether to refuse a server whose certificate
+ *     can't be verified. Off unless the option says `true`, as for the engine.
  * @param {object} [request] - Per-request settings.
  * @param {string} [request.contentType] - The `Content-Type` header. `png` by default, which is
  *     what every caller sent before there was a choice: reads ignore it, and the upload overrides
@@ -34,7 +36,8 @@ export const setupQseowQrsConnection = (options, { contentType = 'png' } = {}) =
     return {
         hostname: options.host,
         portNumber: options.qrsport,
-        rejectUnauthorized: false,
+        rejectUnauthorized:
+            options.rejectUnauthorized === 'true' || options.rejectUnauthorized === true,
         certificates: {
             certFile,
             keyFile,
