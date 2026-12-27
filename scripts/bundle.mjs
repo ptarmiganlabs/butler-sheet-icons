@@ -26,11 +26,14 @@
  * Two optional environment variables let a variant build change the result, and every build in
  * this repository leaves both unset: `EXTENSIONS_MODULE` changes what is bundled (#1135), and
  * `BUNDLE_TRANSFORM_MODULE` post-processes the bundle once esbuild has written it (#1240).
+ *
+ * With both unset, `bundle` also writes `build/THIRD-PARTY-NOTICES.txt`, the licence texts that go
+ * into every download (#1334). A variant build has to say for itself what it is built with.
  */
 
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
@@ -45,6 +48,7 @@ const distFileName = process.env.DIST_FILE_NAME ?? 'butler-sheet-icons';
 
 const OUTFILE = './build/build.cjs';
 const BLOB = './build/sea-prep.blob';
+const NOTICES = './build/THIRD-PARTY-NOTICES.txt';
 
 /** Must match the fuse Node itself looks for. Changing it breaks every binary. */
 const SENTINEL_FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
@@ -68,6 +72,12 @@ const extensionsModule = process.env.EXTENSIONS_MODULE
  * `scripts/lib/bundle-transform.mjs` for the rules.
  */
 const transformModule = bundleTransformModuleFrom(process.env);
+
+/**
+ * Whether this is this repository's own build. Only that one collects licence texts, and stops when
+ * one is missing: a variant build must work as it does without them. Issue #1334.
+ */
+const plainBuild = !extensionsModule && !transformModule;
 
 /**
  * Stop a build whose extensions module targets a different contract version than this source tree.
@@ -206,7 +216,12 @@ const bundle = async () => {
 
     const extensionsVersion = extensionsModule ? packageVersionAbove(extensionsModule) : undefined;
 
-    await build({
+    // First, so that a build that stops can't leave an earlier one's file for a later step.
+    if (plainBuild) {
+        rmSync(NOTICES, { force: true });
+    }
+
+    const { metafile } = await build({
         entryPoints: [`src/${distFileName}.js`],
         bundle: true,
         outfile: OUTFILE,
@@ -229,12 +244,22 @@ const bundle = async () => {
         alias: extensionsModule
             ? { '#extensions': extensionsModule, commander: commanderEntry }
             : undefined,
+        // What the licence texts are collected from. It changes nothing in the bundle.
+        metafile: plainBuild,
     });
 
     // After esbuild, so a transform sees exactly the text that is about to be packaged. A failure
     // throws, and the build stops before the SEA blob is made from an untransformed bundle.
     if (await applyBundleTransform(OUTFILE, transformModule)) {
         console.log(`Bundle transformed by ${transformModule}`);
+    }
+
+    // Loaded here, so that a variant build never needs what it imports.
+    if (plainBuild) {
+        const { writeThirdPartyNotices } = await import('./lib/third-party-notices.mjs');
+        const count = writeThirdPartyNotices(NOTICES, { metafile, root: process.cwd() });
+
+        console.log(`${NOTICES}: ${count} licences`);
     }
 };
 

@@ -23,6 +23,8 @@
  *      packaging on any platform.
  *   3. A binary built WITHOUT an override is unchanged - none of the above is present, and the
  *      version is what it should be.
+ *   4. The licence texts are made for the build without an override, and for that one alone. A
+ *      variant build neither gets the file nor stops because of it. Issue #1334.
  *
  * Signing is deliberately not part of this. The two signing canaries already cover that path, and
  * the question here is packaging and module resolution. See #1137 for the gap that leaves on
@@ -51,6 +53,9 @@ const BUILD_DIR = 'build';
  * cleaned by the release scripts.
  */
 const MODULE_PATH = join(BUILD_DIR, 'canary-extensions.mjs');
+
+/** The licence texts, which only a plain build makes. Issue #1334. */
+const NOTICES_PATH = join(BUILD_DIR, 'THIRD-PARTY-NOTICES.txt');
 
 /** Named for what it is, so nobody finds it in a process list and wonders. */
 const BINARY_PATH = join(BUILD_DIR, process.platform === 'win32' ? 'bsi-canary.exe' : 'bsi-canary');
@@ -308,6 +313,7 @@ console.log(`extensions canary - ${process.platform}/${process.arch}, node ${pro
 
 mkdirSync(BUILD_DIR, { recursive: true });
 writeFileSync(MODULE_PATH, EXTENSIONS_MODULE_SOURCE);
+rmSync(NOTICES_PATH, { force: true });
 
 // ---------------------------------------------------------------------------------------------
 // A binary built WITH an override
@@ -319,6 +325,8 @@ writeFileSync(MODULE_PATH, EXTENSIONS_MODULE_SOURCE);
 buildBinary(MODULE_PATH);
 
 console.log('\n=== with an override ===');
+
+check('no licence texts are written', !existsSync(NOTICES_PATH));
 
 const contributed = runBinary('the contributed command', ['canary-check']);
 
@@ -452,6 +460,8 @@ rmSync(CRASH_DUMP_DIR, { recursive: true, force: true });
 buildBinary(undefined);
 
 console.log('\n=== without an override ===');
+
+check('the licence texts are written', existsSync(NOTICES_PATH));
 
 const version = runBinary('--version', ['--version']);
 const expectedVersion = require('../package.json').version;
