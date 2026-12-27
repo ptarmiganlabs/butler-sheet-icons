@@ -45,6 +45,8 @@ const MEANING = {
  * @property {string} title - The sheet's title.
  * @property {boolean} shouldHaveIcon - Whether a run without any of the options captures the sheet.
  * @property {'private'|'published'|'public'} status - The sheet's status.
+ * @property {'published'} [alsoBlurredBy] - A second status that blurs the sheet. Only for a public
+ *     sheet in a Qlik Sense Cloud app that is not published.
  * @property {string[]} [tags] - The names of its tags. Left out in Qlik Sense Cloud, where a sheet
  *     cannot have any.
  */
@@ -108,7 +110,13 @@ export const readCloudSheetFacts = async (options, appId) => {
         // have added since. An app that is not published has only the first kind, none of them marked.
         const shared = approved || !appIsPublished ? 'public' : 'published';
 
-        return { id, title, shouldHaveIcon, status: published ? shared : 'private' };
+        return {
+            id,
+            title,
+            shouldHaveIcon,
+            status: published ? shared : 'private',
+            ...(published && !appIsPublished && { alsoBlurredBy: 'published' }),
+        };
     });
 };
 
@@ -161,7 +169,8 @@ const tries = (sheets, sheet) => {
         ...['public', 'published', 'private'].map((status) => [
             'Status',
             status,
-            (other) => other.status === status,
+            (other, verb) =>
+                other.status === status || (verb === 'blur' && other.alsoBlurredBy === status),
         ]),
         ...(sheet.tags ?? [])
             .slice(0, 1)
@@ -174,7 +183,7 @@ const tries = (sheets, sheet) => {
             // An array, as the command line makes of it.
             options: { [`${verb}Sheet${what}`]: [value] },
             action,
-            picks,
+            picks: (other) => picks(other, verb),
         });
 
         // The command line takes no `private` for blurring.

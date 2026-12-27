@@ -122,7 +122,7 @@ describe('findUnmatchedSheetSelectors agrees with the rules that decide', () => 
         [
             'Qlik Cloud, blur',
             'blur',
-            (sheet, options, n) => cloudBlurStatus(sheet, options, n, quiet).blurSheet,
+            (sheet, options, n) => cloudBlurStatus(sheet, options, false, n, quiet).blurSheet,
         ],
         [
             'client-managed, blur',

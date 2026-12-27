@@ -13,8 +13,8 @@ const createSheet = ({ approved, published, title = 'Sheet', qId = 's1' } = {}) 
     qInfo: { qId },
 });
 
-const run = ({ sheet = createSheet(), options = {}, n = 1 } = {}) =>
-    determineSheetBlurStatus(sheet, options, n, log);
+const run = ({ sheet = createSheet(), options = {}, appIsPublished = true, n = 1 } = {}) =>
+    determineSheetBlurStatus(sheet, options, appIsPublished, n, log);
 
 describe('determineSheetBlurStatus (Cloud)', () => {
     test('no blur options: no blur, no reason', () => {
@@ -37,6 +37,49 @@ describe('determineSheetBlurStatus (Cloud)', () => {
                 options: { blurSheetStatus: ['published'] },
             })
         ).toEqual({ blurSheet: true, blurReason: BLUR_REASON.STATUS_PUBLISHED });
+    });
+
+    describe('in an app that is not published', () => {
+        // Qlik Sense Cloud gives a public sheet there `published`, but not `approved`.
+        const publicSheet = createSheet({ approved: false, published: true });
+
+        test.each([
+            ['approved is false', publicSheet],
+            ['approved is left out', createSheet({ published: true })],
+        ])('public sheet blurred when "public" is listed: %s', (_what, sheet) => {
+            expect(
+                run({ sheet, options: { blurSheetStatus: ['public'] }, appIsPublished: false })
+            ).toEqual({ blurSheet: true, blurReason: BLUR_REASON.STATUS_PUBLIC });
+        });
+
+        test('public sheet still blurred when only "published" is listed', () => {
+            expect(
+                run({
+                    sheet: publicSheet,
+                    options: { blurSheetStatus: ['published'] },
+                    appIsPublished: false,
+                })
+            ).toEqual({ blurSheet: true, blurReason: BLUR_REASON.STATUS_PUBLISHED });
+        });
+
+        test('private sheet blurred by neither status', () => {
+            expect(
+                run({
+                    sheet: createSheet({ approved: false, published: false }),
+                    options: { blurSheetStatus: ['published', 'public'] },
+                    appIsPublished: false,
+                })
+            ).toEqual({ blurSheet: false, blurReason: null });
+        });
+    });
+
+    test('"public" leaves a sheet alone that a user added to a published app', () => {
+        expect(
+            run({
+                sheet: createSheet({ approved: false, published: true }),
+                options: { blurSheetStatus: ['public'] },
+            })
+        ).toEqual({ blurSheet: false, blurReason: null });
     });
 
     test('undefined approved/published flags read as false rather than throwing', () => {

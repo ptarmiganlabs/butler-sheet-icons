@@ -206,7 +206,13 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                                 // pointed at.
                                 const { blurSheet, blurReason } = excludeSheet
                                     ? { blurSheet: false, blurReason: null }
-                                    : determineSheetBlurStatus(sheet, options, iSheetNum, logger);
+                                    : determineSheetBlurStatus(
+                                          sheet,
+                                          options,
+                                          appIsPublished,
+                                          iSheetNum,
+                                          logger
+                                      );
 
                                 // The ~230-column line with the sheet id, description,
                                 // approved/published/hidden fields lives at verbose now;
