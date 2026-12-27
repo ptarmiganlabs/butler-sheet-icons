@@ -599,6 +599,24 @@ describe('--tenanturl and --host accept a pasted URL (issue #1148)', () => {
     });
 });
 
+describe('--rejectUnauthorized help text', () => {
+    // It used to say "Ignore warnings when ...", which is what false does, so somebody who
+    // followed it got the opposite of what they asked for.
+    test.each(['create-sheet-thumbnails', 'remove-sheet-icons'])(
+        'qseow %s says what true does, and then what false does',
+        (name) => {
+            const option = buildQseowCommand()
+                .commands.find((cmd) => cmd.name() === name)
+                .options.find((opt) => opt.long === '--rejectUnauthorized');
+
+            expect(option.description).toMatch(
+                /^Refuse to connect if .* With false, any certificate is accepted\.$/
+            );
+            expect(option.defaultValue).toBe(false);
+        }
+    );
+});
+
 describe('--sense-version choices', () => {
     test('uses the shared QSEoW version list and defaults to 2026-May', () => {
         const option = thumbnailCommand(buildQseowCommand()).options.find(

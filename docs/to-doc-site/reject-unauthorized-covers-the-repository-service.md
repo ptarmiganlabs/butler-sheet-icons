@@ -41,9 +41,14 @@ The value of `--host` also has to be a name that is in the server's certificate.
 - **Something else than Qlik Sense answers.** This can be a proxy on the way that sends its login page. Butler Sheet Icons used to stop with a fatal error and a crash dump. Now it says what came back: `expected JSON, got "<html>…`.
 - **The connection is refused.** The message used to be only `QRS request error:AggregateError`. Now it has the address and the port that Butler Sheet Icons tried.
 
+## The help text is corrected
+
+`--help` and the interactive mode used to describe `--rejectUnauthorized` as "Ignore warnings when Sense certificate does not match the --host paramater". That is what `false` does. The text now says that `true` refuses to connect, and that any certificate is accepted with `false`. How the option works has not changed because of this.
+
 <!--
 For whoever publishes this:
 - It belongs under "SSL/TLS Configuration" on the QSEoW configuration page (docs/guide/configuration/qseow.md), with "Requires BSI <version of the release>".
+- The option tables in docs/reference/qseow.md are made from the help text: run `docs:cli-tables` with the version that has the new text.
 - Checked on a live server (May 2026) on 2026-12-27: the engine and the repository service present the same certificate, a call to the repository service works with `NODE_EXTRA_CA_CERTS` pointing to the exported `root.pem`, and without it the message is the one above.
 - Not checked there: a whole run with `--rejectUnauthorized true`. That has worked against a test server with a self-signed certificate.
 -->
