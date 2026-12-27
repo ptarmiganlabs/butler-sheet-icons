@@ -1,5 +1,36 @@
 # Changelog
 
+## [6.2.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.1.0...butler-sheet-icons-v6.2.0) (2026-12-27)
+
+
+### Features
+
+* put the open-source licence texts in every download ([82d78fd](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/82d78fd1dd9bc36cfa80fc39124ddbb343734b02))
+
+
+### Bug Fixes
+
+* apply --rejectUnauthorized to the repository service ([1b17616](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/1b1761619bfe143773f3e8d4b220a8267713faaf))
+* blur public sheets in Qlik Cloud apps that aren't published ([f558882](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/f55888286b90b7795617957bb6994947204869b7))
+* correct the help text of --rejectUnauthorized ([bb541a2](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/bb541a2f2943f551a1f706fe3f0bf0674a4fa9e1))
+* include the selection bar in sheet part 3 again ([65c5062](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/65c50623b54126dff75c83309fdad9f1f1b4f58d))
+* replace qrs-interact, which crashed on an answer that isn't JSON ([4527f03](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4527f0349cd7cdaa1df9c30c7ac017aae7d2246a))
+
+
+### Miscellaneous
+
+* add acorn as a direct development dependency ([da961da](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/da961da016c1cbbf7beaf74e090767296890d2ff))
+* make the licence texts when bundling ([b045b82](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b045b82705952dc1cac3974f3b2a673a2e87c6a8))
+
+
+### Documentation
+
+* archive the draft about blurred sheets, published with 6.1.0 ([b9c400f](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/b9c400f87fe58902b403db6365ff532f420cf85c))
+* archive the published drafts for 6.2.0 ([70cc2c9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/70cc2c9fbfc551af08f351884f6d21e5e5a8ea97))
+* describe the licence texts in the downloads ([459fe53](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/459fe5347e30d5f5c9b19671094d6b11ee427b2e))
+* describe which sheets --blur-sheet-status blurs ([c30bedd](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/c30beddd12b2bd7f4f762017ce5ec5ac40a68c54))
+* use a real server's message on the certificate check page ([df75e02](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/df75e02a05884f2dc2f0971fcbf0d2957b281fcc))
+
 ## [6.1.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.0.1...butler-sheet-icons-v6.1.0) (2026-12-25)
 
 
