@@ -70,6 +70,7 @@
         "@eslint/eslintrc": "^3.3.7",
         "@eslint/js": "^10.0.1",
         "@jest/globals": "^30.5.2",
+        "acorn": "^8.19.0",
         "esbuild": "^0.28.2",
         "eslint": "^10.15.0",
         "eslint-config-prettier": "^10.1.8",
