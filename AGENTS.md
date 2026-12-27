@@ -151,13 +151,21 @@ The live tests also run every week with nothing merged, because Qlik Sense can c
 - In SEA binaries, `__dirname`/`__filename` are unavailable; use the helpers in `src/lib/util/import-meta-url.js` (injected at build time)
 - Always clean up `build.cjs` and `sea-prep.blob` after builds
 
+### Licence texts in the downloads
+
+Every release zip and insider archive holds `THIRD-PARTY-NOTICES.txt` beside the program: the licences of Butler Sheet Icons, of Node.js and of the npm packages in the program.
+
+- `scripts/bundle.mjs bundle` makes it in `build/`, with `scripts/lib/third-party-notices.mjs`, from what esbuild bundled and the production packages in the lockfile. A variant build (`EXTENSIONS_MODULE` or `BUNDLE_TRANSFORM_MODULE` set) makes none and never stops for a licence; `scripts/extensions-canary.mjs` checks that.
+- **A build stops when a package has no licence text**, or a licence that is not on the list, and says which list in `third-party-notices.mjs` to add it to. Read what the package's authors state first. `src/__tests__/third-party-notices.test.js` finds the same on the pull request that adds the package.
+- Each release job reads its finished zip and stops unless it holds exactly the two files, as they were built. `src/__tests__/release-zips.test.js` runs those steps for Linux and Windows, `src/__tests__/macos-signing-workflow.test.js` for macOS.
+
 ### Windows code signing
 
 Releases are signed through **Azure Artifact Signing**, on GitHub-hosted runners, by three jobs in `ci.yaml`. No certificate is stored anywhere and no session has to be open: the signing job authenticates with GitHub's OIDC token.
 
 - `build-win64` runs `scripts/release-win.ps1`, which builds the binary unsigned, smoke-tests `--version` (a variant build's `butler-sheet-icons <version> (<variant>)` headline passes, as a stock one does), checks it carries no signature and records its SHA-256.
 - `sign-win64` checks that digest, signs in the `release-signing` environment, verifies the signature with signtool and with Windows, and fails unless the signer is **Ptarmigan Labs AB**. **It must never gain an `actions/checkout`, an `npm` step or a `./scripts` call** — that is what keeps a compromised dependency away from the signing identity. A step that needs the repository belongs in `build-win64` or `publish-win64`.
-- `publish-win64` zips `<tag>-win.zip` (`butler-sheet-icons.exe` only), checks the zipped executable is the one `sign-win64` verified, and attaches it to the draft release.
+- `publish-win64` zips `<tag>-win.zip` (`butler-sheet-icons.exe` and `THIRD-PARTY-NOTICES.txt`, nothing else), checks the zipped executable is the one `sign-win64` verified and the licence texts are the ones `build-win64` made, and attaches it to the draft release.
 - **Rehearse before a release depends on it:** `gh workflow run ci.yaml -R ptarmiganlabs/butler-sheet-icons --ref main -f rehearse_signing=true` builds and signs `main`'s HEAD and releases nothing; the signed binary stays as the `win64-signed` artifact for three days. It has to be `main`, because `release-signing` admits no other branch. Check that `sign-win64` actually ran, not just that the run is green.
 - Two things live outside the repository. The `release-signing` environment holds six variables: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `SIGNING_ENDPOINT`, `SIGNING_ACCOUNT_NAME`, `SIGNING_CERT_PROFILE_NAME`. And the Entra app needs a federated credential whose subject matches exactly what GitHub presents: `repo:ptarmiganlabs@6304190/butler-sheet-icons@381155354:environment:release-signing`. A mismatch fails the login with AADSTS700213. Regenerate the prefix rather than retyping it (`gh api repos/ptarmiganlabs/butler-sheet-icons/actions/oidc/customization/sub --jq .sub_claim_prefix`), and expect a repository or environment rename to break it.
 - Insiders builds are not signed.
@@ -167,8 +175,8 @@ Releases are signed through **Azure Artifact Signing**, on GitHub-hosted runners
 
 Releases, insider builds and the weekly `macos-signing-canary` are signed with the Developer ID on GitHub-hosted `macos-15`, by one workflow they all call, `sign-macos.yaml`. As for Windows, the job that holds the signing credentials runs no repository code.
 
-- **The caller's build job** runs `scripts/release-macos.sh`, or `scripts/insider-build-mac.sh`, which leaves the binary with an ad hoc signature, uploads it as `macos-arm64-unsigned`, and reports its SHA-256 as an output of the job. It holds no secret.
-- **`sign`** checks that it got the binary with that digest, signs in the `release-signing` environment, and verifies the signature: the identifier, the team, the hardened runtime and the timestamp. Then it zips the binary as `butler-sheet-icons/butler-sheet-icons`, the layout every release has had, and has Apple notarize that zip, refusing any verdict but `Accepted`. **It must never gain an `actions/checkout`, an `npm` step or a `./scripts` call, and must never run the binary.** Everything it needs is written out in the workflow, the entitlements included. A step that needs the repository belongs in the caller's build job or in `test`.
+- **The caller's build job** runs `scripts/release-macos.sh`, or `scripts/insider-build-mac.sh`, which leaves the binary with an ad hoc signature, uploads it as `macos-arm64-unsigned` and the licence texts as `macos-arm64-notices`, and reports the SHA-256 of both as outputs of the job. It holds no secret.
+- **`sign`** checks that it got both files with those digests, signs in the `release-signing` environment, and verifies the signature: the identifier, the team, the hardened runtime and the timestamp. Then it zips the binary as `butler-sheet-icons/butler-sheet-icons`, the layout every release has had, with the licence texts beside it, and has Apple notarize that zip, refusing any verdict but `Accepted`. **It must never gain an `actions/checkout`, an `npm` step or a `./scripts` call, and must never run the binary.** Everything it needs is written out in the workflow, the entitlements included. A step that needs the repository belongs in the caller's build job or in `test`.
 - **`test`** runs `npm run test:binary` on the binary, out of that zip, beside the source it was built from.
 - **`publish-macos-arm64`**, in `ci.yaml`, checks that it has the zip that was notarized, and attaches it to the draft release.
 - **The caller passes the five Apple secrets by name.** A called workflow gets no secret it is not passed, those of its own environment included. `sign-macos.yaml` declares them as required, so a run whose caller leaves one out is refused at its start.

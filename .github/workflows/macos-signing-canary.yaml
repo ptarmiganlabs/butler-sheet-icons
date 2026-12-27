@@ -34,6 +34,7 @@ jobs:
       contents: read
     outputs:
       sha256: ${{ steps.build.outputs.sha256 }}
+      notices_sha256: ${{ steps.build.outputs.notices_sha256 }}
     env:
       DIST_FILE_NAME: butler-sheet-icons
     steps:
@@ -75,13 +76,24 @@ jobs:
         run: |
           bash ./scripts/release-macos.sh
           sha256=$(shasum -a 256 butler-sheet-icons | cut -d ' ' -f 1)
+          notices_sha256=$(shasum -a 256 build/THIRD-PARTY-NOTICES.txt | cut -d ' ' -f 1)
           echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          echo "notices_sha256=$notices_sha256" >> "$GITHUB_OUTPUT"
 
       - name: Upload the unsigned binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-arm64-unsigned
           path: butler-sheet-icons
+          retention-days: 3
+          if-no-files-found: error
+
+      # The licence texts of what is in the binary, made as it was bundled. They go into the zip.
+      - name: Upload the licence texts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-arm64-notices
+          path: build/THIRD-PARTY-NOTICES.txt
           retention-days: 3
           if-no-files-found: error
 
@@ -100,5 +112,6 @@ jobs:
       PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
     with:
       sha256: ${{ needs.build.outputs.sha256 }}
+      notices-sha256: ${{ needs.build.outputs.notices_sha256 }}
       zip: canary-${{ github.run_id }}-macos-arm64.zip
       retention-days: 3

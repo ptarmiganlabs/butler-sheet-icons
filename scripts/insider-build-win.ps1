@@ -43,9 +43,9 @@ node scripts/bundle.mjs inject "${env:DIST_FILE_NAME}.exe"
 if ($LASTEXITCODE -ne 0) { throw "Injecting the SEA blob failed with exit code $LASTEXITCODE" }
 
 # -------------------
-# Create insider's build zip
+# Create insider's build zip, with the licence texts that bundling left in build/, as in a release
 $compress = @{
-    Path             = "./${env:DIST_FILE_NAME}.exe"
+    Path             = "./${env:DIST_FILE_NAME}.exe", "./build/THIRD-PARTY-NOTICES.txt"
     CompressionLevel = "Fastest"
     DestinationPath  = "${env:DIST_FILE_NAME}--win-x64--${env:GITHUB_SHA}.zip"
 }

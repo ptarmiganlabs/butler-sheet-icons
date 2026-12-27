@@ -51,6 +51,8 @@ on:
     paths:
       - 'scripts/bundle.mjs'
       - 'scripts/extensions-canary.mjs'
+      - 'scripts/lib/third-party-notices.mjs'
+      - 'scripts/lib/licence-texts/**'
       - 'src/lib/extensions/**'
       - 'build-script/sea-config.json'
       - '.github/workflows/extensions-canary.yaml'
