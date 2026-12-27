@@ -33,7 +33,7 @@ jest.unstable_mockModule('../qseow-qrs.js', () => ({
     setupQseowQrsConnection: jest.fn().mockReturnValue({ hostname: 'sense.example.com' }),
 }));
 
-// The repository's tags. Every qrs-interact instance the worker builds answers from this list:
+// The repository's tags. Every client the worker builds answers from this list:
 // the pre-flight's tag counts and tag list, and the plan facts' counts (always zero here).
 let repositoryTags = [];
 const qrsGet = jest.fn(async (url) => {
@@ -54,8 +54,8 @@ const qrsGet = jest.fn(async (url) => {
     }
     throw new Error(`unexpected QRS call: ${url}`);
 });
-jest.unstable_mockModule('qrs-interact', () => ({
-    default: jest.fn().mockImplementation(() => ({ Get: qrsGet })),
+jest.unstable_mockModule('../qrs-client.js', () => ({
+    QrsClient: jest.fn().mockImplementation(() => ({ Get: qrsGet })),
 }));
 
 const listAppsByTag = jest.fn().mockResolvedValue([{ id: 'tagged-app', name: 'Tagged' }]);

@@ -1,7 +1,5 @@
 import { jest, describe, test, expect } from '@jest/globals';
 import upath from 'upath';
-import extend from 'extend';
-import qrsInteractDefaults from 'qrs-interact/config/config.js';
 
 const BSI_EXECUTABLE_PATH = '/opt/butler-sheet-icons';
 
@@ -35,30 +33,11 @@ describe('setupQseowQrsConnection', () => {
         expect(config.portNumber).toBe(4242);
     });
 
-    test('the port survives the merge qrs-interact does with its own defaults', () => {
-        // The test that was missing. The old assertions checked the key this
-        // function *produces* against itself, so a spelling qrs-interact does not
-        // read passed happily: `portnumber` was merged in as a second key and the
-        // library went on using its own default of 4242, which made --qrsport a
-        // no-op on the command line as well as in the wizard.
-        //
-        // This asserts the contract instead - the merge the library actually
-        // performs, against the defaults it actually ships - so a re-typo fails
-        // here rather than silently on a customer's non-standard port.
-        const merged = extend(
-            true,
-            { ...qrsInteractDefaults },
-            setupQseowQrsConnection({ ...BASE_OPTIONS, qrsport: '4999' })
-        );
-
-        expect(merged.portNumber).toBe('4999');
-    });
-
-    test('always connects directly to QRS, with no virtual proxy', () => {
+    test('never goes through a virtual proxy', () => {
         // BSI deliberately bypasses virtual proxies when talking to QRS.
         const config = setupQseowQrsConnection({ ...BASE_OPTIONS, prefix: 'some-proxy' });
 
-        expect(config.virtualProxyPrefix).toBe('');
+        expect(JSON.stringify(config)).not.toContain('some-proxy');
     });
 
     test('resolves relative cert paths against the BSI executable directory', () => {
@@ -119,7 +98,7 @@ describe('setupQseowQrsConnection', () => {
     });
 
     test('sends JSON when asked to, for a write with a body (issue #1209)', () => {
-        // qrs-interact's Put sends whatever is configured here, so a JSON body sent as png
+        // The client's Put sends whatever is configured here, so a JSON body sent as png
         // would reach QRS mislabelled.
         const config = setupQseowQrsConnection(BASE_OPTIONS, { contentType: 'application/json' });
 
@@ -127,7 +106,7 @@ describe('setupQseowQrsConnection', () => {
         expect(config.headers['X-Qlik-User']).toBe('UserDirectory=INTERNAL;UserId=sa_api');
     });
 
-    test('returns only the keys qrs-interact consumes', () => {
+    test('returns only the keys QrsClient reads', () => {
         const config = setupQseowQrsConnection(BASE_OPTIONS);
 
         expect(Object.keys(config).sort()).toEqual([
@@ -135,7 +114,7 @@ describe('setupQseowQrsConnection', () => {
             'headers',
             'hostname',
             'portNumber',
-            'virtualProxyPrefix',
+            'rejectUnauthorized',
         ]);
     });
 });

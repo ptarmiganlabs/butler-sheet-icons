@@ -73,7 +73,7 @@ const whatSheetsShow = () =>
     );
 
 /** The QRS client, over {@link server}. */
-class FakeQrsInteract {
+class FakeQrsClient {
     /**
      * Answers the lookups a run makes before it captures.
      *
@@ -174,7 +174,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     bsiExecutablePath: os.tmpdir(),
 }));
 
-jest.unstable_mockModule('qrs-interact', () => ({ default: FakeQrsInteract }));
+jest.unstable_mockModule('../qrs-client.js', () => ({ QrsClient: FakeQrsClient }));
 jest.unstable_mockModule('../qseow-qrs.js', () => ({ setupQseowQrsConnection: () => ({}) }));
 jest.unstable_mockModule('../qseow-enigma.js', () => ({ setupEnigmaConnection: () => ({}) }));
 

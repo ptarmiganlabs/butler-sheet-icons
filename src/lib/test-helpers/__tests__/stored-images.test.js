@@ -11,7 +11,7 @@ const realQpsSession = await import('../../qseow/qseow-qps-session.js');
 const realSessionLogin = await import('../../qseow/qseow-session-login.js');
 
 jest.unstable_mockModule('axios', () => ({ default: axios }));
-jest.unstable_mockModule('qrs-interact', () => ({ default: class {} }));
+jest.unstable_mockModule('../../qseow/qrs-client.js', () => ({ QrsClient: class {} }));
 jest.unstable_mockModule('../../qseow/qseow-qrs.js', () => ({
     setupQseowQrsConnection: () => ({}),
 }));

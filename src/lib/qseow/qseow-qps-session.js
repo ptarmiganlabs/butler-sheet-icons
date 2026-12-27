@@ -3,7 +3,6 @@ import https from 'node:https';
 import crypto from 'node:crypto';
 
 import axios from 'axios';
-import qrsInteract from 'qrs-interact';
 
 import { getCertFilePaths } from '../util/cert.js';
 import { CertError, QseowError } from '../util/errors.js';
@@ -11,6 +10,7 @@ import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
 import { QSEOW_DEFAULT_QPS_PORT } from './qseow-qps-port.js';
 import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { qrsGetList } from './qrs-response.js';
+import { QrsClient } from './qrs-client.js';
 import { qrsFilterValue, qrsPathWithFilter } from './qrs-filter.js';
 
 export { QSEOW_DEFAULT_QPS_PORT };
@@ -477,7 +477,7 @@ export const AMBIGUOUS_VIRTUAL_PROXY = 'BSI_AMBIGUOUS_VIRTUAL_PROXY';
  */
 export const readVirtualProxySessionConfig = async (options) => {
     const prefix = normalizeVirtualProxyPrefix(options.prefix);
-    const qrs = new qrsInteract(setupQseowQrsConnection(options));
+    const qrs = new QrsClient(setupQseowQrsConnection(options));
     const proxies = await qrsGetList(
         qrs,
         qrsPathWithFilter('virtualproxyconfig/full', `prefix eq '${qrsFilterValue(prefix)}'`)

@@ -1,11 +1,11 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
 const Get = jest.fn();
-const qrsInteract = jest.fn(function QrsInteract() {
+const QrsClient = jest.fn(function QrsClient() {
     this.Get = Get;
 });
 
-jest.unstable_mockModule('qrs-interact', () => ({ default: qrsInteract }));
+jest.unstable_mockModule('../qrs-client.js', () => ({ QrsClient }));
 
 const setupQseowQrsConnection = jest
     .fn()
@@ -117,7 +117,7 @@ describe('qseowVerifyContentLibraryExists', () => {
         await qseowVerifyContentLibraryExists(OPTIONS);
 
         expect(setupQseowQrsConnection).toHaveBeenCalledWith(OPTIONS);
-        expect(qrsInteract).toHaveBeenCalledWith({
+        expect(QrsClient).toHaveBeenCalledWith({
             hostname: 'sense.example.com',
             portNumber: 4242,
         });

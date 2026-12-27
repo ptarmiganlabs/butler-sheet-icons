@@ -8,30 +8,6 @@ import {
 } from '../qrs-filter.js';
 
 /**
- * Replicates the query-string handling inside `qrs-interact`'s `getFullPath`, so the tests can
- * assert what QRS actually receives rather than what we handed the library.
- *
- * The library only encodes when the string looks un-encoded, and it uses `encodeURI`, which
- * leaves `&` alone. Both details are why `qrsPathWithFilter` has to pre-encode.
- *
- * @param {string} path - Path as handed to `qrsInteract.Get`.
- *
- * @returns {string} The path after the library's own encoding step.
- */
-const throughQrsInteract = (path) => {
-    const indexOfSlash = path.lastIndexOf('/');
-    const indexOfQuery = path.lastIndexOf('?');
-    if (indexOfQuery <= indexOfSlash) {
-        return path;
-    }
-
-    const queryString = path.substr(indexOfQuery + 1);
-    const encoded = queryString === decodeURI(queryString) ? encodeURI(queryString) : queryString;
-
-    return `${path.substring(0, indexOfQuery + 1)}${encoded}`;
-};
-
-/**
  * Extracts what QRS parses: the `filter` parameter, after the URL layer has decoded it.
  *
  * @param {string} path - Path as it goes over the wire.
@@ -137,12 +113,10 @@ describe('qrsFilterAnyOf', () => {
 });
 
 describe('qrsPathWithFilter', () => {
-    test('survives qrs-interact without being double-encoded', () => {
+    test('encodes the filter once', () => {
         const path = qrsPathWithFilter('app/full', qrsFilterAnyOf('tags.name', 'R&D'));
 
-        // The library must pass it through untouched. Pre-encoding only the `&` would trip the
-        // library's guard and turn `%26` into `%2526`.
-        expect(throughQrsInteract(path)).toBe(path);
+        expect(path).toContain('%26');
         expect(path).not.toContain('%2526');
     });
 
@@ -151,7 +125,7 @@ describe('qrsPathWithFilter', () => {
         // answers 400::Missing parameter value(s).
         const path = qrsPathWithFilter('app/full', qrsFilterAnyOf('tags.name', 'R&D'));
 
-        expect(filterAsQrsSeesIt(throughQrsInteract(path))).toBe("(tags.name eq 'R&D')");
+        expect(filterAsQrsSeesIt(path)).toBe("(tags.name eq 'R&D')");
     });
 
     test.each([
@@ -166,13 +140,13 @@ describe('qrsPathWithFilter', () => {
     ])('round-trips a value containing %s', (_label, value) => {
         const path = qrsPathWithFilter('app/full', qrsFilterAnyOf('tags.name', value));
 
-        expect(filterAsQrsSeesIt(throughQrsInteract(path))).toBe(`(tags.name eq '${value}')`);
+        expect(filterAsQrsSeesIt(path)).toBe(`(tags.name eq '${value}')`);
     });
 
     test('round-trips a quote as the backslash-escaped form QRS expects', () => {
         const path = qrsPathWithFilter('app/full', qrsFilterAnyOf('tags.name', "Q1'25"));
 
-        expect(filterAsQrsSeesIt(throughQrsInteract(path))).toBe("(tags.name eq 'Q1\\'25')");
+        expect(filterAsQrsSeesIt(path)).toBe("(tags.name eq 'Q1\\'25')");
     });
 
     test('keeps a compound filter intact', () => {
@@ -183,7 +157,7 @@ describe('qrsPathWithFilter', () => {
         )}`;
         const path = qrsPathWithFilter('app/object/full', filter);
 
-        expect(filterAsQrsSeesIt(throughQrsInteract(path))).toBe(filter);
+        expect(filterAsQrsSeesIt(path)).toBe(filter);
     });
 
     test('preserves a leading slash in the endpoint', () => {

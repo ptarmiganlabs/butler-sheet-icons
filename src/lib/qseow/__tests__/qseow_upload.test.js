@@ -13,11 +13,11 @@ jest.unstable_mockModule('fs', () => ({
 }));
 
 const Post = jest.fn().mockResolvedValue({ statusCode: 201 });
-const qrsInteract = jest.fn(function QrsInteract() {
+const QrsClient = jest.fn(function QrsClient() {
     this.Post = Post;
 });
 
-jest.unstable_mockModule('qrs-interact', () => ({ default: qrsInteract }));
+jest.unstable_mockModule('../qrs-client.js', () => ({ QrsClient }));
 
 const setupQseowQrsConnection = jest.fn().mockReturnValue({ hostname: 'sense.example.com' });
 
@@ -116,7 +116,7 @@ describe('qseowUploadToContentLibrary', () => {
         );
 
         expect(setupQseowQrsConnection).toHaveBeenCalledWith(BASE_OPTIONS);
-        expect(qrsInteract).toHaveBeenCalledWith({ hostname: 'sense.example.com' });
+        expect(QrsClient).toHaveBeenCalledWith({ hostname: 'sense.example.com' });
     });
 
     test('reads each file from the app-specific image folder', async () => {

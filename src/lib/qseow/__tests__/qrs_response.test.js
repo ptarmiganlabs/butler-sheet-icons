@@ -4,7 +4,7 @@ import { qrsGetList, qrsGetEntity, qrsPut } from '../qrs-response.js';
 import { QseowError } from '../../util/errors.js';
 
 /**
- * Builds a qrs-interact stand-in whose `Get` resolves to the supplied response.
+ * Builds a stand-in for `QrsClient` whose `Get` resolves to the supplied response.
  *
  * @param {object} response - What `Get` should resolve to.
  *

@@ -17,12 +17,11 @@
  * Under `test-helpers/` for the reason given in `sheet-icon-state.js`.
  */
 
-import qrsInteract from 'qrs-interact';
-
 import { readCloudAppContext } from '../cloud/cloud-app-context.js';
 import { setupEnigmaConnection as setupCloudEnigmaConnection } from '../cloud/cloud-enigma.js';
 import { cloudPlanApp } from '../cloud/cloud-plan-app.js';
 import QlikSaas from '../cloud/cloud-repo.js';
+import { QrsClient } from '../qseow/qrs-client.js';
 import { qrsPathWithFilter } from '../qseow/qrs-filter.js';
 import { qrsGetList } from '../qseow/qrs-response.js';
 import { setupEnigmaConnection as setupQseowEnigmaConnection } from '../qseow/qseow-enigma.js';
@@ -62,7 +61,7 @@ const MEANING = {
  */
 export const readQseowSheetFacts = async (options, appId) => {
     const inRepository = await qrsGetList(
-        new qrsInteract(setupQseowQrsConnection(options)),
+        new QrsClient(setupQseowQrsConnection(options)),
         qrsPathWithFilter('app/object/full', `app.id eq ${appId} and objectType eq 'sheet'`)
     );
     const sheets = await readSheetIconState(setupQseowEnigmaConnection(appId, options), appId, {

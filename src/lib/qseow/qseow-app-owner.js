@@ -1,7 +1,6 @@
-import qrsInteract from 'qrs-interact';
-
 import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { qrsGetEntity, qrsGetList, qrsPut } from './qrs-response.js';
+import { QrsClient } from './qrs-client.js';
 import { qrsFilterValue, qrsPathWithFilter } from './qrs-filter.js';
 import { readQseowBrowserUser } from './qseow-app-session.js';
 import { QseowError } from '../util/errors.js';
@@ -116,7 +115,7 @@ const asOwner = (user) => ({
  * @throws {QseowError} When QRS has no such user, or more than one.
  */
 export const findQseowOwner = async (options, { userDirectory, userId }, source) => {
-    const qrs = new qrsInteract(setupQseowQrsConnection(options));
+    const qrs = new QrsClient(setupQseowQrsConnection(options));
     const filter = `userDirectory eq '${qrsFilterValue(userDirectory)}' and userId eq '${qrsFilterValue(userId)}'`;
     const users = await qrsGetList(qrs, qrsPathWithFilter('user', filter));
 
@@ -193,10 +192,7 @@ export const resolveQseowOwnerTarget = async (options, { dryRun }) => {
  * @throws {QseowError} When the app cannot be read, or QRS does not say who owns it.
  */
 const inspectQseowApp = async (options, appId) => {
-    const app = await qrsGetEntity(
-        new qrsInteract(setupQseowQrsConnection(options)),
-        appPath(appId)
-    );
+    const app = await qrsGetEntity(new QrsClient(setupQseowQrsConnection(options)), appPath(appId));
 
     if (!app.owner?.id) {
         throw new QseowError(`QRS did not say who owns app ${appId}.`);
@@ -234,10 +230,10 @@ const currentQseowOwnerId = async (options, appId) =>
  * @throws {QseowError|Error} When QRS refuses or cannot be reached.
  */
 const writeQseowOwner = async (options, path, owner) => {
-    const entity = await qrsGetEntity(new qrsInteract(setupQseowQrsConnection(options)), path);
+    const entity = await qrsGetEntity(new QrsClient(setupQseowQrsConnection(options)), path);
 
     await qrsPut(
-        new qrsInteract(setupQseowQrsConnection(options, { contentType: 'application/json' })),
+        new QrsClient(setupQseowQrsConnection(options, { contentType: 'application/json' })),
         path,
         { ...entity, owner: owner.reference }
     );
@@ -262,7 +258,7 @@ const writeQseowOwner = async (options, path, owner) => {
 const listQseowObjectsOwnedBy = async (options, appId, ownerId) => {
     const filter = `app.id eq ${checkedId(appId, 'app')} and owner.id eq ${checkedId(ownerId, 'user')}`;
     const objects = await qrsGetList(
-        new qrsInteract(setupQseowQrsConnection(options)),
+        new QrsClient(setupQseowQrsConnection(options)),
         qrsPathWithFilter('app/object', filter)
     );
 

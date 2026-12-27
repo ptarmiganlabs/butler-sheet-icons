@@ -3,21 +3,21 @@ import { QseowError } from '../util/errors.js';
 /**
  * Reads a list-shaped response from QRS and returns its body as an array.
  *
- * The single place that interprets a `qrs-interact` response body. The library resolves a 200
- * with whatever `JSON.parse` produced, so a reverse proxy answering with an HTML error page, or
- * QRS answering with an error object, arrives as a perfectly ordinary resolved value. Call sites
- * that reached into `.body` directly each guessed differently about what that meant:
+ * The single place that interprets a response body from QRS. `QrsClient` hands over any answer
+ * that is JSON, so QRS answering with an error object arrives as a perfectly ordinary resolved
+ * value. Call sites that reached into `.body` directly each guessed differently about what that
+ * meant:
  *
  * - `body.length > 0` on an error object is `undefined > 0`, i.e. false, which reads as
  *   "nothing matched" and gets reported to the operator as "content library does not exist".
- * - `body.length > 0` on an HTML string is *true*, so a 502 page reads as a successful match.
+ * - `body.length > 0` on a string is *true*, so a quoted message reads as a successful match.
  * - `body.map(...)` on either throws `TypeError: ... is not a function`, surfacing as an
  *   internal error that names nothing useful.
  *
  * An empty result and an unusable one are different answers, so they get different treatment
  * here: `[]` is returned, anything else throws.
  *
- * @param {object} qrsInteractInstance - A configured `qrs-interact` instance.
+ * @param {object} qrsClient - The client for the repository service.
  * @param {string} apiUrl - QRS API path, e.g. `app/full?filter=...`.
  *
  * @returns {Promise<Array<object>>} The response body. Empty when nothing matched.
@@ -26,8 +26,8 @@ import { QseowError } from '../util/errors.js';
  *   either as "nothing matched" lets a broken QRS look like a successful run that simply had no
  *   work to do.
  */
-export const qrsGetList = async (qrsInteractInstance, apiUrl) => {
-    const result = await qrsInteractInstance.Get(apiUrl);
+export const qrsGetList = async (qrsClient, apiUrl) => {
+    const result = await qrsClient.Get(apiUrl);
 
     // A non-success status is not an empty result. 403 in particular means the service account
     // may not read this, which the caller previously reported as "the content library does not
@@ -61,7 +61,7 @@ export const qrsGetList = async (qrsInteractInstance, apiUrl) => {
  * or a body without a numeric `value` throws rather than reading as zero -
  * "nothing matched" and "the answer is unusable" are different answers.
  *
- * @param {object} qrsInteractInstance - A configured `qrs-interact` instance.
+ * @param {object} qrsClient - The client for the repository service.
  * @param {string} apiUrl - QRS count path, e.g. `app/object/count?filter=...`.
  *
  * @returns {Promise<number>} The count.
@@ -69,8 +69,8 @@ export const qrsGetList = async (qrsInteractInstance, apiUrl) => {
  * @throws {QseowError} When the status is not a success, or the body carries
  *   no numeric `value`.
  */
-export const qrsGetCount = async (qrsInteractInstance, apiUrl) => {
-    const result = await qrsInteractInstance.Get(apiUrl);
+export const qrsGetCount = async (qrsClient, apiUrl) => {
+    const result = await qrsClient.Get(apiUrl);
 
     const status = result?.statusCode;
     if (status !== undefined && (status < 200 || status > 299)) {
@@ -92,7 +92,7 @@ export const qrsGetCount = async (qrsInteractInstance, apiUrl) => {
 /**
  * Describes a parsed response body for an error message.
  *
- * @param {unknown} body - What `qrs-interact` resolved with.
+ * @param {unknown} body - What `QrsClient` resolved with.
  *
  * @returns {string} `null`, `array`, or the `typeof`.
  */
@@ -111,7 +111,7 @@ const shapeOf = (body) => {
  * but is not an entity - a list, a quoted string, `null` - throws rather than being read as one.
  * `qrsGetList` cannot serve here, because it rightly refuses anything that is not a list.
  *
- * @param {object} qrsInteractInstance - A configured `qrs-interact` instance.
+ * @param {object} qrsClient - The client for the repository service.
  * @param {string} apiUrl - QRS API path, e.g. `app/<id>`.
  *
  * @returns {Promise<object>} The entity.
@@ -119,8 +119,8 @@ const shapeOf = (body) => {
  * @throws {QseowError} When the status is not a success, or the body is not a single object
  *   carrying an `id`.
  */
-export const qrsGetEntity = async (qrsInteractInstance, apiUrl) => {
-    const result = await qrsInteractInstance.Get(apiUrl);
+export const qrsGetEntity = async (qrsClient, apiUrl) => {
+    const result = await qrsClient.Get(apiUrl);
 
     const status = result?.statusCode;
     if (status !== undefined && (status < 200 || status > 299)) {
@@ -140,12 +140,12 @@ export const qrsGetEntity = async (qrsInteractInstance, apiUrl) => {
 /**
  * Writes one QRS entity with `PUT` and returns what QRS answered.
  *
- * `qrs-interact` already rejects anything but 200 and 204; the status is checked again here so
- * the guarantee does not rest on a dependency's internals, as {@link qrsGetList} does for reads.
- * The instance must be configured for a JSON body - see `setupQseowQrsConnection`'s
+ * `QrsClient` already rejects a refused call; the status is checked again here so the guarantee
+ * does not rest on another module, as {@link qrsGetList} does for reads.
+ * The client must be configured for a JSON body - see `setupQseowQrsConnection`'s
  * `contentType`.
  *
- * @param {object} qrsInteractInstance - A configured `qrs-interact` instance.
+ * @param {object} qrsClient - The client for the repository service.
  * @param {string} apiUrl - QRS API path, e.g. `app/<id>`.
  * @param {object} body - The entity to write, including its current `modifiedDate`.
  *
@@ -153,8 +153,8 @@ export const qrsGetEntity = async (qrsInteractInstance, apiUrl) => {
  *
  * @throws {QseowError} When the status is not a success.
  */
-export const qrsPut = async (qrsInteractInstance, apiUrl, body) => {
-    const result = await qrsInteractInstance.Put(apiUrl, body);
+export const qrsPut = async (qrsClient, apiUrl, body) => {
+    const result = await qrsClient.Put(apiUrl, body);
 
     const status = result?.statusCode;
     if (status !== undefined && (status < 200 || status > 299)) {

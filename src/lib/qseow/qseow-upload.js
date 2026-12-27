@@ -1,9 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import qrsInteract from 'qrs-interact';
 
 import { logger, setLoggingLevel } from '../../globals.js';
 import { QseowError } from '../util/errors.js';
+import { QrsClient } from './qrs-client.js';
 import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { logError } from '../util/log-error.js';
 
@@ -125,7 +125,7 @@ export const qseowUploadToContentLibrary = async (createdFiles, appId, options) 
 
         const qseowConfigQrs = setupQseowQrsConnection(options);
 
-        const qrsInteractInstance = new qrsInteract(qseowConfigQrs);
+        const qrsClient = new QrsClient(qseowConfigQrs);
 
         logger.debug(`QSEoW QRS config: ${JSON.stringify(qseowConfigQrs, null, 2)}`);
 
@@ -167,7 +167,7 @@ export const qseowUploadToContentLibrary = async (createdFiles, appId, options) 
 
                     const fileData = fs.readFileSync(fileFullPath);
 
-                    const result = await qrsInteractInstance.Post(apiUrl, fileData, 'image/png');
+                    const result = await qrsClient.Post(apiUrl, fileData, 'image/png');
                     logger.debug(`QSEoW image upload result=${JSON.stringify(result)}`);
                     logger.verbose(`QSEoW image upload done: ${JSON.stringify(file)}`);
 

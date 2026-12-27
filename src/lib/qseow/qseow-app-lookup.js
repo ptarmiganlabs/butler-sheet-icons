@@ -1,8 +1,7 @@
-import qrsInteract from 'qrs-interact';
-
 import { logger } from '../../globals.js';
 import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { qrsGetList } from './qrs-response.js';
+import { QrsClient } from './qrs-client.js';
 import { qrsFilterAnyOf, qrsPathWithFilter } from './qrs-filter.js';
 
 /**
@@ -52,7 +51,7 @@ const asApp = (app) => ({ id: app.id, name: app.name ?? app.id });
 export const listAppsByTag = async (options) => {
     const qseowConfigQrs = setupQseowQrsConnection(options);
 
-    const qrsInteractInstance = new qrsInteract(qseowConfigQrs);
+    const qrsClient = new QrsClient(qseowConfigQrs);
 
     // The QRS config is deliberately not dumped here. Both callers reach qseow-process-app.js
     // or qseow-upload.js in the same run, and both log it there, so repeating it adds nothing -
@@ -67,7 +66,7 @@ export const listAppsByTag = async (options) => {
 
     // Through qrsGetList, so a QRS response that is not a list fails as itself rather than as
     // `TypeError: result.body.map is not a function` from somewhere further down.
-    const apps = await qrsGetList(qrsInteractInstance, qrsPathWithFilter('app/full', filter));
+    const apps = await qrsGetList(qrsClient, qrsPathWithFilter('app/full', filter));
 
     return apps.map(asApp);
 };
@@ -92,9 +91,9 @@ export const listAppsByTag = async (options) => {
  * @returns {Promise<Array<{id: string, name: string}>>} Every readable app.
  */
 export const listAllApps = async (options) => {
-    const qrsInteractInstance = new qrsInteract(setupQseowQrsConnection(options));
+    const qrsClient = new QrsClient(setupQseowQrsConnection(options));
 
-    const apps = await qrsGetList(qrsInteractInstance, 'app/full');
+    const apps = await qrsGetList(qrsClient, 'app/full');
 
     return apps.map(asApp);
 };
