@@ -42,7 +42,9 @@ const options = {
     logonpwd: process.env.BSI_LOGON_PWD,
     includesheetpart: process.env.BSI_INCLUDE_SHEET_PART || '1',
     qliksensetag: process.env.BSI_QLIK_SENSE_TAG || '',
-    senseVersion: process.env.BSI_SENSE_VERSION,
+    // Not BSI_SENSE_VERSION, as in the other suites: this one asks the server for its release, which
+    // is what a run does when nobody names one (issue #1088).
+    senseVersion: 'auto',
     browser: process.env.BSI_BROWSER || 'chrome',
     // These options bypass Commander, so the CLI default is not applied for them - the fallback
     // here is the default. It read 'latest', which is how this suite came to run against a Chrome
@@ -75,7 +77,6 @@ test(
                 'BSI_LOGON_PWD',
                 'BSI_CERT_FILE',
                 'BSI_CERT_KEY_FILE',
-                'BSI_SENSE_VERSION',
             ],
             secret: ['BSI_LOGON_PWD'],
             informational: [
