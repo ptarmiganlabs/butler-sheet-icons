@@ -4,6 +4,7 @@ import { logger } from '../../globals.js';
 import { CertError, QseowError } from '../util/errors.js';
 import { describeWithCauses } from '../util/log-error.js';
 import { isInterrupted, registerInterruptAction } from '../util/interrupt.js';
+import { readSenseErrorDialog } from '../util/sense-error-dialog.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
 import {
     AMBIGUOUS_VIRTUAL_PROXY,
@@ -430,8 +431,8 @@ export const startQpsSessionSignIn = async (page, options) => {
  * The hub's own message is "You cannot access Qlik Sense because you have no access pass." The
  * page is English in the browser BSI launches. Matched on "you have no access pass", not on
  * "no access pass" alone: the check reads the whole page, and an app that reports on licences
- * can well have a sheet called "Users with no access pass". And only off the app: see
- * {@link isOnApp}.
+ * can well have a sheet called "Users with no access pass". On the app, only Qlik Sense's error
+ * dialog is read: see {@link saysNoAccessPass}.
  */
 const NO_ACCESS_PASS_PATTERN = /you have no access pass/i;
 
@@ -454,10 +455,6 @@ const pageText = async (page) => {
 /**
  * Whether the browser is still on an app, rather than sent somewhere else.
  *
- * Qlik Sense sends a user without an access pass away from the app, to the hub's message. A page
- * still on the app was let in, and its own text - the description, sheet titles - may well
- * mention access passes, so the access-pass check is not run there.
- *
  * @param {object} page - Puppeteer page.
  *
  * @returns {boolean} `true` when the page's URL path is an app's.
@@ -472,11 +469,29 @@ const isOnApp = (page) => {
 };
 
 /**
+ * Whether Qlik Sense says that the user has no access pass.
+ *
+ * It says so in one of two places. Either it sends the browser away from the app, to a page with
+ * the message, or it stays on the app and shows the message in its error dialog, as May 2026 does.
+ * On the app only the dialog is read: the app's own text - the description, sheet titles - may
+ * well mention access passes.
+ *
+ * @param {object} page - Puppeteer page, navigated.
+ *
+ * @returns {Promise<boolean>} `true` when the message is showing.
+ */
+const saysNoAccessPass = async (page) => {
+    const text = isOnApp(page) ? await readSenseErrorDialog(page, logger) : await pageText(page);
+
+    return NO_ACCESS_PASS_PATTERN.test(text ?? '');
+};
+
+/**
  * Checks, once the browser has opened the app or hub, that the session signed it in.
  *
  * In this order, each a different fix for the administrator:
  *
- * 1. The "no access pass" page: the session was accepted, but the user may not use Qlik Sense.
+ * 1. The "no access pass" message: the session was accepted, but the user may not use Qlik Sense.
  *    Said as that, not left to surface later as a sheet that never rendered.
  * 2. An HTTP error page: the proxy turned the browser away.
  * 3. The login form: the proxy did not find the session in the cookie.
@@ -504,7 +519,7 @@ export const assertQpsSessionSignedIn = async (
     const prefix = normalizeVirtualProxyPrefix(options.prefix);
     const notSignedIn = `${logPrefix}: not signed in with --login-method session`;
 
-    if (!isOnApp(page) && NO_ACCESS_PASS_PATTERN.test(await pageText(page))) {
+    if (await saysNoAccessPass(page)) {
         throw new QseowError(
             `${notSignedIn}: the proxy accepted the session, but Qlik Sense says ${user} has no access pass. Give ${user} an access pass under License management in the QMC, or use a user who has one, then run again.`
         );
