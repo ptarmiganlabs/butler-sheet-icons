@@ -175,6 +175,13 @@ export BSI_HOST="your-qseow-server"
 export BSI_CERT_FILE="path/to/client.pem"
 export BSI_CERT_KEY_FILE="path/to/client_key.pem"
 export BSI_APP_ID="app-guid"
+# For the QSEoW tests that pick apps by tag. They replace the thumbnails of the listed apps, which
+# must be exactly the apps with the tag, two or more. Use another user than BSI_LOGON_USER_ID: Qlik
+# Sense allows a user five sign-ins in six minutes. No password is needed.
+export BSI_TAG_TEST_TAG="your-test-tag"
+export BSI_TAG_TEST_APP_IDS="first-app-guid,second-app-guid"
+export BSI_TAG_TEST_LOGON_USER_DIR="your-user-directory"
+export BSI_TAG_TEST_LOGON_USER_ID="your-second-test-user"
 
 # For QS Cloud tests (optional for development)
 export BSI_CLOUD_TENANT_URL="https://your-tenant.qlikcloud.com"
