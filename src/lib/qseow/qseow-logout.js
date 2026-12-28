@@ -6,6 +6,11 @@ import { describeWithCauses } from '../util/log-error.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
 import { CertError } from '../util/errors.js';
 import {
+    describeSenseRelease,
+    isSenseReleaseUncertain,
+    senseReleaseOf,
+} from './qseow-sense-release.js';
+import {
     QSEOW_DEFAULT_QPS_PORT,
     deleteQpsSession,
     findQpsSessionCookie,
@@ -104,7 +109,7 @@ export const buildQseowLogoutOptions = (options, { hubUrl, pageTimeout, qpsSessi
     hubUrl,
     pageTimeout,
     pagewait: options.pagewait,
-    senseVersion: options.senseVersion,
+    senseRelease: senseReleaseOf(options),
     qpsSession,
 });
 
@@ -365,7 +370,8 @@ const logoutViaHub = async (page, logoutOptions, xpathHubUserPageButton, legacyL
  * @param {string} options.hubUrl - URL of the Qlik Sense hub.
  * @param {number} options.pageTimeout - Navigation timeout in milliseconds.
  * @param {number|string} options.pagewait - Delay between browser actions in seconds.
- * @param {string} options.senseVersion - Configured Qlik Sense release label.
+ * @param {object} options.senseRelease - The Qlik Sense release the selectors are for, and where it
+ *     came from: see `qseow-sense-release.js`.
  * @param {string} xpathHubUserPageButton - Version-specific user-menu button selector.
  * @param {string} legacyLogoutButton - Version-specific positional logout selector.
  *
@@ -439,14 +445,22 @@ export const qseowLogout = async (page, options, xpathHubUserPageButton, legacyL
         logger.error(
             `QSEOW: Could not log out of Qlik Sense - both the proxy session API and the hub's user menu failed.`
         );
+        // Destructured for the same reason as `qpsSession` above.
+        const { senseRelease } = options;
         logger.error(
-            `QSEOW: This usually means the Qlik Sense web client or proxy has changed and Butler Sheet Icons needs updating. You ran with --sense-version ${options.senseVersion}.`
+            `QSEOW: This usually means the Qlik Sense web client or proxy has changed and Butler Sheet Icons needs updating. This run was made for Qlik Sense ${senseRelease.label} (${describeSenseRelease(senseRelease)}).`
         );
+        // Only then: for a release the server named, or the user did, the flag would change nothing.
+        if (isSenseReleaseUncertain(senseRelease)) {
+            logger.error(
+                `QSEOW: Butler Sheet Icons is not sure of that release. If the server runs another one, name it with --sense-version.`
+            );
+        }
         logger.error(
             `QSEOW: Thumbnail generation completed, but logout was skipped. Processing will continue; if upload and sheet updates complete, only logout will have failed.`
         );
         logger.error(
-            `QSEOW: Please report this to support@ptarmiganlabs.com or https://github.com/ptarmiganlabs/butler-sheet-icons/issues/new, including the Qlik Sense version and --sense-version value.`
+            `QSEOW: Please report this to support@ptarmiganlabs.com or https://github.com/ptarmiganlabs/butler-sheet-icons/issues/new, including the Qlik Sense version of the server and the release named above.`
         );
         return false;
     }

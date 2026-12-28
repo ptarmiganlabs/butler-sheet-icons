@@ -169,6 +169,33 @@ describe('QrsClient: what it sends', () => {
         expect(new Set(keys).size).toBe(2);
     });
 
+    test('gives up when the signal of a Get is aborted, and closes the connection', async () => {
+        const closed = new Promise((resolve) => {
+            respond = (request) => request.socket.on('close', resolve);
+        });
+
+        const err = await errorOf(makeClient().Get('about', { signal: AbortSignal.timeout(100) }));
+
+        expect(err.message).toMatch(/^QRS request error:/);
+        await closed;
+    });
+
+    test('gives up in the middle of an answer too', async () => {
+        const closed = new Promise((resolve) => {
+            respond = (request, response) => {
+                request.socket.on('close', resolve);
+                response.writeHead(200, JSON_TYPE);
+                response.write('{"buildVersion":');
+            };
+        });
+
+        const err = await errorOf(makeClient().Get('about', { signal: AbortSignal.timeout(100) }));
+
+        // Node reports it on the request, on the answer, or on both. The first one counts.
+        expect(err.message).toMatch(/^QRS (request|response) error:/);
+        await closed;
+    });
+
     test('leaves an encoded filter as it is', async () => {
         const asked = qrsPathWithFilter('app/full', qrsFilterAnyOf('name', ['R&D 100%', 'å/b?']));
         await makeClient().Get(asked);

@@ -184,7 +184,7 @@ export const describeRules = (rules) =>
  *
  * @param {object} target - The plan's `target` section.
  *
- * @returns {string[]} One line for Cloud, two for QSEoW.
+ * @returns {string[]} One line for Cloud, two or three for QSEoW.
  */
 const renderTarget = (target) => {
     if (target.platform !== 'qseow') {
@@ -201,6 +201,10 @@ const renderTarget = (target) => {
             '',
             `engine ${target.enginePort}, qrs ${target.qrsPort}, schema ${target.schemaVersion}`
         ),
+        // Only for a run that needs to know it: icon removal opens no browser (issue #1088).
+        ...(target.release
+            ? [row('release', `${target.release.label}   ${target.release.origin}`)]
+            : []),
     ];
 };
 

@@ -5,6 +5,11 @@ import { redactOptions } from '../util/redact-secrets.js';
 import { restoreLiveTerminal } from '../util/run-live.js';
 import { qseowVerifyContentLibraryExists } from './qseow-contentlibrary.js';
 import { qseowVerifyCertificatesExist } from './qseow-certificates.js';
+import {
+    describeSenseRelease,
+    senseReleaseOf,
+    withQseowSenseRelease,
+} from './qseow-sense-release.js';
 import { qseowProcessApp } from './qseow-process-app.js';
 import { qseowPlanApp } from './qseow-plan-app.js';
 import { listAppsByTag } from './qseow-app-lookup.js';
@@ -34,20 +39,20 @@ import { qseowAppOwners, resolveQseowOwnerTarget } from './qseow-app-owner.js';
 /**
  * Create thumbnails for Qlik Sense Enterprise on Windows (QSEoW).
  *
- * @param {object} options - Object containing options for creating thumbnails.
- * @param {string} options.host - Hostname of QSEoW server.
- * @param {number} options.port - Port number of QSEoW server.
- * @param {string} options.username - Username for QSEoW server.
- * @param {string} options.userdirectory - User directory for QSEoW server.
- * @param {string} options.password - Password for QSEoW server.
- * @param {string} options.contentlibrary - Name of content library where thumbnails will be stored.
- * @param {string[]} options.appid - IDs of apps for which thumbnails will be created. Added to
+ * @param {object} givenOptions - Object containing options for creating thumbnails.
+ * @param {string} givenOptions.host - Hostname of QSEoW server.
+ * @param {number} givenOptions.port - Port number of QSEoW server.
+ * @param {string} givenOptions.username - Username for QSEoW server.
+ * @param {string} givenOptions.userdirectory - User directory for QSEoW server.
+ * @param {string} givenOptions.password - Password for QSEoW server.
+ * @param {string} givenOptions.contentlibrary - Name of content library where thumbnails will be stored.
+ * @param {string[]} givenOptions.appid - IDs of apps for which thumbnails will be created. Added to
  *     whatever `qliksensetag` matches rather than replacing it.
- * @param {string} options.qliksensetag - Tag for which apps will be processed.
- * @param {string} options.includesheetpart - Optional parameter to include sheet parts in the thumbnails. Values: 1, 2, 3, 4. Normalised to a string on entry, so a number is also accepted.
- * @param {string} options.certfile - Path to certificate file.
- * @param {string} options.certkeyfile - Path to certificate key file.
- * @param {string} options.loglevel - Log level for the operation.
+ * @param {string} givenOptions.qliksensetag - Tag for which apps will be processed.
+ * @param {string} givenOptions.includesheetpart - Optional parameter to include sheet parts in the thumbnails. Values: 1, 2, 3, 4. Normalised to a string on entry, so a number is also accepted.
+ * @param {string} givenOptions.certfile - Path to certificate file.
+ * @param {string} givenOptions.certkeyfile - Path to certificate key file.
+ * @param {string} givenOptions.loglevel - Log level for the operation.
  *
  * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
  *     attempted, succeeded and failed, which `runCommand` grades into the exit code (issue #1090).
@@ -55,7 +60,9 @@ import { qseowAppOwners, resolveQseowOwnerTarget } from './qseow-app-owner.js';
  *     no content library, a sheet tag or `--qliksensetag` that does not exist, an unreachable
  *     server.
  */
-export const qseowCreateThumbnails = async (options) => {
+export const qseowCreateThumbnails = async (givenOptions) => {
+    let options = givenOptions;
+
     try {
         setLoggingLevel(options.loglevel);
 
@@ -141,6 +148,12 @@ export const qseowCreateThumbnails = async (options) => {
             live?.stepDone('content library', `"${options.contentlibrary}" exists`);
             logger.verbose(`Content library '${options.contentlibrary}' exists`);
         }
+
+        // Which Qlik Sense release the server runs (issue #1088), once per run: a sign-out can depend
+        // on it. Here, because the check above has shown that the repository service answers, and
+        // because --change-app-owner may sign in, and out, before the first app. On dry runs too, so
+        // that they say what a real run would use. From here on `options` is a copy that names it.
+        options = await withQseowSenseRelease(options);
 
         // Every tag named by --blur-sheet-tag and --exclude-sheet-tag must exist before any app is
         // opened (issue #1099). A misspelled blur tag matches no sheet in any app, and the run
@@ -249,6 +262,10 @@ export const qseowCreateThumbnails = async (options) => {
                     enginePort: options.engineport,
                     qrsPort: options.qrsport,
                     schemaVersion: options.schemaversion,
+                    release: {
+                        label: options.senseVersion,
+                        origin: describeSenseRelease(senseReleaseOf(options)),
+                    },
                 },
                 auth: {
                     apiUser: { directory: options.apiuserdir, userId: options.apiuserid },

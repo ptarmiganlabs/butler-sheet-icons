@@ -623,7 +623,10 @@ export const readQseowBrowserUser = async (options) => {
         options.browserPageTimeout && options.browserPageTimeout > 0
             ? options.browserPageTimeout * 1000
             : 90000;
-    const hubSelectors = getQseowHubSelectors(options.senseVersion) ?? {};
+    const hubSelectors = getQseowHubSelectors(options.senseVersion);
+    if (!hubSelectors) {
+        throw new QseowError(`Invalid QSEoW Sense version specified: ${options.senseVersion}`);
+    }
     const skipLogin = options.skipLogin === true;
     const { skipNamed, skipHint } = skipLoginWording(options);
 

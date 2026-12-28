@@ -2,7 +2,8 @@
  * Sense release labels accepted by the QSEoW thumbnail command.
  *
  * Keep this list beside the selector map so a new release cannot be accepted by Commander without
- * also having a browser selector for the logout fallback.
+ * also having a browser selector for the logout fallback. A new release also needs its build number
+ * in `qseow-sense-release.js`, or the server's answer is not recognised.
  */
 export const QSEOW_SENSE_VERSIONS = Object.freeze([
     'pre-2022-Nov',
@@ -17,10 +18,20 @@ export const QSEOW_SENSE_VERSIONS = Object.freeze([
     '2025-May',
     '2025-Nov',
     '2026-May',
+    '2026-Nov',
 ]);
 
-/** The release used when no Sense version is specified. */
-export const DEFAULT_QSEOW_SENSE_VERSION = '2026-May';
+/**
+ * The value of `--sense-version` that means "ask the server", and its default. Not in the list
+ * above: it is no release and has no selectors. `qseow-sense-release.js` turns it into one.
+ */
+export const AUTO_QSEOW_SENSE_VERSION = 'auto';
+
+/**
+ * The release a run is made for when nobody named one and the server could not be asked: the newest
+ * one in the list.
+ */
+export const DEFAULT_QSEOW_SENSE_VERSION = '2026-Nov';
 
 const HUB_USER_PAGE_BUTTON_PRE_2022_NOV = 'xpath/.//*[@id="hub-sidebar"]/div[1]/div[1]/div/div/div';
 const HUB_USER_PAGE_BUTTON_2022_NOV =
@@ -91,6 +102,11 @@ const HUB_SELECTORS_BY_SENSE_VERSION = Object.freeze({
     '2026-May': {
         userMenuButton: HUB_USER_PAGE_BUTTON_MODERN,
         // The 2026-May server verified for #883 has the same four-item menu as 2025-May.
+        legacyLogoutButton: HUB_LOGOUT_BUTTON_2025_MAY,
+    },
+    '2026-Nov': {
+        userMenuButton: HUB_USER_PAGE_BUTTON_MODERN,
+        // Read in the hub of a 2026-Nov server for #1088: the same four items as 2026-May.
         legacyLogoutButton: HUB_LOGOUT_BUTTON_2025_MAY,
     },
 });

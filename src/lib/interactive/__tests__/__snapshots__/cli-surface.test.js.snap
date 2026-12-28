@@ -542,7 +542,7 @@ command qseow create-sheet-thumbnails
     mandatory
   option --sense-version <version>
     env BSI_QSEOW_CST_SENSE_VERSION
-    default "2026-May"
+    default "auto"
     choice 2022-Nov
     choice 2023-Aug
     choice 2023-Feb
@@ -554,6 +554,8 @@ command qseow create-sheet-thumbnails
     choice 2025-May
     choice 2025-Nov
     choice 2026-May
+    choice 2026-Nov
+    choice auto
     choice pre-2022-Nov
   option --skip-login [true|false]
     env BSI_QSEOW_CST_SKIP_LOGIN

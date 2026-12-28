@@ -507,6 +507,18 @@ describe('readQseowBrowserUser (issue #1209)', () => {
         expect(closeBrowserQuietly).toHaveBeenCalledWith(browser, 'QSEOW');
     });
 
+    test.each(['auto', '2030-Nov', undefined])(
+        'refuses %p before it opens a browser: there are no selectors to sign out with',
+        async (senseVersion) => {
+            browserWith(buildPage());
+
+            await expect(readQseowBrowserUser({ ...SKIP, senseVersion })).rejects.toThrow(
+                `Invalid QSEoW Sense version specified: ${senseVersion}`
+            );
+            expect(launchBrowserForApp).not.toHaveBeenCalled();
+        }
+    );
+
     test('refuses when the proxy does not say who it signed in, and still signs out', async () => {
         const page = buildPage(httpResponse(200, HUB_URL));
         page.evaluate.mockResolvedValue(null);

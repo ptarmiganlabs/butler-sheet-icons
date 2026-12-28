@@ -1,4 +1,4 @@
-import { jest, describe, test, expect, beforeEach } from '@jest/globals';
+import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 // QSEoW twin of cloud_create_thumbnails_app_loop.test.js. Covers the hand-off from
 // qseowCreateThumbnails to runOverApps. The sibling validation suite mocks the certificate
@@ -87,6 +87,8 @@ const OPTIONS = {
     contentlibrary: 'test-library',
     appid: ['test-app-id'],
     includesheetpart: '1',
+    // Named, so that only the tests about the release ask the server for it.
+    senseVersion: '2026-May',
     loglevel: 'info',
 };
 
@@ -115,6 +117,92 @@ const withEveryTag = (Get) => ({
 
 beforeEach(() => {
     jest.clearAllMocks();
+});
+
+describe('the Qlik Sense release of the server (issue #1088)', () => {
+    /** The builds the server reports, one per time it is asked. */
+    let builds;
+    const Get = jest.fn(async (path) => {
+        if (path !== 'about') {
+            throw new Error(`unexpected QRS call: ${path}`);
+        }
+        return { statusCode: 200, body: { buildVersion: builds.shift() } };
+    });
+
+    beforeEach(() => {
+        QrsClient.mockImplementation(() => withEveryTag(Get));
+        // Runs the worker's own callback for every app, as the real loop does.
+        runOverApps.mockImplementation(async (appIds, _settings, processApp) => {
+            for (const appId of appIds) {
+                await processApp(appId);
+            }
+            return true;
+        });
+    });
+
+    afterEach(() => {
+        QrsClient.mockReset();
+        runOverApps.mockReset();
+    });
+
+    /**
+     * The releases the apps were processed for.
+     *
+     * @returns {string[]} One per app, in order.
+     */
+    const releasesUsed = () =>
+        qseowProcessApp.mock.calls.map(([, options]) => options.senseVersion);
+
+    test('is asked for once per run, and every app gets it', async () => {
+        builds = ['31.47.3.0'];
+
+        await qseowCreateThumbnails({ ...OPTIONS, appid: ['a', 'b', 'c'], senseVersion: 'auto' });
+
+        expect(Get.mock.calls.filter(([path]) => path === 'about')).toHaveLength(1);
+        expect(releasesUsed()).toEqual(['2024-Nov', '2024-Nov', '2024-Nov']);
+    });
+
+    test('is asked for again by a second run with the same options', async () => {
+        builds = ['31.47.3.0', '31.62.0.0'];
+        const options = { ...OPTIONS, senseVersion: 'auto' };
+
+        await qseowCreateThumbnails(options);
+        await qseowCreateThumbnails(options);
+
+        expect(releasesUsed()).toEqual(['2024-Nov', '2026-May']);
+        expect(options.senseVersion).toBe('auto');
+    });
+
+    test('is not asked for when it was named', async () => {
+        builds = [];
+
+        await qseowCreateThumbnails({ ...OPTIONS, senseVersion: '2023-Feb' });
+
+        expect(Get.mock.calls.filter(([path]) => path === 'about')).toHaveLength(0);
+        expect(releasesUsed()).toEqual(['2023-Feb']);
+    });
+
+    test('is known before --change-app-owner can sign a browser in', async () => {
+        builds = ['31.47.3.0'];
+        resolveQseowOwnerTarget.mockResolvedValue({ id: 'u-joe', label: 'ACME\\joe' });
+
+        await qseowCreateThumbnails({ ...OPTIONS, changeAppOwner: true, senseVersion: 'auto' });
+
+        expect(resolveQseowOwnerTarget.mock.calls[0][0].senseVersion).toBe('2024-Nov');
+    });
+
+    test('does not stop the run when the server will not say', async () => {
+        builds = [undefined];
+
+        await expect(qseowCreateThumbnails({ ...OPTIONS, senseVersion: undefined })).resolves.toBe(
+            true
+        );
+
+        expect(releasesUsed()).toEqual(['2026-Nov']);
+        expect(logger.warn).toHaveBeenCalledWith(
+            expect.stringContaining('Could not find out which Qlik Sense release the server runs')
+        );
+    });
 });
 
 describe('qseowCreateThumbnails app loop', () => {

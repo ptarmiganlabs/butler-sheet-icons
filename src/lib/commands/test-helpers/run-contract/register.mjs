@@ -22,6 +22,7 @@ const REPLACED = {
     'qseow/qseow-certificates.js': 'fake-qseow-certificates.mjs',
     'qseow/qseow-contentlibrary.js': 'fake-qseow-contentlibrary.mjs',
     'qseow/qseow-app-lookup.js': 'fake-qseow-app-lookup.mjs',
+    'qseow/qseow-sense-release.js': 'fake-qseow-sense-release.mjs',
     'qseow/qseow-tagged-sheets.js': 'fake-qseow-tagged-sheets.mjs',
     'qseow/qseow-preflight.js': 'fake-qseow-preflight.mjs',
     'qseow/qseow-process-app.js': 'fake-qseow-process-app.mjs',
