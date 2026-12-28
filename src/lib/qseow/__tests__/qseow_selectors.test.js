@@ -1,6 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 
 import {
+    AUTO_QSEOW_SENSE_VERSION,
     DEFAULT_QSEOW_SENSE_VERSION,
     QSEOW_SENSE_VERSIONS,
     getQseowHubSelectors,
@@ -16,8 +17,9 @@ describe('QSEoW Sense-version selectors', () => {
         }
     });
 
-    test('uses 2026-May as the default and maps it to the modern hub toolbar', () => {
+    test('falls back to 2026-May, the newest release, and maps it to the modern hub toolbar', () => {
         expect(DEFAULT_QSEOW_SENSE_VERSION).toBe('2026-May');
+        expect(QSEOW_SENSE_VERSIONS.at(-1)).toBe(DEFAULT_QSEOW_SENSE_VERSION);
         const selectors = getQseowHubSelectors('2026-May');
 
         expect(selectors.userMenuButton).toContain('q-hub-toolbar');
@@ -26,5 +28,10 @@ describe('QSEoW Sense-version selectors', () => {
 
     test('returns undefined for an unsupported Sense version', () => {
         expect(getQseowHubSelectors('2030-Nov')).toBeUndefined();
+    });
+
+    test('auto is no release: it has to be turned into one first', () => {
+        expect(QSEOW_SENSE_VERSIONS).not.toContain(AUTO_QSEOW_SENSE_VERSION);
+        expect(getQseowHubSelectors(AUTO_QSEOW_SENSE_VERSION)).toBeUndefined();
     });
 });

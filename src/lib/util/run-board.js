@@ -383,6 +383,16 @@ export const renderBoardPlan = (report, ctx) => {
                     detail: `${scheme}${sep}engine ${plan.target.enginePort}${sep}qrs ${plan.target.qrsPort}${proxy}`,
                 })
             );
+            // Only for a run that needs to know it: icon removal opens no browser (issue #1088).
+            if (plan.target.release) {
+                rows.push(
+                    planRow(ctx, {
+                        label: 'release',
+                        value: plan.target.release.label,
+                        detail: plan.target.release.origin,
+                    })
+                );
+            }
         } else {
             rows.push(planRow(ctx, { label: 'tenant', value: plan.target.tenantUrl }));
         }

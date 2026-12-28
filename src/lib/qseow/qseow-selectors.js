@@ -2,7 +2,8 @@
  * Sense release labels accepted by the QSEoW thumbnail command.
  *
  * Keep this list beside the selector map so a new release cannot be accepted by Commander without
- * also having a browser selector for the logout fallback.
+ * also having a browser selector for the logout fallback. A new release also needs its build number
+ * in `qseow-sense-release.js`, or the server's answer is not recognised.
  */
 export const QSEOW_SENSE_VERSIONS = Object.freeze([
     'pre-2022-Nov',
@@ -19,7 +20,16 @@ export const QSEOW_SENSE_VERSIONS = Object.freeze([
     '2026-May',
 ]);
 
-/** The release used when no Sense version is specified. */
+/**
+ * The value of `--sense-version` that means "ask the server", and its default. Not in the list
+ * above: it is no release and has no selectors. `qseow-sense-release.js` turns it into one.
+ */
+export const AUTO_QSEOW_SENSE_VERSION = 'auto';
+
+/**
+ * The release a run is made for when nobody named one and the server could not be asked: the newest
+ * one in the list.
+ */
 export const DEFAULT_QSEOW_SENSE_VERSION = '2026-May';
 
 const HUB_USER_PAGE_BUTTON_PRE_2022_NOV = 'xpath/.//*[@id="hub-sidebar"]/div[1]/div[1]/div/div/div';

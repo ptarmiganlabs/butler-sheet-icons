@@ -2,7 +2,7 @@ import { Command, Option } from 'commander';
 import { logger, setLoggingLevel } from '../../../globals.js';
 import { qseowCreateThumbnails } from '../../qseow/qseow-create-thumbnails.js';
 import { QSEOW_SHEET_PARTS } from '../../qseow/sheet-parts.js';
-import { DEFAULT_QSEOW_SENSE_VERSION, QSEOW_SENSE_VERSIONS } from '../../qseow/qseow-selectors.js';
+import { AUTO_QSEOW_SENSE_VERSION, QSEOW_SENSE_VERSIONS } from '../../qseow/qseow-selectors.js';
 import {
     VERSION_RECOMMENDED,
     describeBrowserVersionOption,
@@ -335,9 +335,13 @@ const buildQseowCommand = () => {
                 .env('BSI_QSEOW_CST_BLUR_FACTOR')
         )
         .addOption(
-            new Option('--sense-version <version>', 'Version of the QSEoW server to connect to')
-                .choices(QSEOW_SENSE_VERSIONS)
-                .default(DEFAULT_QSEOW_SENSE_VERSION)
+            new Option(
+                '--sense-version <version>',
+                'Qlik Sense release of the server. "auto" asks the server, which is right in almost every case. Name a release to use that one instead.'
+            )
+                // `auto` first: the interactive mode opens its list on the first entry.
+                .choices([AUTO_QSEOW_SENSE_VERSION, ...QSEOW_SENSE_VERSIONS])
+                .default(AUTO_QSEOW_SENSE_VERSION)
                 .env('BSI_QSEOW_CST_SENSE_VERSION')
         )
         .addOption(

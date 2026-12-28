@@ -128,6 +128,20 @@ describe('renderRunPlanLines - QSEoW create', () => {
         ]);
     });
 
+    test('names the Qlik Sense release under the server, for a run that has one (issue #1088)', () => {
+        const report = qseowReport();
+        report.plan.target.release = {
+            label: '2026-May',
+            origin: 'detected from repository build 31.62.3.0',
+        };
+
+        expect(renderRunPlanLines(report).slice(2, 5)).toEqual([
+            '  server        qs-prod-1.company.com   https, no virtual proxy',
+            '                engine 4747, qrs 4242, schema 12.612.0',
+            '  release       2026-May   detected from repository build 31.62.3.0',
+        ]);
+    });
+
     test('names the GPU on the browser row only when --browser-gpu is on (issue #1235)', () => {
         const report = qseowReport();
         report.plan.browser = { ...report.plan.browser, gpu: true };

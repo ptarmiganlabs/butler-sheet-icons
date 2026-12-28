@@ -507,6 +507,20 @@ describe('the plan block', () => {
         expect(plan).toMatch(/logon user\s+ACME\\svc_thumbs \(session\)/);
     });
 
+    test('names the Qlik Sense release under the server, for a run that has one (issue #1088)', () => {
+        const report = makeReport();
+        report.plan.target.release = {
+            label: '2026-May',
+            origin: 'detected from repository build 31.62.3.0',
+        };
+        const without = stripAnsi(renderBoardPlan(makeReport(), uniCtx()));
+
+        expect(stripAnsi(renderBoardPlan(report, uniCtx()))).toMatch(
+            /server .*\n.* release +2026-May +detected from repository build 31\.62\.3\.0\n/
+        );
+        expect(without).not.toContain('release');
+    });
+
     test('a removal without media files renders an api user alone and the narrower warning', () => {
         // The qseow remove-sheet-icons shape: an API identity but no web UI
         // logon, and a removal that leaves the content library alone.

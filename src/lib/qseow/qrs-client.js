@@ -139,13 +139,14 @@ export class QrsClient {
      *     string already encoded: see `qrsPathWithFilter`.
      * @param {Buffer|object} [body] - What to send: a file as it is, anything else as JSON.
      * @param {string} [contentType] - The type of `body`, when it isn't the one in the headers.
+     * @param {AbortSignal} [signal] - Ends the call when it is aborted.
      *
      * @returns {Promise<{statusCode: number, body: unknown}>} The answer.
      *
      * @throws {Error} When the server can't be reached, or refuses the call.
      * @throws {QseowError} When the answer isn't JSON.
      */
-    async #call(method, path, body, contentType) {
+    async #call(method, path, body, contentType, signal) {
         // Both the query string and a header have to carry the same 16 letters and digits. Which ones
         // is up to the caller.
         const xrfKey = crypto.randomBytes(8).toString('hex');
@@ -154,6 +155,7 @@ export class QrsClient {
         const { statusCode, text } = await send(
             {
                 ...this.#connection,
+                ...(signal && { signal }),
                 method,
                 path: `/qrs/${path.replace(/^\//, '')}${separator}xrfkey=${xrfKey}`,
                 headers: {
@@ -177,11 +179,14 @@ export class QrsClient {
      * Reads something.
      *
      * @param {string} path - Path below `/qrs`, with its query string already encoded.
+     * @param {object} [settings] - Settings for this call.
+     * @param {AbortSignal} [settings.signal] - Ends the call when it is aborted, for a caller that can
+     *     do without the answer. The connection is closed then, so it doesn't keep the program alive.
      *
      * @returns {Promise<{statusCode: number, body: unknown}>} The answer.
      */
-    Get(path) {
-        return this.#call('GET', path);
+    Get(path, { signal } = {}) {
+        return this.#call('GET', path, undefined, undefined, signal);
     }
 
     /**

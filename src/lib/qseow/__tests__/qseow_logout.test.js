@@ -79,7 +79,7 @@ const logoutOptions = {
     hubUrl: 'https://sense.example.com/form/hub',
     pageTimeout: 90000,
     pagewait: 0,
-    senseVersion: '2026-May',
+    senseRelease: { label: '2026-May', source: 'detected', buildVersion: '31.62.3.0' },
 };
 const hubUserPageButton =
     'xpath/.//*[@id="q-hub-toolbar"]/div[2]/div[5]/div/div/div/button/span/span';
@@ -225,10 +225,40 @@ describe('qseowLogout', () => {
 
         const loggedErrors = logger.error.mock.calls.map(([message]) => String(message)).join('\n');
         expect(loggedErrors).toContain("both the proxy session API and the hub's user menu failed");
-        expect(loggedErrors).toContain('--sense-version 2026-May');
+        expect(loggedErrors).toContain(
+            'made for Qlik Sense 2026-May (detected from repository build 31.62.3.0)'
+        );
+        // The user never set the flag, and it would change nothing: don't send them looking for it.
+        expect(loggedErrors).not.toContain('--sense-version');
         expect(loggedErrors).toContain('support@ptarmiganlabs.com');
         expect(logger.debug).toHaveBeenCalled();
     });
+
+    test.each([
+        ['given', { source: 'given' }, 'given with --sense-version', false],
+        ['assumed', { source: 'assumed' }, 'assumed', true],
+        ['newer', { source: 'detected', buildVersion: '40.1.0.0', newer: true }, '40.1', true],
+        ['one of several', { buildVersion: '31.20', candidates: ['x', 'y'] }, 'newest of 2', true],
+    ])(
+        'says where a release that was %s came from, and when naming it can help',
+        async (_name, release, origin, canHelp) => {
+            const page = buildPage();
+            page.evaluate.mockRejectedValue(new Error('QPS unavailable'));
+            page.goto.mockRejectedValue(new Error('hub unavailable'));
+
+            await qseowLogout(
+                page,
+                { ...logoutOptions, senseRelease: { label: '2023-May', ...release } },
+                hubUserPageButton
+            );
+
+            const lines = logger.error.mock.calls.map(([message]) => String(message));
+            expect(lines.join('\n')).toContain(origin);
+            expect(lines.some((line) => line.includes('name it with --sense-version'))).toBe(
+                canHelp
+            );
+        }
+    );
 });
 
 describe('qseowLogoutQuietly', () => {
@@ -568,7 +598,7 @@ describe('buildQseowLogoutOptions', () => {
             hubUrl: 'https://sense.example.com/form/hub',
             pageTimeout: 90000,
             pagewait: 2,
-            senseVersion: '2026-May',
+            senseRelease: { label: '2026-May', source: 'given' },
         });
     });
 });

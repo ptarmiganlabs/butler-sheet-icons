@@ -215,6 +215,49 @@ const QSEOW_CREATE = [
 
 const json = (...args) => [...QSEOW_CREATE, ...args, '--outputformat', 'json'];
 
+describe('the Qlik Sense release a run is made for (issue #1088)', () => {
+    /**
+     * The `release` row of the run card.
+     *
+     * @param {string[]} args - Options after the ones every scenario has.
+     * @param {object} [env] - Extra environment.
+     *
+     * @returns {Promise<string>} The release and where it came from, each run of spaces as one.
+     */
+    const releaseRow = async (args, env) => {
+        const { stderr, code } = await runCli(json('--appid', 'app-a', ...args), { env });
+        expect(code).toBe(0);
+
+        return /^.* {2}release +(.*)$/m.exec(stderr)?.[1].replaceAll(/ +/g, ' ');
+    };
+
+    const GIVEN = 'given with --sense-version or BSI_QSEOW_CST_SENSE_VERSION';
+    const VARIABLE = { BSI_QSEOW_CST_SENSE_VERSION: '2024-May' };
+
+    test.each([
+        ['nothing named', [], {}, '2024-Nov detected from repository build 31.47.3.0'],
+        ['the option', ['--sense-version', '2023-Feb'], {}, `2023-Feb ${GIVEN}`],
+        ['the variable', [], VARIABLE, `2024-May ${GIVEN}`],
+        // The release that used to be the default still counts as named.
+        ['the old default', ['--sense-version', '2026-May'], {}, `2026-May ${GIVEN}`],
+        [
+            'auto, over a variable',
+            ['--sense-version', 'auto'],
+            VARIABLE,
+            '2024-Nov detected from repository build 31.47.3.0',
+        ],
+        ['a dry run', ['--dry-run'], {}, '2024-Nov detected from repository build 31.47.3.0'],
+    ])(
+        '%s',
+        async (_name, args, env, expected) => {
+            const row = await releaseRow(args, { BSI_FAKE_BUILD_VERSION: '31.47.3.0', ...env });
+
+            expect(row).toBe(expected);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
 describe('exit codes and the report, QSEoW (issue #1090)', () => {
     test(
         'every app processed: exit 0, outcome success',

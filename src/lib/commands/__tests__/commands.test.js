@@ -3,7 +3,7 @@ import { Command, InvalidArgumentError } from 'commander';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEFAULT_QSEOW_SENSE_VERSION, QSEOW_SENSE_VERSIONS } from '../../qseow/qseow-selectors.js';
+import { QSEOW_SENSE_VERSIONS } from '../../qseow/qseow-selectors.js';
 import {
     QSEOW_LOGON_CREDENTIALS,
     CLOUD_LOGON_CREDENTIALS,
@@ -618,16 +618,17 @@ describe('--rejectUnauthorized help text', () => {
 });
 
 describe('--sense-version choices', () => {
-    test('uses the shared QSEoW version list and defaults to 2026-May', () => {
+    test('takes auto, its default, or a release from the shared QSEoW version list', () => {
         const option = thumbnailCommand(buildQseowCommand()).options.find(
             (opt) => opt.long === '--sense-version'
         );
 
-        expect(option.argChoices).toEqual(QSEOW_SENSE_VERSIONS);
-        expect(option.defaultValue).toBe(DEFAULT_QSEOW_SENSE_VERSION);
+        // `auto` first: the interactive mode opens its list on the first entry.
+        expect(option.argChoices).toEqual(['auto', ...QSEOW_SENSE_VERSIONS]);
+        expect(option.defaultValue).toBe('auto');
     });
 
-    test.each(['2025-Nov', '2026-May'])('accepts %s explicitly', (senseVersion) => {
+    test.each(['auto', '2025-Nov', '2026-May'])('accepts %s explicitly', (senseVersion) => {
         const opts = parseOptionInIsolation(
             thumbnailCommand(buildQseowCommand()),
             '--sense-version',
