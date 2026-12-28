@@ -62,6 +62,11 @@ beforeEach(() => {
 
 describe('releaseFromBuildVersion', () => {
     test.each([
+        ['31.67.0.0', '2026-Nov'],
+        ['31.67.4.0', '2026-Nov'],
+        // Between two known builds: the older release, and not "newer than BSI knows".
+        ['31.66.0.0', '2026-May'],
+        ['31.63.0.0', '2026-May'],
         ['31.62.0.0', '2026-May'],
         ['31.62.3.0', '2026-May'],
         ['31.61.0.0', '2025-Nov'],
@@ -98,10 +103,10 @@ describe('releaseFromBuildVersion', () => {
         }
     );
 
-    test.each(['31.63.0.0', '31.100.0.0', '32.0.0.0', '100.1'])(
+    test.each(['31.68.0.0', '31.100.0.0', '32.0.0.0', '100.1'])(
         'takes build %s, newer than all it knows, for the newest release',
         (build) => {
-            expect(releaseFromBuildVersion(build)).toEqual({ label: '2026-May', newer: true });
+            expect(releaseFromBuildVersion(build)).toEqual({ label: '2026-Nov', newer: true });
         }
     );
 
@@ -177,9 +182,9 @@ describe('withQseowSenseRelease', () => {
     test('says so when the server is newer than BSI', async () => {
         const run = await withQseowSenseRelease({}, { qrsClient: serverOf('31.99.0.0') });
 
-        expect(run.senseVersion).toBe('2026-May');
+        expect(run.senseVersion).toBe('2026-Nov');
         expect(warnings()).toContain('repository build 31.99.0.0 is newer than');
-        expect(warnings()).toContain('as if it were 2026-May');
+        expect(warnings()).toContain('as if it were 2026-Nov');
     });
 
     test('names the releases when it can be one of several', async () => {
@@ -199,7 +204,7 @@ describe('withQseowSenseRelease', () => {
         const run = await withQseowSenseRelease({ senseVersion: 'auto' }, { qrsClient });
 
         expect(run.senseVersion).toBe(known.DEFAULT_QSEOW_SENSE_VERSION);
-        expect(senseReleaseOf(run)).toEqual({ label: '2026-May', source: 'assumed' });
+        expect(senseReleaseOf(run)).toEqual({ label: '2026-Nov', source: 'assumed' });
         expect(logger.warn).toHaveBeenCalledTimes(1);
         expect(warnings()).toMatch(reason);
         expect(warnings()).not.toContain('\n');
@@ -214,7 +219,7 @@ describe('withQseowSenseRelease', () => {
     ])('goes on when the server answers with %s', async (_name, body, reason) => {
         const run = await withQseowSenseRelease({}, { qrsClient: answering(body) });
 
-        expect(run.senseVersion).toBe('2026-May');
+        expect(run.senseVersion).toBe('2026-Nov');
         expect(senseReleaseOf(run).source).toBe('assumed');
         expect(warnings()).toContain(reason);
     });
@@ -225,7 +230,7 @@ describe('withQseowSenseRelease', () => {
             certkeyfile: '/no/such/client_key.pem',
         });
 
-        expect(run.senseVersion).toBe('2026-May');
+        expect(run.senseVersion).toBe('2026-Nov');
         expect(warnings()).toContain('ENOENT');
     });
 
@@ -246,7 +251,7 @@ describe('withQseowSenseRelease', () => {
         timeout.mockRestore();
 
         expect(asked).toEqual([[SENSE_RELEASE_TIMEOUT_MS]]);
-        expect(run.senseVersion).toBe('2026-May');
+        expect(run.senseVersion).toBe('2026-Nov');
         expect(warnings()).toContain('no answer within 5 seconds');
     });
 

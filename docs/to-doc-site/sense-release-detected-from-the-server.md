@@ -2,7 +2,7 @@
 
 **Applies to:** `qseow create-sheet-thumbnails`, against client-managed Qlik Sense (QSEoW). Qlik Sense Cloud has no releases to choose between, and nothing changes there.
 
-**Suggested target pages:** the section on `--sense-version` in the QSEoW configuration guide, the same section in troubleshooting, and the introduction to the QSEoW table on the supported versions page. The generated option table in the QSEoW reference has to be refreshed. The advice to always give `--sense-version` (configuration guide, CI/CD page) no longer holds, and the examples can do without the option.
+**Suggested target pages:** the section on `--sense-version` in the QSEoW configuration guide, the same section in troubleshooting, and the introduction to the QSEoW table on the supported versions page, which also needs a row for November 2026 (`2026-Nov`, checked with November 2026 Patch 1). The generated option table in the QSEoW reference has to be refreshed. The advice to always give `--sense-version` (configuration guide, CI/CD page) no longer holds, and the examples can do without the option.
 
 ::: warning Requires Butler Sheet Icons X.Y.Z or later
 Earlier versions don't ask the server. They assume the newest release they know, unless `--sense-version` names another one.
@@ -13,6 +13,8 @@ Earlier versions don't ask the server. They assume the newest release they know,
 When Butler Sheet Icons signs out of Qlik Sense, one of the ways it does so depends on which Qlik Sense release the server runs. You used to tell it the release with `--sense-version`, and had to remember to change that after upgrading Qlik Sense.
 
 Now Butler Sheet Icons asks the server at the start of each run. `--sense-version` has a new value, `auto`, which is also the default. In almost every case you can leave the option out.
+
+Qlik Sense November 2026 is now a release Butler Sheet Icons knows. Its value for `--sense-version` is `2026-Nov`.
 
 The question goes to the Qlik Sense Repository Service, on the same port and with the same certificate the rest of the run uses. There is no new port to open and no new permission to give.
 
@@ -49,7 +51,7 @@ None of these stop the run. Thumbnails are created as usual. The release only ma
 ### The release could not be found out
 
 ```text
-warn: QSEOW: Could not find out which Qlik Sense release the server runs: no answer within 5 seconds. The run goes on as if it were 2026-May. To name the release yourself, use --sense-version.
+warn: QSEOW: Could not find out which Qlik Sense release the server runs: no answer within 5 seconds. The run goes on as if it were 2026-Nov. To name the release yourself, use --sense-version.
 ```
 
 The server did not answer in time, refused the question, or gave an answer without a usable version number. The reason is in the message. Butler Sheet Icons then assumes the newest release it knows. If your server runs another one, name it with `--sense-version`.
@@ -57,7 +59,7 @@ The server did not answer in time, refused the question, or gave an answer witho
 ### The server is newer than Butler Sheet Icons knows
 
 ```text
-warn: QSEOW: The server's repository build 31.99.0.0 is newer than the Qlik Sense releases this version of Butler Sheet Icons knows. The run goes on as if it were 2026-May, the newest one it knows.
+warn: QSEOW: The server's repository build 31.99.0.0 is newer than the Qlik Sense releases this version of Butler Sheet Icons knows. The run goes on as if it were 2026-Nov, the newest one it knows.
 ```
 
 You have probably upgraded Qlik Sense to a release that came out after your version of Butler Sheet Icons. Check whether there is a newer version of Butler Sheet Icons.

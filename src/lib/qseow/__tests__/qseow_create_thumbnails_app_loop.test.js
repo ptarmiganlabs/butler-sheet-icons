@@ -198,7 +198,7 @@ describe('the Qlik Sense release of the server (issue #1088)', () => {
             true
         );
 
-        expect(releasesUsed()).toEqual(['2026-May']);
+        expect(releasesUsed()).toEqual(['2026-Nov']);
         expect(logger.warn).toHaveBeenCalledWith(
             expect.stringContaining('Could not find out which Qlik Sense release the server runs')
         );

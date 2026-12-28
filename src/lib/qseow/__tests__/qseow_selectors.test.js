@@ -17,14 +17,20 @@ describe('QSEoW Sense-version selectors', () => {
         }
     });
 
-    test('falls back to 2026-May, the newest release, and maps it to the modern hub toolbar', () => {
-        expect(DEFAULT_QSEOW_SENSE_VERSION).toBe('2026-May');
+    test('falls back to 2026-Nov, the newest release', () => {
+        expect(DEFAULT_QSEOW_SENSE_VERSION).toBe('2026-Nov');
         expect(QSEOW_SENSE_VERSIONS.at(-1)).toBe(DEFAULT_QSEOW_SENSE_VERSION);
-        const selectors = getQseowHubSelectors('2026-May');
-
-        expect(selectors.userMenuButton).toContain('q-hub-toolbar');
-        expect(selectors.legacyLogoutButton).toContain('/li[4]/span[2]');
     });
+
+    test.each(['2026-May', '2026-Nov'])(
+        'maps %s to the modern hub toolbar and its four-item menu',
+        (senseVersion) => {
+            const selectors = getQseowHubSelectors(senseVersion);
+
+            expect(selectors.userMenuButton).toContain('q-hub-toolbar"]/div[2]/div[5]');
+            expect(selectors.legacyLogoutButton).toContain('/li[4]/span[2]');
+        }
+    );
 
     test('returns undefined for an unsupported Sense version', () => {
         expect(getQseowHubSelectors('2030-Nov')).toBeUndefined();

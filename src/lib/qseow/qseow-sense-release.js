@@ -56,6 +56,7 @@ export const SENSE_RELEASE_SOURCES = Object.freeze({
  * `candidates` lists the releases a row can't tell apart. Its label is the newest of them.
  */
 const FIRST_BUILDS = Object.freeze([
+    { build: [31, 67], label: '2026-Nov' },
     { build: [31, 62], label: '2026-May' },
     { build: [31, 56], label: '2025-Nov' },
     { build: [31, 48], label: '2025-May' }, // By elimination.

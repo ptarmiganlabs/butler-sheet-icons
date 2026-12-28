@@ -628,15 +628,18 @@ describe('--sense-version choices', () => {
         expect(option.defaultValue).toBe('auto');
     });
 
-    test.each(['auto', '2025-Nov', '2026-May'])('accepts %s explicitly', (senseVersion) => {
-        const opts = parseOptionInIsolation(
-            thumbnailCommand(buildQseowCommand()),
-            '--sense-version',
-            [senseVersion]
-        );
+    test.each(['auto', '2025-Nov', '2026-May', '2026-Nov'])(
+        'accepts %s explicitly',
+        (senseVersion) => {
+            const opts = parseOptionInIsolation(
+                thumbnailCommand(buildQseowCommand()),
+                '--sense-version',
+                [senseVersion]
+            );
 
-        expect(opts.senseVersion).toBe(senseVersion);
-    });
+            expect(opts.senseVersion).toBe(senseVersion);
+        }
+    );
 });
 
 describe('--browser choices', () => {
