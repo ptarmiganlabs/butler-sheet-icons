@@ -660,15 +660,55 @@ describe('assertQpsSessionSignedIn', () => {
         ).rejects.toThrow('no access pass');
     });
 
-    test('an app page is never taken for the access-pass page, whatever its text says', async () => {
-        // The app's description is part of the overview's text.
-        const page = fakePage({
-            url: () => 'https://sense.example.com/form/sense/app/app-1/overview',
-            evaluate: jest.fn().mockResolvedValue('If you have no access pass, contact IT.'),
+    describe('on an app page', () => {
+        // An app page with this text of its own, and with Qlik Sense's error dialog over it if
+        // `dialog` has lines. Only the dialog's reader asks the page with selectors.
+        const appPage = ({ text = 'Sales overview', dialog = null }) =>
+            fakePage({
+                url: () => 'https://sense.example.com/form/sense/app/app-1/overview',
+                evaluate: jest.fn(async (_inPage, ...selectors) =>
+                    selectors.length > 0 ? dialog : text
+                ),
+            });
+
+        test('the error dialog about the access pass gets the same message, with the advice', async () => {
+            // The lines May 2026 shows, over the app the browser asked for.
+            const page = appPage({
+                dialog: [
+                    'An error occurred',
+                    'You cannot access Qlik Sense because you have no access pass.',
+                ],
+            });
+            const readSessionUser = jest.fn();
+
+            const error = await assertQpsSessionSignedIn(page, params({ readSessionUser })).catch(
+                (e) => e
+            );
+
+            expect(error).toBeInstanceOf(QseowError);
+            expect(error.message).toContain(
+                'Qlik Sense says ACME\\svc_thumbs has no access pass. Give ACME\\svc_thumbs an ' +
+                    'access pass under License management in the QMC'
+            );
+            expect(readSessionUser).not.toHaveBeenCalled();
         });
 
-        await expect(assertQpsSessionSignedIn(page, params())).resolves.toBe('ACME\\svc_thumbs');
-        expect(page.evaluate).not.toHaveBeenCalled();
+        test("the app's own text is never taken for that message", async () => {
+            // The app's description is part of the overview's text.
+            const page = appPage({ text: 'If you have no access pass, contact IT.' });
+
+            await expect(assertQpsSessionSignedIn(page, params())).resolves.toBe(
+                'ACME\\svc_thumbs'
+            );
+        });
+
+        test('an error dialog about something else is left to the check of the app', async () => {
+            const page = appPage({ dialog: ['An error occurred', 'Access is denied.'] });
+
+            await expect(assertQpsSessionSignedIn(page, params())).resolves.toBe(
+                'ACME\\svc_thumbs'
+            );
+        });
     });
 
     test('a hub address that carries an app URL in its query is still checked', async () => {
