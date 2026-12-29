@@ -1,5 +1,30 @@
 # Changelog
 
+## [6.3.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.2.0...butler-sheet-icons-v6.3.0) (2026-12-29)
+
+
+### Features
+
+* find out the Qlik Sense release from the server ([9039b14](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/9039b1437c7c23aca915f51e222688d9d1634ffa))
+* support Qlik Sense November 2026 ([0a3fa5d](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/0a3fa5d59b2c958898d482afcf6e067f4294b401))
+
+
+### Bug Fixes
+
+* say how to help a user without an access pass, also on May 2026 ([1f6fa5b](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/1f6fa5b30cac3a1016bb811ddf10ee8185c583de))
+
+
+### Miscellaneous
+
+* add a live test for the detected Qlik Sense release ([626ba1b](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/626ba1b3c57d3dc37f9295d483b8bfe2726b0d52))
+* add live tests for picking apps by tag ([357f765](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/357f765e6affb3e8a0c59368eb7b45c60d506edc))
+* say that the user of the tag tests needs a licence ([adbc697](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/adbc69795d953818ab0aa3aa6074413471687c6c))
+
+
+### Documentation
+
+* archive the draft about the detected Qlik Sense release ([252758c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/252758c2975940a8749a6dce47f350f73078e475))
+
 ## [6.2.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.1.0...butler-sheet-icons-v6.2.0) (2026-12-27)
 
 
