@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
 const logger = {
@@ -54,6 +57,9 @@ const serverOf = (buildVersion) => answering({ buildVersion, schemaPath: 'About'
  * @returns {string} One per line.
  */
 const warnings = () => logger.warn.mock.calls.map(([line]) => line).join('\n');
+
+/** A day when 2024-Nov and everything after it is supported. */
+const SUMMER_2026 = new Date('2026-07-01T12:00:00Z');
 
 beforeEach(() => {
     jest.clearAllMocks();
@@ -140,7 +146,10 @@ describe('releaseFromBuildVersion', () => {
 describe('withQseowSenseRelease', () => {
     test.each([undefined, 'auto'])('asks the server when senseVersion is %p', async (asked) => {
         const qrsClient = serverOf('31.47.3.0');
-        const run = await withQseowSenseRelease({ senseVersion: asked, host: 'x' }, { qrsClient });
+        const run = await withQseowSenseRelease(
+            { senseVersion: asked, host: 'x' },
+            { qrsClient, now: SUMMER_2026 }
+        );
 
         expect(qrsClient.Get).toHaveBeenCalledTimes(1);
         expect(qrsClient.Get).toHaveBeenCalledWith('about', { signal: expect.any(AbortSignal) });
@@ -158,11 +167,14 @@ describe('withQseowSenseRelease', () => {
 
     test('uses a release that was named, and does not ask', async () => {
         const qrsClient = serverOf('31.62.0.0');
-        const run = await withQseowSenseRelease({ senseVersion: '2023-Feb' }, { qrsClient });
+        const run = await withQseowSenseRelease(
+            { senseVersion: '2024-Nov' },
+            { qrsClient, now: SUMMER_2026 }
+        );
 
         expect(qrsClient.Get).not.toHaveBeenCalled();
-        expect(run.senseVersion).toBe('2023-Feb');
-        expect(senseReleaseOf(run)).toEqual({ label: '2023-Feb', source: 'given' });
+        expect(run.senseVersion).toBe('2024-Nov');
+        expect(senseReleaseOf(run)).toEqual({ label: '2024-Nov', source: 'given' });
         expect(logger.warn).not.toHaveBeenCalled();
     });
 
@@ -262,6 +274,134 @@ describe('withQseowSenseRelease', () => {
             withQseowSenseRelease({}, { qrsClient: serverOf('31.62.0.0') })
         ).rejects.toThrow(QseowError);
         expect(logger.warn).not.toHaveBeenCalled();
+    });
+});
+
+describe('a release past its support (issue #1089)', () => {
+    /** Long after the support of every release in the table. */
+    const MUCH_LATER = new Date('2040-01-01T00:00:00Z');
+
+    test('a detected one: what, why, until when, and what to do', async () => {
+        const run = await withQseowSenseRelease(
+            {},
+            { qrsClient: serverOf('31.36.2.0'), now: new Date('2026-12-29T12:00:00Z') }
+        );
+
+        expect(run.senseVersion).toBe('2023-Nov');
+        expect(logger.warn.mock.calls).toEqual([
+            [
+                'QSEOW: The server runs Qlik Sense 2023-Nov, which is past its support. Butler Sheet Icons supports a Qlik Sense release for 24 months, as Qlik does, and for this one that ended on 2025-11-14. The run goes on, but a coming major version of Butler Sheet Icons will not accept this release. To be ready for that, upgrade Qlik Sense to a release that is still supported.',
+            ],
+        ]);
+    });
+
+    test('a named one: the server may be newer, and that comes before the upgrade', async () => {
+        const qrsClient = serverOf('31.62.0.0');
+        const run = await withQseowSenseRelease(
+            { senseVersion: '2023-Nov' },
+            { qrsClient, now: new Date('2026-12-29T12:00:00Z') }
+        );
+
+        expect(run.senseVersion).toBe('2023-Nov');
+        expect(qrsClient.Get).not.toHaveBeenCalled();
+        expect(logger.warn.mock.calls).toEqual([
+            [
+                "QSEOW: --sense-version or BSI_QSEOW_CST_SENSE_VERSION names Qlik Sense 2023-Nov, which is past its support. Butler Sheet Icons supports a Qlik Sense release for 24 months, as Qlik does, and for this one that ended on 2025-11-14. The run goes on, but a coming major version of Butler Sheet Icons will not accept this release. If the server runs a newer release, leave out the option and the variable, and Butler Sheet Icons asks the server. If it doesn't, upgrade Qlik Sense to a release that is still supported.",
+            ],
+        ]);
+    });
+
+    test.each([
+        ['detected', {}],
+        ['named', { senseVersion: 'pre-2022-Nov' }],
+    ])('the label for many old releases, %s, says what it covers', async (_name, options) => {
+        const context = { qrsClient: serverOf('30.4.0.0'), now: MUCH_LATER };
+        await withQseowSenseRelease(options, context);
+
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(warnings()).toContain('Qlik Sense pre-2022-Nov (any release before November 2022),');
+        expect(warnings()).toContain('for the last of those that ended on 2024-08-23.');
+    });
+
+    // Every release, so that a date that is missing or mistyped shows here.
+    test.each(Object.entries(known.QSEOW_SENSE_SUPPORT_ENDS))(
+        '%s is supported through %s, and not the day after (UTC)',
+        async (senseVersion, lastDay) => {
+            const now = new Date(`${lastDay}T23:59:59.999Z`);
+            await withQseowSenseRelease({ senseVersion }, { now });
+            expect(logger.warn).not.toHaveBeenCalled();
+
+            await withQseowSenseRelease({ senseVersion }, { now: new Date(now.getTime() + 1) });
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+            expect(warnings()).toContain(`that ended on ${lastDay}.`);
+        }
+    );
+
+    test.each(['Pacific/Kiritimati', 'Pacific/Pago_Pago'])(
+        'the day is the same for a computer in %s',
+        async (zone) => {
+            // In a process of its own: the time zone of this one can't be changed from a test.
+            const code = `
+                import { withQseowSenseRelease } from ${JSON.stringify(new URL('../qseow-sense-release.js', import.meta.url).href)};
+                for (const now of ['2026-11-26T23:59:59.999Z', '2026-11-27T00:00:00.000Z']) {
+                    console.log(new Date(now).getDate());
+                    await withQseowSenseRelease({ senseVersion: '2024-Nov' }, { now: new Date(now) });
+                }`;
+            const { stdout } = await promisify(execFile)(
+                process.execPath,
+                ['--input-type=module', '--eval', code],
+                { env: { ...process.env, TZ: zone, NODE_OPTIONS: '' } }
+            );
+
+            // The local day is the same at both times, and only the second one is past the support.
+            const day = zone === 'Pacific/Kiritimati' ? '27' : '26';
+            expect(stdout.trim().split(/\r?\n/)).toEqual([
+                day,
+                day,
+                expect.stringContaining('Qlik Sense 2024-Nov, which is past its support'),
+            ]);
+        },
+        30_000
+    );
+
+    test('one warning, not two, for a build that fits several old releases', async () => {
+        await withQseowSenseRelease({}, { qrsClient: serverOf('31.20.0.0'), now: MUCH_LATER });
+
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(warnings()).toContain('can be one of several Qlik Sense releases');
+        expect(warnings()).toContain('All of them are past their support.');
+        expect(warnings()).toContain('for the newest of them that ended on 2025-05-16.');
+    });
+
+    test('says nothing about support while the newest of several still has it', async () => {
+        // The first two of the three have lost theirs.
+        const now = new Date('2025-05-16T12:00:00Z');
+        await withQseowSenseRelease({}, { qrsClient: serverOf('31.20.0.0'), now });
+
+        expect(logger.warn).toHaveBeenCalledTimes(1);
+        expect(warnings()).toContain('can be one of several Qlik Sense releases');
+        expect(warnings()).not.toContain('support');
+    });
+
+    test.each([
+        ['newer than BSI knows', '31.99.0.0', 'is newer than'],
+        ['that will not say what it is', undefined, 'Could not find out'],
+    ])(
+        'does not say it of a release that is a guess: a server %s',
+        async (_name, build, expected) => {
+            await withQseowSenseRelease({}, { qrsClient: serverOf(build), now: MUCH_LATER });
+
+            expect(logger.warn).toHaveBeenCalledTimes(1);
+            expect(warnings()).toContain(expected);
+            expect(warnings()).not.toContain('support');
+        }
+    );
+
+    test('looks at the clock of the computer when no time is given', async () => {
+        // Past its support whenever this runs.
+        await withQseowSenseRelease({ senseVersion: '2022-Nov' });
+
+        expect(warnings()).toContain('that ended on 2024-11-08.');
     });
 });
 

@@ -1,25 +1,41 @@
+/** The label for every release before the first one that has a label of its own. */
+export const OLDEST_QSEOW_SENSE_VERSION = 'pre-2022-Nov';
+
 /**
- * Sense release labels accepted by the QSEoW thumbnail command.
+ * The Qlik Sense releases BSI knows, oldest first, each with the last day it is supported (UTC).
  *
- * Keep this list beside the selector map so a new release cannot be accepted by Commander without
- * also having a browser selector for the logout fallback. A new release also needs its build number
- * in `qseow-sense-release.js`, or the server's answer is not recognised.
+ * BSI supports a release for 24 months, as Qlik does (issue #1089). After that day a run against it
+ * works as before, with a warning. **The date decides that warning and nothing else.** What
+ * `--sense-version` accepts is the list of labels, whatever the clock says: a release stops being
+ * accepted when its row is taken out, which is a breaking change.
+ *
+ * To add a release: a row here, with the end of support from Qlik's lifecycle table for "Qlik Sense
+ * Enterprise on Windows" on community.qlik.com, or 24 months after the initial release when the
+ * table doesn't have it yet. Then its selectors in the map below, and its build number in
+ * `qseow-sense-release.js`, or the server's answer is not recognised.
+ *
+ * Rows without a remark have their date from Qlik's table.
  */
-export const QSEOW_SENSE_VERSIONS = Object.freeze([
-    'pre-2022-Nov',
-    '2022-Nov',
-    '2023-Feb',
-    '2023-May',
-    '2023-Aug',
-    '2023-Nov',
-    '2024-Feb',
-    '2024-May',
-    '2024-Nov',
-    '2025-May',
-    '2025-Nov',
-    '2026-May',
-    '2026-Nov',
-]);
+export const QSEOW_SENSE_SUPPORT_ENDS = Object.freeze({
+    // The last of them, August 2022: 24 months after its release on 2022-08-23.
+    [OLDEST_QSEOW_SENSE_VERSION]: '2024-08-23',
+    '2022-Nov': '2024-11-08',
+    '2023-Feb': '2025-02-16',
+    '2023-May': '2025-05-16',
+    '2023-Aug': '2025-08-29',
+    '2023-Nov': '2025-11-14',
+    '2024-Feb': '2026-02-13',
+    '2024-May': '2026-05-14',
+    '2024-Nov': '2026-11-26',
+    '2025-May': '2027-05-07',
+    '2025-Nov': '2027-11-05',
+    '2026-May': '2028-05-19',
+    // 24 months after its release on 2026-11-17. Not seen in Qlik's table yet.
+    '2026-Nov': '2028-11-17',
+});
+
+/** Sense release labels accepted by the QSEoW thumbnail command, oldest first. */
+export const QSEOW_SENSE_VERSIONS = Object.freeze(Object.keys(QSEOW_SENSE_SUPPORT_ENDS));
 
 /**
  * The value of `--sense-version` that means "ask the server", and its default. Not in the list

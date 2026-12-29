@@ -16,6 +16,8 @@ import { QrsClient } from './qrs-client.js';
 import {
     AUTO_QSEOW_SENSE_VERSION,
     DEFAULT_QSEOW_SENSE_VERSION,
+    OLDEST_QSEOW_SENSE_VERSION,
+    QSEOW_SENSE_SUPPORT_ENDS,
     QSEOW_SENSE_VERSIONS,
 } from './qseow-selectors.js';
 
@@ -44,13 +46,15 @@ export const SENSE_RELEASE_SOURCES = Object.freeze({
  * no help: a patch of an old release has a new date. A build between two rows belongs to the older.
  *
  * To add a release: ask a server that runs it for `/qrs/about`, and put the first two numbers of
- * `buildVersion` in a row at the top. The label has to be in `QSEOW_SENSE_VERSIONS` too, and that
- * takes a look at the user menu in the hub of the new release, for its entry in the selector map.
+ * `buildVersion` in a row at the top. The label has to be in `QSEOW_SENSE_SUPPORT_ENDS` too, with
+ * the end of its support, and in the selector map, which takes a look at the user menu in the hub of
+ * the new release.
  *
  * Rows without a remark come from a server, or an answer, whose release was known. The others:
  *
  * - "by date": the build is known, and its build date fits this release. The releases from
- *   2023-May to 2024-Nov have the same selectors, so a mistake there only changes what the log says.
+ *   2023-May to 2024-Nov have the same selectors, so a mistake there only changes what the log
+ *   says: the name of the release, and the date its support ended.
  * - "by elimination": no build is known, but only this release came between its neighbours.
  *
  * `candidates` lists the releases a row can't tell apart. Its label is the newest of them.
@@ -194,19 +198,68 @@ const detectSenseRelease = async (options, qrsClient) => {
         return { label: DEFAULT_QSEOW_SENSE_VERSION, source: SENSE_RELEASE_SOURCES.ASSUMED };
     }
 
-    const release = { ...found, source: SENSE_RELEASE_SOURCES.DETECTED, buildVersion };
+    return { ...found, source: SENSE_RELEASE_SOURCES.DETECTED, buildVersion };
+};
 
-    if (release.newer) {
-        logger.warn(
-            `QSEOW: The server's repository build ${buildVersion} is newer than the Qlik Sense releases this version of Butler Sheet Icons knows. The run goes on as if it were ${release.label}, the newest one it knows.`
-        );
-    } else if (release.candidates) {
-        logger.warn(
-            `QSEOW: The server's repository build ${buildVersion} can be one of several Qlik Sense releases: ${release.candidates.join(', ')}. The run goes on as if it were ${release.label}. To name the release yourself, use --sense-version.`
-        );
+/**
+ * The day the support of a release ended.
+ *
+ * @param {string} label - The release.
+ * @param {Date} now - The time to look from.
+ *
+ * @returns {string|null} The last day it was supported, or `null` while it still is.
+ */
+const supportEndedOn = (label, now) => {
+    const lastDay = QSEOW_SENSE_SUPPORT_ENDS[label];
+
+    // Both are `YYYY-MM-DD`, so the order of the text is the order of the days.
+    return lastDay && now.toISOString().slice(0, 10) > lastDay ? lastDay : null;
+};
+
+/**
+ * What an administrator should know about the release that was settled. One warning at most: a build
+ * that fits several old releases gets one text about both things.
+ *
+ * @param {SenseRelease} release - The release.
+ * @param {Date} now - The time to look from.
+ *
+ * @returns {string|null} The warning, or `null` when there is nothing to say.
+ */
+const releaseWarning = ({ label, source, buildVersion, newer, candidates }, now) => {
+    // The warning about it has been given, with the reason. BSI only guesses the release then, and
+    // for a newer server too, so neither is the place to say that support has ended.
+    if (source === SENSE_RELEASE_SOURCES.ASSUMED) {
+        return null;
+    }
+    if (newer) {
+        return `The server's repository build ${buildVersion} is newer than the Qlik Sense releases this version of Butler Sheet Icons knows. The run goes on as if it were ${label}, the newest one it knows.`;
     }
 
-    return release;
+    const endedOn = supportEndedOn(label, now);
+    const rule = 'Butler Sheet Icons supports a Qlik Sense release for 24 months, as Qlik does';
+    const upgrade = 'upgrade Qlik Sense to a release that is still supported';
+
+    if (candidates) {
+        const several = `The server's repository build ${buildVersion} can be one of several Qlik Sense releases: ${candidates.join(', ')}. The run goes on as if it were ${label}. To name the release yourself, use --sense-version.`;
+
+        // The label is the newest of them, so when its support has ended, theirs has too.
+        return endedOn
+            ? `${several} All of them are past their support. ${rule}, and for the newest of them that ended on ${endedOn}. A coming major version of Butler Sheet Icons will not accept these releases. To be ready for that, ${upgrade}.`
+            : several;
+    }
+    if (!endedOn) {
+        return null;
+    }
+
+    const isOldest = label === OLDEST_QSEOW_SENSE_VERSION;
+    const name = `Qlik Sense ${label}${isOldest ? ' (any release before November 2022)' : ''}`;
+    const support = `which is past its support. ${rule}, and for ${isOldest ? 'the last of those' : 'this one'} that ended on ${endedOn}. The run goes on, but a coming major version of Butler Sheet Icons will not accept this release.`;
+
+    // The server isn't asked when somebody named the release, so it can be a newer one by now: a
+    // name left in a script after an upgrade. That comes before the advice to upgrade.
+    return source === SENSE_RELEASE_SOURCES.GIVEN
+        ? `--sense-version or BSI_QSEOW_CST_SENSE_VERSION names ${name}, ${support} If the server runs a newer release, leave out the option and the variable, and Butler Sheet Icons asks the server. If it doesn't, ${upgrade}.`
+        : `The server runs ${name}, ${support} To be ready for that, ${upgrade}.`;
 };
 
 /**
@@ -216,21 +269,29 @@ const detectSenseRelease = async (options, qrsClient) => {
  * The options that were passed in are left as they are. A second run with the same object would
  * otherwise take what the first one found for something the user asked for.
  *
+ * This is also where a run says that the support of its release has ended, so it says it once.
+ *
  * @param {object} options - Command options. `senseVersion` is a release label, or `auto` or nothing
  *     to ask the server.
  * @param {object} [context] - Context.
  * @param {object} [context.qrsClient] - The client to use. For tests.
+ * @param {Date} [context.now] - The time of the run. For tests.
  *
  * @returns {Promise<object>} A copy of the options for this run, where `senseVersion` is a release.
  *
  * @throws {QseowError} Only for a mistake in the table of builds.
  */
-export const withQseowSenseRelease = async (options, { qrsClient } = {}) => {
+export const withQseowSenseRelease = async (options, { qrsClient, now = new Date() } = {}) => {
     const asked = options.senseVersion ?? AUTO_QSEOW_SENSE_VERSION;
     const release =
         asked === AUTO_QSEOW_SENSE_VERSION
             ? await detectSenseRelease(options, qrsClient)
             : { label: asked, source: SENSE_RELEASE_SOURCES.GIVEN };
+
+    const warning = releaseWarning(release, now);
+    if (warning) {
+        logger.warn(`QSEOW: ${warning}`);
+    }
 
     logger.verbose(`QSEOW: Qlik Sense release ${release.label}, ${describeSenseRelease(release)}`);
 
