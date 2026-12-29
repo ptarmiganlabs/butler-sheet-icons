@@ -337,7 +337,7 @@ const buildQseowCommand = () => {
         .addOption(
             new Option(
                 '--sense-version <version>',
-                'Qlik Sense release of the server. "auto" asks the server, which is right in almost every case. Name a release to use that one instead.'
+                'Qlik Sense release of the server. "auto" asks the server, which is right in almost every case. Name a release to use that one instead. Butler Sheet Icons supports a release for 24 months, as Qlik does. Older ones still work, with a warning.'
             )
                 // `auto` first: the interactive mode opens its list on the first entry.
                 .choices([AUTO_QSEOW_SENSE_VERSION, ...QSEOW_SENSE_VERSIONS])

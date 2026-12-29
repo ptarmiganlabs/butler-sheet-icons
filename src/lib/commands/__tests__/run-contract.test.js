@@ -258,6 +258,49 @@ describe('the Qlik Sense release a run is made for (issue #1088)', () => {
     );
 });
 
+describe('a Qlik Sense release past its support (issue #1089)', () => {
+    // Only releases that are past it whenever this runs, and servers where no date is looked at.
+    const VARIABLE = { BSI_QSEOW_CST_SENSE_VERSION: '2023-Aug' };
+
+    test.each([
+        ['detected', [], { BSI_FAKE_BUILD_VERSION: '31.36.2.0' }, 'The server runs'],
+        ['named with the option', ['--sense-version', '2023-Nov'], {}, '--sense-version or'],
+        ['named with the variable', [], VARIABLE, '--sense-version or'],
+        ['detected, a dry run', ['--dry-run'], { BSI_FAKE_BUILD_VERSION: '30.4' }, 'The server'],
+        ['one of several', [], { BSI_FAKE_BUILD_VERSION: '31.20.0.0' }, 'The server'],
+    ])(
+        '%s: one warning per run, and the run is as good as any other',
+        async (_name, args, env, start) => {
+            const result = await runCli(json('--appid', 'app-a', 'app-b', ...args), { env });
+
+            expect(result.code).toBe(0);
+            expect(theReport(result)).toMatchObject({ outcome: 'success', exitCode: 0 });
+            const lines = result.stderr
+                .split('\n')
+                .filter((line) => /past (its|their) support/.test(line));
+            expect(lines).toEqual([expect.stringContaining(`warn: QSEOW: ${start}`)]);
+        },
+        TEST_TIMEOUT_MS
+    );
+
+    test.each([
+        ['newer than BSI knows', '31.99.0.0'],
+        ['that does not say what it is', 'n/a'],
+    ])(
+        'nothing about support for a server %s',
+        async (_name, build) => {
+            const result = await runCli(json('--appid', 'app-a'), {
+                env: { BSI_FAKE_BUILD_VERSION: build },
+            });
+
+            expect(result.code).toBe(0);
+            expect(result.stderr).toContain('as if it were');
+            expect(result.stderr).not.toMatch(/past (its|their) support/);
+        },
+        TEST_TIMEOUT_MS
+    );
+});
+
 describe('exit codes and the report, QSEoW (issue #1090)', () => {
     test(
         'every app processed: exit 0, outcome success',
