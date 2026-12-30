@@ -2,6 +2,7 @@ import SenseUtilities from 'enigma.js/sense-utilities.js';
 import WebSocket from 'ws';
 
 import { logger } from '../../globals.js';
+import { engineIdentity } from '../util/engine-identity.js';
 import { getEnigmaSchema } from '../util/enigma-util.js';
 import { attachSocketKeepalive } from '../util/socket-keepalive.js';
 
@@ -30,6 +31,7 @@ export const setupEnigmaConnection = (appId, options, _command) => {
             host: options.tenanturl,
             secure: true,
             appId,
+            identity: engineIdentity(),
         }),
         /**
          * Builds a `WebSocket` connection to the SaaS Enigma endpoint, using the API key for authentication.
