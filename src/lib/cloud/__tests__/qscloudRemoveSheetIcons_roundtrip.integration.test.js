@@ -188,50 +188,55 @@ test(
         expect(appIds.length).toBeGreaterThan(0);
 
         // ---------------------------------------------------------------------------------
-        // Arrange: the apps must start with icons, or "every icon is gone" would pass without
-        // the removal having done anything. See the QSEoW twin for why this is a branch rather
-        // than an unconditional create.
+        // Arrange: every sheet that a run captures must start with an icon, or "every icon is gone"
+        // would pass without the removal having done anything. See the QSEoW twin for why this is a
+        // branch rather than an unconditional create.
+        //
+        // Decided per app and per sheet, so the test does not depend on what the tenant went
+        // through before (issue #1244). It used to be enough that some sheet had an icon, and an
+        // app was then taken as it was: one that had icons on 2 of 7 sheets, for instance, or none.
         // ---------------------------------------------------------------------------------
         let iconsBefore = await readIconState(appIds);
         let mediaBefore = await readThumbnailMediaCounts(saasInstance, appIds);
-        const anyIcon = (state) =>
-            Object.values(state).some((sheets) => sheetIdsWithIcon(sheets).length > 0);
 
-        // An app whose sheets carry icons but whose media library holds none of the files
-        // behind them is arranged, not asserted against. BSI up to 6.0.1 could leave an app
+        // Hidden sheets and sheets without contents are never captured, so they are not in here.
+        const titlesWithoutIcon = (sheets) =>
+            sheets.filter((sheet) => sheet.shouldHaveIcon && !sheet.iconUrl).map((s) => s.title);
+
+        // Icons without files behind them count as missing too. BSI up to 6.0.1 could leave an app
         // like that: it deleted the old media before it had made the new, so a create run that
         // failed in between left sheets pointing at files that no longer existed (issue #1217).
-        // This test used to assert the pairing here and fail on it, which made it depend on the
-        // tenant's history and on which test had run before it - it failed on exactly this the
-        // first time it ran in CI, and the create-thumbnails test later in the same job repaired
-        // the tenant behind it. Creating thumbnails restores both halves, so arranging covers
-        // this case as naturally as the no-icons one.
-        const iconsWithoutMedia = appIds.filter(
-            (appId) => sheetIdsWithIcon(iconsBefore[appId]).length > 0 && mediaBefore[appId] === 0
+        const appsToArrange = appIds.filter(
+            (appId) =>
+                titlesWithoutIcon(iconsBefore[appId]).length > 0 ||
+                (sheetIdsWithIcon(iconsBefore[appId]).length > 0 && mediaBefore[appId] === 0)
         );
 
-        if (!anyIcon(iconsBefore) || iconsWithoutMedia.length > 0) {
-            // Repairing missing media is scoped to the apps that are actually missing it.
-            // The whole selection would be correct but wasteful: a create pass costs minutes
-            // per app, the test already pays for one at the end to restore what it removed,
-            // and a second full pass took the round trip past its timeout with every
+        if (appsToArrange.length > 0) {
+            // Only these apps. The whole selection would be correct but wasteful: a create pass
+            // costs minutes per app, the test already pays for one at the end to restore what it
+            // removed, and a second full pass took the round trip past its timeout with every
             // assertion still passing - a slower test failing for the clock, not the code.
-            const arrangeOptions =
-                iconsWithoutMedia.length > 0 && anyIcon(iconsBefore)
-                    ? { ...options, appid: iconsWithoutMedia, collectionid: '' }
-                    : options;
-
             console.log(
-                iconsWithoutMedia.length > 0
-                    ? `Sheet icons in app(s) ${iconsWithoutMedia.join(', ')} have no thumbnail media behind them. Creating thumbnails for those app(s) first, so both halves of the removal have something to remove.`
-                    : 'No sheet in the selected app(s) carries an icon. Creating thumbnails first, so the removal has something to remove.'
+                `Sheet icons, or the media files behind them, are missing in app(s) ${appsToArrange.join(', ')}. Creating thumbnails for those app(s) first, so the removal has something to remove.`
             );
-            expect(resultExitCode(await qscloudCreateThumbnails(arrangeOptions))).toBe(0);
+            expect(
+                resultExitCode(
+                    await qscloudCreateThumbnails({
+                        ...options,
+                        appid: appsToArrange,
+                        collectionid: '',
+                    })
+                )
+            ).toBe(0);
             iconsBefore = await readIconState(appIds);
             mediaBefore = await readThumbnailMediaCounts(saasInstance, appIds);
         }
 
-        expect(anyIcon(iconsBefore)).toBe(true);
+        for (const appId of appIds) {
+            expect(titlesWithoutIcon(iconsBefore[appId])).toEqual([]);
+        }
+        expect(appIds.some((appId) => sheetIdsWithIcon(iconsBefore[appId]).length > 0)).toBe(true);
 
         const datesBefore = await readAppModifiedDates(saasInstance, appIds);
 
@@ -288,8 +293,8 @@ test(
             // carried icons was written, so the field the no-op rests on is one that does move -
             // and an app that carried none was not written at all.
             //
-            // Guarded because the arrange step only guarantees that SOME selected app has icons.
-            // An app with none is legitimately left untouched, and asserting unconditionally that
+            // Guarded because an app in which no sheet is captured has no icons after the arrange
+            // step either. It is legitimately left untouched, and asserting unconditionally that
             // every app was written failed against the live tenant for exactly that reason.
             if (sheetIdsWithIcon(iconsBefore[appId]).length > 0) {
                 expect(datesAfterRemoval[appId]).not.toBe(datesBefore[appId]);
@@ -320,9 +325,7 @@ test(
         expect(resultExitCode(await qscloudCreateThumbnails(options))).toBe(0);
 
         // Every sheet that a run captures shows its new picture, whether or not it had one before the
-        // removal. The arrange step runs only when no sheet has an icon, so an app that starts with
-        // icons on some of its sheets is taken as it is: on 2026-12-12, 2 of 7 sheets had one before
-        // the round trip and 6 after it.
+        // removal.
         for (const [appId, thumbnailsRemoved] of removed) {
             const restored = await readCloudThumbnails(options, appId);
             expect(await findThumbnailProblems(thumbnailsRemoved, restored)).toEqual([]);
