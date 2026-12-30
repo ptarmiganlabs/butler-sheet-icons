@@ -266,10 +266,12 @@ const {
     resetInterruptState,
     runInterruptActions,
 } = await import('../../util/interrupt.js');
-const { createQseowRunSession } = await import('../qseow-run-session.js');
+const { createQseowRunSession, MAX_SESSION_WAIT_MS } = await import('../qseow-run-session.js');
 const { captureQseowOverviewAfter } = await import('../qseow-app-session.js');
 const { resetQpsSessionApiState } = await import('../qseow-logout.js');
+const { withTemporaryAppOwner } = await import('../../util/temporary-app-owner.js');
 const { isAbortArtifact } = await import('../../util/abort-artifact.js');
+const { QseowError } = await import('../../util/errors.js');
 
 const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsi-run-session-test-'));
 const certfile = path.join(certDir, 'client.pem');
@@ -613,6 +615,159 @@ describe('a session that is gone when the next app is opened', () => {
         expect(isAbortArtifact(err)).toBe(true);
         expect(server.signIns).toBe(1);
         expect(lines('info').join('\n')).not.toContain('Signing in again');
+    });
+});
+
+describe('too many sessions', () => {
+    const minutes = (n) => n * 60000;
+
+    test.each(METHODS)(
+        'with login method %s, a refused sign-in is ended, tried again, and succeeds later',
+        async (_name, options, auth) => {
+            server.auth = auth;
+            server.fullUntil = minutes(3);
+            const run = createQseowRunSession(options);
+
+            const opened = await visit(run, 'app-1');
+            await visit(run, 'app-2');
+            await run.end();
+
+            expect(opened.refused).toBe(false);
+            expect(server.minutes).toBe(3);
+            expect(server.signIns).toBe(4);
+            expect(server.sessions.size).toBe(0);
+            // Refused sessions are only ever ended by their id.
+            expect(deletesById()).toHaveLength(4);
+            expect(server.calls).not.toContain('DELETE /qps/user');
+            const [first, ...later] = lines('warn');
+            expect(first).toContain('too many sessions active in parallel');
+            expect(first).toContain('Trying again in 60 seconds, for up to 7 minutes in all');
+            expect(later).toHaveLength(2);
+            expect(lines('info').join('\n')).toContain('after a wait of 3 minutes');
+        }
+    );
+
+    test('is recognised when Qlik Sense says it in another language', async () => {
+        server.german = true;
+        server.auth = 'windows';
+        server.fullUntil = minutes(2);
+        const run = createQseowRunSession(SKIP);
+
+        const opened = await visit(run, 'app-1');
+        await run.end();
+
+        expect(opened.refused).toBe(false);
+        expect(server.minutes).toBe(2);
+        expect(server.signIns).toBe(3);
+    });
+
+    test('a session that is refused only at a later app is replaced the same way', async () => {
+        // --change-app-owner with skip signs in on the hub, where nothing is refused. The first
+        // app is then the first place that is.
+        server.auth = 'windows';
+        server.fullUntil = minutes(1);
+        const run = createQseowRunSession(SKIP);
+        await expect(run.readBrowserUser()).resolves.toEqual({
+            userDirectory: 'ACME',
+            userId: 'svc',
+        });
+        const [first] = server.sessions.keys();
+
+        const opened = await visit(run, 'app-1');
+
+        expect(opened.refused).toBe(false);
+        expect(server.minutes).toBe(1);
+        expect(server.signIns).toBe(2);
+        expect(server.sessions.has(first)).toBe(false);
+    });
+
+    test('gives up after seven minutes, hands the app over as it is, and tries later apps once', async () => {
+        server.fullUntil = Infinity;
+        const run = createQseowRunSession(FORM);
+
+        const first = await visit(run, 'app-1');
+
+        expect(first.refused).toBe(true);
+        expect(server.minutes * 60000).toBe(MAX_SESSION_WAIT_MS);
+        expect(server.signIns).toBe(8);
+        expect(lines('warn').at(-1)).toContain('does not wait any longer');
+        // The refused session is not kept for the next app.
+        expect(server.sessions.size).toBe(0);
+
+        const second = await visit(run, 'app-2');
+
+        expect(second.refused).toBe(true);
+        expect(server.minutes).toBe(7);
+        expect(server.signIns).toBe(9);
+
+        server.fullUntil = 0;
+        expect((await visit(run, 'app-3')).refused).toBe(false);
+        await run.end();
+        expect(server.sessions.size).toBe(0);
+    });
+
+    test('is not waited for by the overview picture, and does not cost the next app its session', async () => {
+        const run = createQseowRunSession(FORM);
+        await visit(run, 'app-1');
+        server.refuseAll = true;
+
+        await expect(
+            captureQseowOverviewAfter('app-1', { imgDir: './img', runSession: run })
+        ).rejects.toThrow('too many sessions active in parallel');
+
+        expect(server.minutes).toBe(0);
+        expect(server.sessions.size).toBe(0);
+        server.refuseAll = false;
+        expect((await visit(run, 'app-2')).refused).toBe(false);
+    });
+
+    test('any other error dialog is not waited for', async () => {
+        const run = createQseowRunSession(FORM);
+        const opened = await run.openApp('app-1', OPEN);
+
+        expect(opened.refused).toBe(false);
+        expect(server.minutes).toBe(0);
+    });
+
+    test('a stop works during the wait, and gives the app back to its owner', async () => {
+        server.fullUntil = Infinity;
+        const run = createQseowRunSession(FORM);
+        const anna = { id: 'anna', label: 'ACME\\anna' };
+        const svc = { id: 'svc', label: USER };
+        let owner = anna;
+        const owners = {
+            inspect: async () => ({ appName: 'Sales', owner, keepReason: null }),
+            currentOwnerId: async () => owner.id,
+            change: async (_appId, to) => {
+                owner = to;
+            },
+            manualFix: () => 'fix it by hand',
+        };
+        const ownerDuringWait = [];
+        onMinute = (n) => {
+            ownerDuringWait.push(owner.id);
+            if (n === 2) stopRun();
+        };
+
+        const err = await withTemporaryAppOwner(
+            {
+                appId: 'app-1',
+                owners,
+                target: svc,
+                waitSeconds: 0,
+                report: null,
+                logPrefix: 'TEST',
+                ErrorClass: QseowError,
+            },
+            () => visit(run, 'app-1')
+        ).catch((e) => e);
+        await run.end();
+
+        expect(isAbortArtifact(err)).toBe(true);
+        expect(ownerDuringWait).toEqual(['svc', 'svc']);
+        expect(owner).toBe(anna);
+        expect(server.minutes).toBe(2);
+        expect(server.sessions.size).toBe(0);
     });
 });
 

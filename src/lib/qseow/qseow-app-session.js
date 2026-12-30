@@ -1,5 +1,5 @@
 import { logger, sleep } from '../../globals.js';
-import { assertNoSenseErrorDialog } from '../util/sense-error-dialog.js';
+import { assertNoSenseErrorDialog, watchForTooManySessions } from '../util/sense-error-dialog.js';
 import { QseowError } from '../util/errors.js';
 import { formLogin, assertAuthenticated } from '../browser/form-login.js';
 import { skipLoginWording } from '../browser/login-credentials.js';
@@ -362,6 +362,8 @@ const newAppPage = async (browser, pageTimeout) => {
     // https://stackoverflow.com/questions/52163547/node-js-puppeteer-how-to-set-navigation-timeout
     await page.setDefaultTimeout(pageTimeout);
 
+    await watchForTooManySessions(page, logger);
+
     return page;
 };
 
@@ -421,7 +423,7 @@ const openWithQpsSession = async (
  * app overview.
  *
  * The one sign-in of a run goes through this, and so does every sign-in that replaces it when the
- * session is lost (`qseow-run-session.js`, issue #1312). An app opened with the session
+ * session is lost or refused (`qseow-run-session.js`, issue #1312). An app opened with the session
  * the run already has goes through {@link openQseowAppWithSession} instead.
  *
  * `loginPagePrefix` names the two login screenshots. The page an app's sheets are captured from and
@@ -684,9 +686,12 @@ export const captureQseowOverviewAfter = async (appId, { imgDir, runSession }) =
     // after, which reads as one run's evidence and is not.
     removeStaleImage(imagePath);
 
+    // Never waits for a free session: the thumbnails are in place already, and this picture is not
+    // worth minutes of waiting.
     const opened = await runSession.openApp(appId, {
         imgDir,
         loginPagePrefix: 'loginpage-after',
+        waitForSession: false,
     });
 
     try {

@@ -5,6 +5,7 @@ import { describeWithCauses } from '../util/log-error.js';
 import { isInterrupted, registerInterruptAction } from '../util/interrupt.js';
 import { activeLiveView } from '../util/run-live.js';
 import { removeStaleImage } from '../util/image-dir.js';
+import { isRefusedForTooManySessions } from '../util/sense-error-dialog.js';
 import { getQseowHubSelectors } from './qseow-selectors.js';
 import { findQpsSessionCookie } from './qseow-qps-session.js';
 import { QSEOW_SESSION_LOGIN_METHOD } from './qseow-session-login.js';
@@ -38,15 +39,42 @@ import {
  * session: the cookies the sign-in left behind, held here and set in each new browser before it opens
  * anything. The session is ended once, when the run is over.
  *
- * It can be gone when the next app is opened: somebody signed the user out in the hub, or the proxy
- * service restarted. The run then signs in once more, in a clean browser, and goes on.
+ * Two things can happen to it on the way, both noticed when an app is opened:
+ *
+ * - **It is gone.** Somebody signed the user out in the hub, or the proxy service restarted. The run
+ *   signs in once more, in a clean browser, and goes on.
+ * - **It is refused**, because the user has too many sessions. That passes by itself, so the run ends
+ *   the refused session, waits a minute and signs in again, for at most
+ *   {@link MAX_SESSION_WAIT_MS} in a run.
  *
  * The cookies are the session: anyone holding them is signed in as the user. They stay in the closure
  * below, and neither they nor the session id are ever logged.
  */
 
+/** How long to wait between two sign-ins while Qlik Sense says there are too many sessions. */
+export const SESSION_RETRY_MS = 60 * 1000;
+
+/**
+ * How long a run waits for a free session, over all of its apps.
+ *
+ * A place is free again six minutes after it was taken, so seven is enough for the oldest one even if
+ * it was taken the moment before this run started.
+ */
+export const MAX_SESSION_WAIT_MS = 7 * 60 * 1000;
+
 /** How long ending a session may take on an interrupted run, inside the shutdown watchdog. */
 const INTERRUPTED_END_TIMEOUT_MS = 5000;
+
+const MINUTE_MS = 60 * 1000;
+
+/**
+ * Says how many minutes that is.
+ *
+ * @param {number} ms - Milliseconds, a whole number of minutes.
+ *
+ * @returns {string} E.g. `1 minute` or `7 minutes`.
+ */
+const inMinutes = (ms) => `${ms / MINUTE_MS} minute${ms === MINUTE_MS ? '' : 's'}`;
 
 /**
  * Makes the holder of a run's session. Nothing is opened until an app is.
@@ -70,6 +98,8 @@ export const createQseowRunSession = (options) => {
 
     /** Sessions the proxy put another one in the place of, still to be ended. */
     const superseded = [];
+
+    let waitedMs = 0;
 
     /**
      * Launches a browser for one page of the run.
@@ -391,35 +421,78 @@ export const createQseowRunSession = (options) => {
     };
 
     /**
+     * Waits a while for one of the user's sessions to count no longer.
+     *
+     * @returns {Promise<void>} Resolves when it is time to try again.
+     *
+     * @throws {Error} An `AbortError` as soon as the run is stopped.
+     */
+    const waitForFreeSession = async () => {
+        const seconds = SESSION_RETRY_MS / 1000;
+        logger.warn(
+            waitedMs === 0
+                ? `QSEOW: Qlik Sense refused to open the app: this user has too many sessions active in parallel. Qlik Sense allows five sign-ins within about six minutes. Trying again in ${seconds} seconds, for up to ${inMinutes(MAX_SESSION_WAIT_MS)} in all.`
+                : `QSEOW: Still too many sessions active in parallel. Trying again in ${seconds} seconds. This run has waited ${inMinutes(waitedMs)} of at most ${inMinutes(MAX_SESSION_WAIT_MS)}.`
+        );
+
+        await sleep(SESSION_RETRY_MS);
+        waitedMs += SESSION_RETRY_MS;
+    };
+
+    /**
      * Opens an app, signed in, in a browser of its own.
      *
-     * With the run's session when there is one, else by signing in.
+     * With the run's session when there is one, else by signing in. When Qlik Sense says that the user
+     * has too many sessions, it waits and tries again. If that does not help, the app is handed over as
+     * it is, with the message on the page: the caller takes its picture of it and fails the app with
+     * what Qlik Sense wrote, as for any other error dialog.
      *
      * @param {string} appId - Qlik Sense app id.
      * @param {object} params - How to open it.
      * @param {string} params.imgDir - Root image directory.
      * @param {string} params.loginPagePrefix - Basename stem for the login screenshots, which are only
      *     taken where a sign-in happens.
+     * @param {boolean} [params.waitForSession] - Whether the app is worth waiting for a free session.
      *
-     * @returns {Promise<{browser: object, page: object, appUrl: string, hubUrl: string, qpsUserPath: string}>}
+     * @returns {Promise<{browser: object, page: object, appUrl: string, hubUrl: string, qpsUserPath: string, refused: boolean}>}
      *     The opened app, for the caller to hand to `closeApp` on every way out.
      */
-    const openApp = async (appId, { imgDir, loginPagePrefix }) => {
+    const openApp = async (appId, { imgDir, loginPagePrefix, waitForSession = true }) => {
         // An earlier run may have signed in here. Its screenshots would read as this run's.
         for (const n of [1, 2]) {
             removeStaleImage(`${imgDir}/qseow/${appId}/${loginPagePrefix}-${n}.png`);
         }
 
-        const opened =
-            (current && (await openWithCurrentSession(appId))) ??
-            (await signIn(appId, { imgDir, loginPagePrefix }));
+        const waitedBefore = waitedMs;
 
-        announceSignIn();
-        return opened;
+        for (;;) {
+            const opened =
+                (current && (await openWithCurrentSession(appId))) ??
+                (await signIn(appId, { imgDir, loginPagePrefix }));
+
+            opened.refused = await isRefusedForTooManySessions(opened.page, logger);
+
+            if (!opened.refused || !waitForSession || waitedMs >= MAX_SESSION_WAIT_MS) {
+                if (opened.refused && waitForSession) {
+                    logger.warn(
+                        `QSEOW: Still too many sessions active in parallel. This run has waited ${inMinutes(MAX_SESSION_WAIT_MS)} and does not wait any longer.`
+                    );
+                } else if (!opened.refused && waitedMs > waitedBefore) {
+                    logger.info(
+                        `QSEOW: Qlik Sense let the browser in after a wait of ${inMinutes(waitedMs - waitedBefore)}.`
+                    );
+                }
+                announceSignIn();
+                return opened;
+            }
+
+            await closeApp(opened);
+            await waitForFreeSession();
+        }
     };
 
     /**
-     * Closes an app's browser. The session stays, for the next app.
+     * Closes an app's browser. The session stays, for the next app - unless Qlik Sense refused it.
      *
      * The proxy can have replaced the session between two sheets as well as when the app was opened, so
      * the browser's cookies are read once more while it is still there.
@@ -429,7 +502,11 @@ export const createQseowRunSession = (options) => {
      * @returns {Promise<void>} Always resolves.
      */
     const closeApp = async (opened) => {
-        await followSession(opened.browser);
+        if (opened.refused) {
+            await dropCurrent();
+        } else {
+            await followSession(opened.browser);
+        }
         await closeBrowserQuietly(opened.browser, 'QSEOW');
     };
 

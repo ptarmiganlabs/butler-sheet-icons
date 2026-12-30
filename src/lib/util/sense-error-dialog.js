@@ -10,7 +10,9 @@
  * was photographed, uploaded and assigned as the sheet's thumbnail, with exit code 0.
  *
  * What is reported is what Qlik Sense itself wrote in the dialog, in the language it wrote it in.
- * Nothing here matches on the wording, so nothing depends on the language of the server.
+ * Finding the dialog never depends on the wording, so it works in every language. Neither does telling
+ * a refusal for too many sessions from the others, as long as the browser's traffic could be watched:
+ * see {@link watchForTooManySessions}.
  */
 
 /**
@@ -86,6 +88,93 @@ export const readSenseErrorDialog = async (page, logger) => {
     }
 
     return text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH)}...` : text;
+};
+
+/**
+ * What Qlik Sense sends the browser when it refuses a user who has too many sessions active in
+ * parallel: the method of a JSON-RPC notification, seen on Qlik Sense May 2026.
+ */
+const TOO_MANY_SESSIONS_METHOD = 'OnMaxParallelSessionsExceeded';
+
+/**
+ * The words in the dialog the client then shows, in English.
+ *
+ * The fallback for a server that sends something else, or a page that could not be watched. In another
+ * language the refusal is then not recognised, and the run does what it does for any other error
+ * dialog: it fails the app and quotes the message.
+ */
+const TOO_MANY_SESSIONS_PATTERN = /too many sessions active in parallel/i;
+
+/** The pages being watched for that notification, each with what was seen and how to stop. */
+const watchedPages = new WeakMap();
+
+/**
+ * Whether a websocket frame is the notification about too many sessions.
+ *
+ * @param {string|undefined} payload - The frame's text.
+ *
+ * @returns {boolean} `true` when it is.
+ */
+const isTooManySessionsFrame = (payload) => {
+    // Most frames are engine traffic, and can be large: only one that has the word in it is parsed.
+    if (!payload?.includes(TOO_MANY_SESSIONS_METHOD)) {
+        return false;
+    }
+    try {
+        return JSON.parse(payload).method === TOO_MANY_SESSIONS_METHOD;
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * Starts watching a page for the notification that the user has too many sessions, which says so in
+ * every language. Call it before the page opens anything.
+ *
+ * Never throws: without it, {@link isRefusedForTooManySessions} still has the dialog's English text.
+ *
+ * @param {object} page - Puppeteer page.
+ * @param {object} [logger] - Logger instance.
+ *
+ * @returns {Promise<void>} Always resolves.
+ */
+export const watchForTooManySessions = async (page, logger) => {
+    try {
+        const cdp = await page.createCDPSession();
+        const watch = { seen: false, stop: () => cdp.detach() };
+        cdp.on('Network.webSocketFrameReceived', ({ response }) => {
+            watch.seen ||= isTooManySessionsFrame(response?.payloadData);
+        });
+        await cdp.send('Network.enable');
+        watchedPages.set(page, watch);
+    } catch (err) {
+        logger?.debug?.(`Could not watch the page for a refused session: ${err}`);
+    }
+};
+
+/**
+ * Whether Qlik Sense refused to open an app because the user has too many sessions active in
+ * parallel. Ends the watch on the page, which has served its purpose once the app has opened.
+ *
+ * Qlik Sense lets a user take five places within about six minutes and refuses the sixth. It is the
+ * one refusal that passes by itself, so it is the one that is worth waiting for (issue #1312).
+ *
+ * @param {object} page - Puppeteer page, with the app opened in it.
+ * @param {object} [logger] - Logger instance.
+ *
+ * @returns {Promise<boolean>} `true` when it did.
+ */
+export const isRefusedForTooManySessions = async (page, logger) => {
+    const text = await readSenseErrorDialog(page, logger);
+    const watch = watchedPages.get(page);
+    watchedPages.delete(page);
+    try {
+        await watch?.stop();
+    } catch (err) {
+        logger?.debug?.(`Could not stop watching the page: ${err}`);
+    }
+
+    return watch?.seen === true || TOO_MANY_SESSIONS_PATTERN.test(text ?? '');
 };
 
 /**
