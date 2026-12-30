@@ -76,7 +76,7 @@ describe('engineIdentity', () => {
         const address = `${server}/app/${APP_ID}/identity/${engineIdentity()}`;
 
         expect(setup().url).toBe(address);
-        // And again: a run connects to an app several times, always to the same session.
+        // And again: a run connects to an app several times, always with the same name.
         expect(setup().url).toBe(address);
     });
 });
