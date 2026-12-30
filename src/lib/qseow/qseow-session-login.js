@@ -149,15 +149,16 @@ export const resolveQpsSessionCookieName = async (options) => {
     return qpsSessionCookieName({ configuredName: config.sessionCookieHeaderName, prefix, secure });
 };
 
-/** The cookie name of each run, keyed on its options object, which every sign-in shares. */
+/** The cookie name of each run, keyed on its options object, which every sign-in of it shares. */
 const cookieNamesByRun = new WeakMap();
 
 /**
  * {@link resolveQpsSessionCookieName}, once per run.
  *
- * The prefix and the virtual proxy cannot change during a run, and every app signs in twice with
- * `--capture-overview-after`. Read once, a QRS that cannot be read warns once rather than twice
- * per app, and a refused virtual proxy is refused with the same message for each app.
+ * The prefix and the virtual proxy cannot change during a run, and a run whose sign-in fails, or
+ * whose session is lost, signs in again for the next app (issue #1312). Read once, a QRS that cannot
+ * be read warns once rather than once per sign-in, and a refused virtual proxy is refused with the
+ * same message for each app.
  *
  * @param {object} options - Command options, the run's own object.
  *

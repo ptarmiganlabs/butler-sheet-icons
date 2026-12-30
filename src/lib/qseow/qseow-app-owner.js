@@ -2,7 +2,6 @@ import { setupQseowQrsConnection } from './qseow-qrs.js';
 import { qrsGetEntity, qrsGetList, qrsPut } from './qrs-response.js';
 import { QrsClient } from './qrs-client.js';
 import { qrsFilterValue, qrsPathWithFilter } from './qrs-filter.js';
-import { readQseowBrowserUser } from './qseow-app-session.js';
 import { QseowError } from '../util/errors.js';
 import { logger } from '../../globals.js';
 
@@ -140,18 +139,20 @@ export const findQseowOwner = async (options, { userDirectory, userId }, source)
  *
  * With form or session login that is `--logonuserdir` and `--logonuserid`. With `--skip-login` it is whoever
  * the virtual proxy signs the browser in as, which only a sign-in can tell - so a real run signs
- * in once to find out, and a dry run, which opens no browser, leaves it unknown.
+ * in before its first app, with the session it then opens the apps with (issue #1312), and a dry
+ * run, which opens no browser, leaves it unknown.
  *
  * @param {object} options - QSEoW command options.
  * @param {object} run - The run.
  * @param {boolean} run.dryRun - Whether this is a dry run.
+ * @param {object} run.runSession - The run's session, from `createQseowRunSession`.
  *
  * @returns {Promise<{id: string, label: string, reference: object}|null>} The owner, or null on a
  *     dry run with `--skip-login`.
  *
  * @throws {QseowError} When the user cannot be found, or the browser cannot sign in.
  */
-export const resolveQseowOwnerTarget = async (options, { dryRun }) => {
+export const resolveQseowOwnerTarget = async (options, { dryRun, runSession }) => {
     let target;
 
     if (options.skipLogin === true) {
@@ -161,7 +162,7 @@ export const resolveQseowOwnerTarget = async (options, { dryRun }) => {
 
         target = await findQseowOwner(
             options,
-            await readQseowBrowserUser(options),
+            await runSession.readBrowserUser(),
             'the account the virtual proxy signed the browser in as'
         );
     } else {

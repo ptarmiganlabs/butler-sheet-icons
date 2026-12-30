@@ -72,6 +72,12 @@ jest.unstable_mockModule('../qseow-app-owner.js', () => ({
     resolveQseowOwnerTarget,
 }));
 
+// The run's one session (issue #1312). What it does is covered in qseow_run_session.test.js; here,
+// that every app gets the same one and that it is ended however the run ends.
+const runSession = { end: jest.fn(async () => {}) };
+const createQseowRunSession = jest.fn(() => runSession);
+jest.unstable_mockModule('../qseow-run-session.js', () => ({ createQseowRunSession }));
+
 const { logger } = await import('../../../globals.js');
 const { QrsClient } = await import('../qrs-client.js');
 const { qseowCreateThumbnails } = await import('../qseow-create-thumbnails.js');
@@ -396,7 +402,8 @@ describe('qseowCreateThumbnails app loop', () => {
             expect(qseowProcessApp).toHaveBeenCalledWith(
                 'app-under-test',
                 expect.any(Object),
-                expect.objectContaining({ dryRun: false })
+                expect.objectContaining({ dryRun: false }),
+                runSession
             );
             expect(qseowPlanApp).not.toHaveBeenCalled();
         });
@@ -445,7 +452,7 @@ describe('qseowCreateThumbnails with --change-app-owner (issue #1209)', () => {
         ).resolves.toBe(true);
 
         expect(resolveQseowOwnerTarget).toHaveBeenCalledTimes(1);
-        expect(resolveQseowOwnerTarget.mock.calls[0][1]).toEqual({ dryRun: false });
+        expect(resolveQseowOwnerTarget.mock.calls[0][1]).toEqual({ dryRun: false, runSession });
         expect(ownerEvents).toEqual([
             'CHANGE app-1 ACME\\joe',
             'PROCESS app-1',
@@ -461,7 +468,7 @@ describe('qseowCreateThumbnails with --change-app-owner (issue #1209)', () => {
 
         await qseowCreateThumbnails({ ...OPTIONS, changeAppOwner: true, dryRun: true });
 
-        expect(resolveQseowOwnerTarget.mock.calls[0][1]).toEqual({ dryRun: true });
+        expect(resolveQseowOwnerTarget.mock.calls[0][1]).toEqual({ dryRun: true, runSession });
         expect(fakeOwners.inspect).toHaveBeenCalledWith('test-app-id');
         expect(fakeOwners.change).not.toHaveBeenCalled();
         expect(qseowPlanApp).toHaveBeenCalledTimes(1);
@@ -479,5 +486,53 @@ describe('qseowCreateThumbnails with --change-app-owner (issue #1209)', () => {
         expect(runOverApps).not.toHaveBeenCalled();
         expect(fakeOwners.change).not.toHaveBeenCalled();
         expect(errorLog()).toContain('Qlik Sense has no user ACME\\test-user');
+    });
+});
+
+describe('qseowCreateThumbnails - one session for the run (issue #1312)', () => {
+    const APPS = { ...OPTIONS, appid: ['app-1', 'app-2', 'app-3'] };
+    const events = [];
+
+    beforeEach(() => {
+        events.length = 0;
+        runSession.end.mockImplementation(async () => events.push('END'));
+        qseowProcessApp.mockImplementation(async (appId) => events.push(appId));
+        runOverApps.mockImplementation(async (appIds, ctx, worker) => {
+            for (const [i, appId] of appIds.entries()) {
+                await worker(appId, { n: i + 1, total: appIds.length });
+            }
+            return true;
+        });
+    });
+
+    test('hands every app the same session, and ends it after the last one', async () => {
+        await qseowCreateThumbnails({ ...APPS });
+
+        expect(createQseowRunSession).toHaveBeenCalledTimes(1);
+        // Made from the options the run uses, with the Sense release in them.
+        expect(createQseowRunSession.mock.calls[0][0]).toBe(qseowProcessApp.mock.calls[0][1]);
+        expect(qseowProcessApp.mock.calls.map((call) => call[3])).toEqual([
+            runSession,
+            runSession,
+            runSession,
+        ]);
+        expect(events.slice(0, 4)).toEqual(['app-1', 'app-2', 'app-3', 'END']);
+    });
+
+    test('ends it when the app loop itself fails', async () => {
+        runOverApps.mockRejectedValue(new Error('the loop broke'));
+
+        await expect(qseowCreateThumbnails({ ...APPS })).resolves.toBe(false);
+
+        expect(events[0]).toBe('END');
+    });
+
+    test('ends it when the run signs in for the app owner and then stops before the first app', async () => {
+        resolveQseowOwnerTarget.mockRejectedValue(new Error('no such user'));
+
+        await expect(qseowCreateThumbnails({ ...APPS, changeAppOwner: true })).resolves.toBe(false);
+
+        expect(qseowProcessApp).not.toHaveBeenCalled();
+        expect(events).toEqual(['END']);
     });
 });

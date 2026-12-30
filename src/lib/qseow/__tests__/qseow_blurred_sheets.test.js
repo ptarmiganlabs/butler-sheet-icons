@@ -178,27 +178,20 @@ jest.unstable_mockModule('../qrs-client.js', () => ({ QrsClient: FakeQrsClient }
 jest.unstable_mockModule('../qseow-qrs.js', () => ({ setupQseowQrsConnection: () => ({}) }));
 jest.unstable_mockModule('../qseow-enigma.js', () => ({ setupEnigmaConnection: () => ({}) }));
 
-jest.unstable_mockModule('../../browser/browser-launch.js', () => ({
-    launchBrowserForApp: async () => ({}),
-    closeBrowserQuietly: async () => {},
-}));
-
-jest.unstable_mockModule('../qseow-logout.js', () => ({
-    buildQseowLogoutOptions: () => ({}),
-    qseowLogoutQuietly: async () => {},
-}));
-
 jest.unstable_mockModule('../qseow-app-session.js', () => ({
-    ambientAuthHostFor: () => null,
-    openQseowAppOverviewPage: async () => ({
+    qseowPageTimeout: () => 90000,
+    captureQseowOverviewAfter: async () => {},
+}));
+
+/** The run's session, which opens each app signed in. */
+const runSession = {
+    openApp: async () => ({
+        browser: {},
         page: { screenshot: async () => {} },
         appUrl: 'https://x',
-        hubUrl: 'https://x/hub',
-        loginSkipped: false,
     }),
-    captureQseowOverviewAfter: async () => {},
-    readQseowSessionUser: async () => null,
-}));
+    closeApp: async () => {},
+};
 
 jest.unstable_mockModule('../../util/sense-error-dialog.js', () => ({
     assertNoSenseErrorDialog: async () => {},
@@ -254,7 +247,7 @@ const runBsi = async (more = {}, report = null) => {
         ...more,
     };
 
-    return qseowProcessApp(APP_ID, options, report).then(
+    return qseowProcessApp(APP_ID, options, report, runSession).then(
         () => null,
         (err) => err
     );

@@ -93,15 +93,17 @@ const mockQseowUpdateSheets = jest.unstable_mockModule('../qseow-updatesheets.js
 }));
 
 const mockQseowLogout = jest.unstable_mockModule('../qseow-logout.js', () => ({
-    qseowLogout: jest.fn().mockResolvedValue(true),
+    QSEOW_SESSION_END: { ENDED: 'ended', GONE: 'gone', FAILED: 'failed' },
+    QSEOW_FALLBACK_LOGOUT_CONSEQUENCE: 'the user is signed out everywhere',
+    endQseowSessionById: jest.fn().mockResolvedValue('ended'),
     qseowLogoutQuietly: jest.fn().mockResolvedValue(undefined),
     // A pass-through, so the assertions below see the options and session facts the caller
     // handed over. What the real builder picks out is covered in qseow_logout.test.js.
     buildQseowLogoutOptions: (options, session) => ({ ...options, ...session }),
 }));
 
-// The session strategy (issue #1259) has its own suite. Here only its handle matters: that every
-// way out of an app's browser session hands it to the logout.
+// The session strategy (issue #1259) has its own suite. Here only its handle matters: that the
+// session is ended through it, however the run ends.
 const qpsSessionEnd = jest.fn().mockResolvedValue(true);
 const mockSessionLogin = jest.unstable_mockModule('../qseow-session-login.js', () => ({
     QSEOW_SESSION_LOGIN_METHOD: 'session',
@@ -175,7 +177,7 @@ let determineSheetExcludeStatus;
 let Jimp;
 let qseowUploadToContentLibrary;
 let qseowUpdateSheetThumbnails;
-let qseowLogout;
+let endQseowSessionById;
 let qseowLogoutQuietly;
 
 beforeAll(async () => {
@@ -209,9 +211,20 @@ beforeAll(async () => {
     ({ Jimp } = await import('jimp'));
     ({ qseowUploadToContentLibrary } = await import('../qseow-upload.js'));
     ({ qseowUpdateSheetThumbnails } = await import('../qseow-updatesheets.js'));
-    ({ qseowLogout, qseowLogoutQuietly } = await import('../qseow-logout.js'));
+    ({ endQseowSessionById, qseowLogoutQuietly } = await import('../qseow-logout.js'));
     fs = (await import('fs')).default;
-    ({ qseowProcessApp } = await import('../qseow-process-app.js'));
+    const { qseowProcessApp: processApp } = await import('../qseow-process-app.js');
+    const { createQseowRunSession } = await import('../qseow-run-session.js');
+    // A run of one app: it makes the session, processes the app and ends the session, as
+    // qseowCreateThumbnails does. What several apps share is covered in qseow_run_session.test.js.
+    qseowProcessApp = async (appId, options, report = null) => {
+        const runSession = createQseowRunSession(options);
+        try {
+            return await processApp(appId, options, report, runSession);
+        } finally {
+            await runSession.end();
+        }
+    };
     ({ IMAGE_TRANSFORM_CONTEXT_KEYS } = await import('../../extensions/apply.js'));
     ({ markInterrupted, resetInterruptState } = await import('../../util/interrupt.js'));
     ({ runOverAppsWithReport, createRunReport } = await import('../../util/run-report.js'));
@@ -309,6 +322,11 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             // launchBrowserForApp health checks the browser and listens for an unexpected
             // disconnect, so a browser-shaped mock has to answer both (issue #878).
             version: jest.fn().mockResolvedValue('Chrome/150.0.7871.24'),
+            // What the run session carries from one browser to the next (issue #1312).
+            cookies: jest.fn().mockResolvedValue([{ name: 'X-Qlik-Session', value: 'session-1' }]),
+            setCookie: jest.fn(async () => {
+                page._signedInAlready = true;
+            }),
             on: jest.fn(),
             _page: page,
         };
@@ -851,70 +869,47 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             expect(browser.close).toHaveBeenCalledTimes(1);
         });
 
-        test('uses the API-first logout flow with the configured hub and version selector', async () => {
-            const browser = setupHappyPath();
-
-            await qseowProcessApp('test-app-id', {
-                ...defaultOptions,
-                prefix: 'form',
-                senseVersion: '2026-May',
-            });
-
-            expect(qseowLogoutQuietly).toHaveBeenCalledWith(
-                browser._page,
-                expect.objectContaining({
-                    prefix: 'form',
-                    hubUrl: 'https://test-server.example.com/form/hub',
-                    senseVersion: '2026-May',
-                }),
-                'xpath/.//*[@id="q-hub-toolbar"]/div[2]/div[5]/div/div/div/button/span/span',
-                'xpath/.//*[@id="q-hub-menu-override"]/ng-transclude/ul/li[4]/span[2]'
-            );
-        });
-
-        test('continues uploading and updating when logout cannot be completed', async () => {
+        test('fails without a hub selector for the Sense version, before any browser', async () => {
             setupHappyPath();
-            qseowLogoutQuietly.mockResolvedValueOnce(undefined);
+            puppeteer.launch.mockClear();
 
-            await qseowProcessApp('test-app-id', defaultOptions);
+            await expect(
+                qseowProcessApp('test-app-id', { ...defaultOptions, senseVersion: '1999-Nov' })
+            ).rejects.toThrow('Invalid QSEoW Sense version specified: 1999-Nov');
 
-            expect(qseowUploadToContentLibrary).toHaveBeenCalledTimes(1);
-            expect(qseowUpdateSheetThumbnails).toHaveBeenCalledTimes(1);
+            expect(puppeteer.launch).not.toHaveBeenCalled();
         });
 
-        test('logs out even when the sheet loop fails (#1119 follow-up)', async () => {
-            // Logging out is what releases the Qlik Sense proxy session; closing the browser
-            // does not. The logout used to sit at the end of the try, so any failure here
-            // skipped it and stranded the session until it timed out - and because stranded
-            // sessions count against the user's parallel-session limit, one failed run made
-            // the next likelier to fail, until Qlik Sense refused to open apps at all.
+        test('the sheet loop failing ends neither the session early nor leaves it behind (#1119 follow-up)', async () => {
+            // Ending it is what releases the Qlik Sense proxy session; closing the browser does
+            // not. The run ends it once, after the last app, whether or not an app failed.
             const browser = setupHappyPath();
             browser._page.waitForSelector.mockRejectedValue(new Error('#grid-wrap timed out'));
 
             await expect(qseowProcessApp('test-app-id', defaultOptions)).rejects.toThrow();
 
-            expect(qseowLogoutQuietly).toHaveBeenCalled();
-            expect(browser.close).toHaveBeenCalled();
+            expect(endQseowSessionById).toHaveBeenCalledTimes(1);
+            expect(endQseowSessionById.mock.calls[0][1]).toBe('session-1');
+            expect(endQseowSessionById.mock.invocationCallOrder[0]).toBeGreaterThan(
+                browser.close.mock.invocationCallOrder[0]
+            );
         });
 
-        test('does not attempt a logout when the run never signed in', async () => {
+        test('has no session to end when the run never signed in', async () => {
             // No page means no session was ever established, so there is nothing to release
             // and nothing to warn about.
             const browser = setupHappyPath();
             browser.newPage.mockRejectedValue(new Error('browser died on arrival'));
+            browser.cookies.mockResolvedValue([]);
 
             await expect(qseowProcessApp('test-app-id', defaultOptions)).rejects.toThrow();
 
-            expect(qseowLogoutQuietly).toHaveBeenCalledWith(
-                undefined,
-                expect.anything(),
-                expect.anything(),
-                expect.anything()
-            );
+            expect(endQseowSessionById).not.toHaveBeenCalled();
+            expect(qseowLogoutQuietly).not.toHaveBeenCalled();
         });
     });
 
-    describe('--login-method session: every way out hands the session to the logout (issue #1259)', () => {
+    describe('--login-method session: however the run ends, its session is ended (issue #1259)', () => {
         const sessionOptions = (overrides = {}) => {
             const { logonpwd: _p, ...rest } = defaultOptions;
             return {
@@ -926,40 +921,32 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             };
         };
 
-        /**
-         * The session each logout was handed, by its `end`.
-         *
-         * @returns {Array<Function|undefined>} One entry per logout.
-         */
-        const loggedOutWith = () =>
-            qseowLogoutQuietly.mock.calls.map((call) => call[1].qpsSession?.end);
-
         beforeEach(() => {
             qpsSessionEnd.mockClear();
         });
 
-        test('a clean run types nothing, and its logout carries the session', async () => {
+        test('a clean run types nothing, and ends the session it made', async () => {
             const browser = setupHappyPath();
 
             await qseowProcessApp('test-app-id', sessionOptions());
 
             expect(browser._page.keyboard.type).not.toHaveBeenCalled();
-            expect(loggedOutWith()).toEqual([qpsSessionEnd]);
+            expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
             expect(logger.info).toHaveBeenCalledWith(
                 'Signed the browser in as ACME\\svc_thumbs through a Qlik Sense proxy session (--login-method session)'
             );
         });
 
-        test('a failing sheet loop still hands the session to the logout', async () => {
+        test('a failing sheet loop still ends it', async () => {
             const browser = setupHappyPath();
             browser._page.waitForSelector.mockRejectedValue(new Error('#grid-wrap timed out'));
 
             await expect(qseowProcessApp('test-app-id', sessionOptions())).rejects.toThrow();
 
-            expect(loggedOutWith()).toEqual([qpsSessionEnd]);
+            expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
         });
 
-        test('an interrupted run still hands the session to the logout', async () => {
+        test('an interrupted run still ends it', async () => {
             const browser = setupHappyPath();
             browser._page.waitForSelector.mockImplementation(async () => {
                 markInterrupted('SIGINT');
@@ -972,15 +959,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
                 resetInterruptState();
             }
 
-            expect(loggedOutWith()).toEqual([qpsSessionEnd]);
-        });
-
-        test('the after-overview capture signs in with its own session and ends that one too', async () => {
-            setupHappyPath();
-
-            await qseowProcessApp('test-app-id', sessionOptions({ captureOverviewAfter: true }));
-
-            expect(loggedOutWith()).toEqual([qpsSessionEnd, qpsSessionEnd]);
+            expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
         });
     });
 
@@ -1041,7 +1020,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             expect(infoLog()).not.toContain('signed the browser in as');
         });
 
-        test('announces it once per app, not once per session', async () => {
+        test('announces it once, not again for the overview picture', async () => {
             signedInBrowser({ userDirectory: 'ACME', userId: 'svc-bsi' });
 
             await qseowProcessApp('test-app-id', {
@@ -1208,6 +1187,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
     describe('an app Qlik Sense refuses to open (#1165)', () => {
         test('fails with what Qlik Sense said, before any sheet, and still logs out', async () => {
             const browser = setupHappyPath();
+            endQseowSessionById.mockClear();
             browser._page.evaluate.mockImplementation(async (_fn, arg) =>
                 String(arg).includes('alert-dialog-content')
                     ? ['An error occurred', 'Access is denied.']
@@ -1224,11 +1204,12 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
                 path: './img/qseow/test-app-id/overview-before.png',
             });
             expect(browser.close).toHaveBeenCalled();
+            expect(endQseowSessionById).toHaveBeenCalledTimes(1);
         });
     });
 
-    // Issue #735. The after-capture is the only part of a run that opens a second browser
-    // session, and it does so after the thumbnails are already uploaded and assigned - which
+    // Issue #735. The after-capture is the only part of a run that opens an app a second
+    // time, and it does so after the thumbnails are already uploaded and assigned - which
     // is precisely why it must never be able to fail the run.
     describe('app overview captured after the update (#735)', () => {
         beforeEach(() => {
@@ -1248,14 +1229,10 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
         });
 
         afterEach(() => {
-            // These tests queue one-shot launch and logout outcomes. clearAllMocks keeps
+            // These tests queue one-shot launch outcomes. clearAllMocks keeps
             // queued implementations, so an unconsumed one would surface in an unrelated
             // test several describes later, where it makes no sense at all.
             puppeteer.launch.mockReset();
-            qseowLogout.mockReset();
-            qseowLogout.mockResolvedValue(true);
-            qseowLogoutQuietly.mockReset();
-            qseowLogoutQuietly.mockResolvedValue(undefined);
         });
 
         /**
@@ -1277,7 +1254,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             expect(shotPaths(browser)).toContain('./img/qseow/test-app-id/overview-before.png');
         });
 
-        test('signs in again and captures the overview when enabled', async () => {
+        test('opens the app again, without a second sign-in, and captures the overview when enabled', async () => {
             const browser = setupHappyPath();
 
             await qseowProcessApp('test-app-id', {
@@ -1288,6 +1265,9 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             expect(puppeteer.launch).toHaveBeenCalledTimes(2);
             expect(browser.close).toHaveBeenCalledTimes(2);
             expect(shotPaths(browser)).toContain('./img/qseow/test-app-id/overview-after.png');
+            // One user name and one password typed: the picture used the session of the first.
+            expect(browser._page.keyboard.type).toHaveBeenCalledTimes(2);
+            expect(browser.setCookie).toHaveBeenCalledTimes(1);
         });
 
         test('captures only after the sheets have been pointed at the new thumbnails', async () => {
@@ -1309,7 +1289,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             expect(capturedAt).toBeGreaterThan(updatedAt);
         });
 
-        test('gives the second login its own screenshots rather than overwriting the first', async () => {
+        test('leaves login screenshots only where a sign-in happened', async () => {
             const browser = setupHappyPath();
 
             await qseowProcessApp('test-app-id', {
@@ -1317,18 +1297,20 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
                 captureOverviewAfter: true,
             });
 
-            const paths = shotPaths(browser);
+            const logins = shotPaths(browser).filter((path) => path.includes('loginpage'));
 
-            expect(paths).toContain('./img/qseow/test-app-id/loginpage-after-1.png');
-            expect(paths).toContain('./img/qseow/test-app-id/loginpage-after-2.png');
-
-            // The first session's login evidence is what an operator reads when a run fails
-            // to sign in. A second session reusing those names would erase it.
-            expect(paths.filter((path) => path.endsWith('/loginpage-1.png'))).toHaveLength(1);
-            expect(paths.filter((path) => path.endsWith('/loginpage-2.png'))).toHaveLength(1);
+            expect(logins).toEqual([
+                './img/qseow/test-app-id/loginpage-1.png',
+                './img/qseow/test-app-id/loginpage-2.png',
+            ]);
+            // One left by an earlier run would read as this run's.
+            expect(fs.rmSync).toHaveBeenCalledWith(
+                './img/qseow/test-app-id/loginpage-after-1.png',
+                { force: true }
+            );
         });
 
-        test('opens no second session when switched off', async () => {
+        test('does not open the app again when switched off', async () => {
             const browser = setupHappyPath();
 
             await qseowProcessApp('test-app-id', {
@@ -1375,24 +1357,9 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             });
         });
 
-        test('logs the after-capture session out once the screenshot is on disk', async () => {
-            const browser = setupHappyPath();
-
-            await qseowProcessApp('test-app-id', {
-                ...defaultOptions,
-                captureOverviewAfter: true,
-            });
-
-            // Both sessions are released. Whether a logout that fails can take the capture
-            // down with it is settled in qseow_logout.test.js, which owns the wrapper that
-            // swallows it - here it is enough that the second session is logged out at all.
-            expect(shotPaths(browser)).toContain('./img/qseow/test-app-id/overview-after.png');
-            expect(qseowLogoutQuietly).toHaveBeenCalledTimes(2);
-        });
-
         test('survives a rejection that carries no message', async () => {
             const browser = setupHappyPath();
-            // The main session gets its page; the after-capture's newPage rejects with a bare
+            // The sheets get their page; the after-capture's newPage rejects with a bare
             // undefined. Nothing between there and the caller's catch wraps it - rejecting the
             // browser launch instead would be wrapped in a QseowError and prove nothing.
             browser.newPage.mockResolvedValueOnce(browser._page);
@@ -1409,7 +1376,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
             expect(warnings).toContain('Could not capture the app overview after the update');
         });
 
-        test('warns but does not fail the run when the second session cannot start', async () => {
+        test('warns but does not fail the run when the second browser cannot start', async () => {
             const browser = setupHappyPath();
             puppeteer.launch.mockResolvedValueOnce(browser);
             puppeteer.launch.mockRejectedValueOnce(new Error('no browser available'));
@@ -1456,7 +1423,7 @@ describe('qseow-process-app.js — puppeteer launch and click options', () => {
 
             // A stranded Sense session counts against the parallel-session limit,
             // so an interrupted run must not leave one behind either.
-            expect(qseowLogoutQuietly).toHaveBeenCalled();
+            expect(endQseowSessionById).toHaveBeenCalled();
         });
 
         test('an uninterrupted run is unaffected', async () => {
@@ -1593,6 +1560,9 @@ describe('qseow-process-app.js — a sheet with no metadata does not abort the a
             // launchBrowserForApp health checks the browser and watches for an unexpected
             // disconnect, so a browser-shaped mock has to answer both (issue #878).
             version: jest.fn().mockResolvedValue('Chrome/150.0.7871.24'),
+            // What the run session carries from one browser to the next (issue #1312).
+            cookies: jest.fn().mockResolvedValue([{ name: 'X-Qlik-Session', value: 'session-1' }]),
+            setCookie: jest.fn().mockResolvedValue(undefined),
             on: jest.fn(),
             newPage: jest.fn().mockResolvedValue(page),
             close: jest.fn().mockResolvedValue(true),
@@ -1767,6 +1737,9 @@ describe('qseow-process-app.js — a blurred thumbnail that cannot be created', 
             // launchBrowserForApp health checks the browser and watches for an unexpected
             // disconnect, so a browser-shaped mock has to answer both (issue #878).
             version: jest.fn().mockResolvedValue('Chrome/150.0.7871.24'),
+            // What the run session carries from one browser to the next (issue #1312).
+            cookies: jest.fn().mockResolvedValue([{ name: 'X-Qlik-Session', value: 'session-1' }]),
+            setCookie: jest.fn().mockResolvedValue(undefined),
             on: jest.fn(),
             newPage: jest.fn().mockResolvedValue(
                 withLoginForm(
@@ -2073,6 +2046,9 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
             // launchBrowserForApp health checks the browser and watches for an unexpected
             // disconnect, so a browser-shaped mock has to answer both (issue #878).
             version: jest.fn().mockResolvedValue('Chrome/150.0.7871.24'),
+            // What the run session carries from one browser to the next (issue #1312).
+            cookies: jest.fn().mockResolvedValue([{ name: 'X-Qlik-Session', value: 'session-1' }]),
+            setCookie: jest.fn().mockResolvedValue(undefined),
             on: jest.fn(),
             newPage: jest.fn().mockResolvedValue(
                 withLoginForm(
@@ -2227,7 +2203,7 @@ describe('qseow-process-app.js — the image transform hook (#1158)', () => {
         imageTransform.mockImplementation(async () => {
             seen.push({
                 blurred: Jimp.read.mock.calls.length,
-                loggedOut: qseowLogoutQuietly.mock.calls.length > 0,
+                loggedOut: endQseowSessionById.mock.calls.length > 0,
                 browserClosed: browser.close.mock.calls.length > 0,
                 uploaded: qseowUploadToContentLibrary.mock.calls.length > 0,
             });
@@ -2469,6 +2445,9 @@ describe('qseow-process-app.js — an interrupt inside the sheet loop (#1210)', 
             // launchBrowserForApp health checks the browser and watches for an unexpected
             // disconnect, so a browser-shaped mock has to answer both (issue #878).
             version: jest.fn().mockResolvedValue('Chrome/150.0.7871.24'),
+            // What the run session carries from one browser to the next (issue #1312).
+            cookies: jest.fn().mockResolvedValue([{ name: 'X-Qlik-Session', value: 'session-1' }]),
+            setCookie: jest.fn().mockResolvedValue(undefined),
             on: jest.fn(),
             newPage: jest.fn().mockResolvedValue(
                 withLoginForm(
