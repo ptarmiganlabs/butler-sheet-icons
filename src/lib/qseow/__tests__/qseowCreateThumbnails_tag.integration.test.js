@@ -67,7 +67,7 @@ const options = {
     blurSheetTag: '',
     blurSheetNumber: [],
     blurFactor: '10',
-    // Off. Left out, it would count as on, and cost a second sign-in per app.
+    // Off. Left out, it would count as on, and open every app a second time.
     captureOverviewAfter: 'false',
 };
 

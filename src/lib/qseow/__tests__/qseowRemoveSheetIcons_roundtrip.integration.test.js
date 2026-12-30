@@ -105,11 +105,10 @@ const options = {
     // Another sheet than the create suite blurs: see there.
     blurSheetNumber: process.env.BSI_BLUR_SHEET_NUMBER || '2',
     blurFactor: process.env.BSI_BLUR_FACTOR || '10',
-    // Off. Left out, it would count as on. The picture of the app overview after the update costs a
-    // second sign-in, and nothing in this suite looks at it. Qlik Sense allows a user five sessions
-    // and does not free one the moment BSI signs out (issue #1312), so a sign-in spent here can make
-    // a later one fail. The create suite leaves it on, so the second sign-in still runs against a
-    // live server there.
+    // Off. Left out, it would count as on. The picture of the app overview after the update opens the
+    // app a second time, with the session the run already has (issue #1312), and nothing in this
+    // suite looks at it. The create suite leaves it on, so that still runs against a live server
+    // there.
     captureOverviewAfter: 'false',
 };
 

@@ -3,8 +3,10 @@ import { describe, test, expect, jest, afterEach } from '@jest/globals';
 import {
     SENSE_ERROR_DIALOG_SELECTOR,
     assertNoSenseErrorDialog,
+    isRefusedForTooManySessions,
     readSenseErrorDialog,
     waitForSheetPart,
+    watchForTooManySessions,
 } from '../sense-error-dialog.js';
 
 /** Stands in for the platform error class. */
@@ -103,6 +105,95 @@ describe('readSenseErrorDialog', () => {
         await expect(readSenseErrorDialog(page, logger)).resolves.toBeNull();
         expect(logger.debug).toHaveBeenCalled();
         await expect(readSenseErrorDialog({})).resolves.toBeNull();
+    });
+});
+
+describe('isRefusedForTooManySessions (issue #1312)', () => {
+    const GERMAN = 'Ein Fehler ist aufgetreten\nZu viele Sitzungen sind gleichzeitig aktiv.';
+    const NOTIFICATION = '{"jsonrpc":"2.0","method":"OnMaxParallelSessionsExceeded","params":{}}';
+
+    /**
+     * A page whose websocket frames a test can send.
+     *
+     * @param {object[]} elements - What the dialog selector finds.
+     *
+     * @returns {object} The page, with `receive(payload)` and its `cdp` session.
+     */
+    const watchedPage = (elements) => {
+        const heard = {};
+        const cdp = {
+            on: (event, listener) => {
+                heard[event] = listener;
+            },
+            send: jest.fn().mockResolvedValue(undefined),
+            detach: jest.fn().mockResolvedValue(undefined),
+        };
+        return Object.assign(pageWith(elements), {
+            cdp,
+            createCDPSession: jest.fn().mockResolvedValue(cdp),
+            receive: (payloadData) =>
+                heard['Network.webSocketFrameReceived']({ response: { payloadData } }),
+        });
+    };
+
+    test('recognises the notification, whatever language the dialog is in', async () => {
+        const page = watchedPage([dialogElement(GERMAN)]);
+        await watchForTooManySessions(page);
+        page.receive(NOTIFICATION);
+        page.receive('{"jsonrpc":"2.0","method":"OnConnected"}');
+
+        await expect(isRefusedForTooManySessions(page)).resolves.toBe(true);
+        expect(page.cdp.send).toHaveBeenCalledWith('Network.enable');
+        // Not left running while the sheets are captured.
+        expect(page.cdp.detach).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+        ['another notification', '{"method":"OnLicenseAccessDenied"}'],
+        ['the word in an answer from the engine', '{"result":"OnMaxParallelSessionsExceeded"}'],
+        ['a frame that is not JSON', 'OnMaxParallelSessionsExceeded {'],
+        ['a frame without text', undefined],
+    ])('takes %s for something else', async (_what, payload) => {
+        const page = watchedPage([dialogElement(GERMAN)]);
+        await watchForTooManySessions(page);
+        page.receive(payload);
+
+        await expect(isRefusedForTooManySessions(page)).resolves.toBe(false);
+    });
+
+    test.each([
+        [
+            'An error occurred\nYou cannot access Qlik Sense because you have too many sessions active in parallel.',
+            true,
+        ],
+        ['An error occurred\nAccess is denied.', false],
+        ['An error occurred\nYou cannot access Qlik Sense because you have no access pass.', false],
+        ['An error occurred\nToo many sessions.', false],
+    ])('without the notification, goes by the English text: %j', async (text, refused) => {
+        const page = watchedPage([dialogElement(text)]);
+        await watchForTooManySessions(page);
+
+        await expect(isRefusedForTooManySessions(page)).resolves.toBe(refused);
+    });
+
+    test('an app that opened was not refused', async () => {
+        const page = watchedPage([]);
+        await watchForTooManySessions(page);
+
+        await expect(isRefusedForTooManySessions(page)).resolves.toBe(false);
+    });
+
+    test('a page that cannot be watched, or not be let go of, costs nothing', async () => {
+        const english = [dialogElement('Too many sessions active in parallel')];
+        const unwatchable = watchedPage(english);
+        unwatchable.createCDPSession.mockRejectedValue(new Error('Target closed'));
+        await expect(watchForTooManySessions(unwatchable)).resolves.toBeUndefined();
+        await expect(isRefusedForTooManySessions(unwatchable)).resolves.toBe(true);
+
+        const stuck = watchedPage(english);
+        stuck.cdp.detach.mockRejectedValue(new Error('Target closed'));
+        await watchForTooManySessions(stuck);
+        await expect(isRefusedForTooManySessions(stuck)).resolves.toBe(true);
     });
 });
 

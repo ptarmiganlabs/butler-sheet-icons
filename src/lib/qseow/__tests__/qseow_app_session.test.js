@@ -17,16 +17,6 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     bsiExecutablePath: '/opt/bsi',
 }));
 
-// The session helper only needs these for the after-capture, which is not under test here, and
-// the real ones would pull in puppeteer.
-jest.unstable_mockModule('../../browser/browser-launch.js', () => ({
-    launchBrowserForApp: jest.fn(),
-    closeBrowserQuietly: jest.fn(),
-}));
-jest.unstable_mockModule('../qseow-logout.js', () => ({
-    qseowLogoutQuietly: jest.fn(),
-    buildQseowLogoutOptions: (options, session) => ({ ...options, ...session }),
-}));
 jest.unstable_mockModule('../../util/image-dir.js', () => ({ removeStaleImage: jest.fn() }));
 
 // The session strategy (issue #1259) has its own suite, qseow_session_login.test.js. Here it is a
@@ -50,16 +40,15 @@ const {
     buildQseowAppUrls,
     describeHttpFailure,
     openQseowAppOverviewPage,
+    openQseowAppWithSession,
+    qseowPageTimeout,
     readQseowSessionUser,
     readQseowSessionUserParts,
-    readQseowBrowserUser,
+    signInOnQseowHub,
     QSEOW_SESSION_USER_TIMEOUT_MS,
 } = await import('../qseow-app-session.js');
 const { QseowError } = await import('../../util/errors.js');
 const { checkQseowLoginMethod } = await import('../../browser/login-credentials.js');
-const { launchBrowserForApp, closeBrowserQuietly } =
-    await import('../../browser/browser-launch.js');
-const { qseowLogoutQuietly } = await import('../qseow-logout.js');
 
 const USERNAME_SELECTOR = '#username-input';
 const APP_URL = 'https://sense.example.com/sense/app/app-1';
@@ -467,86 +456,175 @@ describe('readQseowSessionUserParts', () => {
     });
 });
 
-describe('readQseowBrowserUser (issue #1209)', () => {
+describe('signInOnQseowHub (issue #1209)', () => {
     const HUB_URL = 'https://sense.example.com/windows/hub';
-    const SKIP = { ...OPTIONS, skipLogin: true, prefix: 'windows', senseVersion: '2026-May' };
+    const SKIP = { ...OPTIONS, skipLogin: true, prefix: 'windows' };
 
-    /**
-     * A browser whose one page is the given page.
-     *
-     * @param {object} page - The page.
-     *
-     * @returns {object} The browser.
-     */
-    const browserWith = (page) => {
-        const browser = { newPage: jest.fn().mockResolvedValue(page) };
-        launchBrowserForApp.mockResolvedValue(browser);
-
-        return browser;
-    };
-
-    beforeEach(() => {
-        jest.clearAllMocks();
-    });
-
-    test('signs in on the hub and returns who the proxy signed in, then signs out', async () => {
+    test('signs in on the hub and returns who the proxy signed in', async () => {
         const page = buildPage(httpResponse(200, HUB_URL));
         page.evaluate.mockResolvedValue({ userDirectory: 'ACME', userId: 'goran' });
-        const browser = browserWith(page);
 
-        await expect(readQseowBrowserUser(SKIP)).resolves.toEqual({
+        await expect(signInOnQseowHub(browserFor(page), SKIP)).resolves.toEqual({
             userDirectory: 'ACME',
             userId: 'goran',
         });
 
         expect(page.goto.mock.calls[0][0]).toBe(HUB_URL);
-        // The same Windows-authentication allowance as an app's own session.
-        expect(launchBrowserForApp.mock.calls[0][1].ambientAuthHost).toBe('sense.example.com');
         expect(page.keyboard.type).not.toHaveBeenCalled();
-        expect(qseowLogoutQuietly).toHaveBeenCalledTimes(1);
-        expect(closeBrowserQuietly).toHaveBeenCalledWith(browser, 'QSEOW');
     });
 
-    test.each(['auto', '2030-Nov', undefined])(
-        'refuses %p before it opens a browser: there are no selectors to sign out with',
-        async (senseVersion) => {
-            browserWith(buildPage());
-
-            await expect(readQseowBrowserUser({ ...SKIP, senseVersion })).rejects.toThrow(
-                `Invalid QSEoW Sense version specified: ${senseVersion}`
-            );
-            expect(launchBrowserForApp).not.toHaveBeenCalled();
-        }
-    );
-
-    test('refuses when the proxy does not say who it signed in, and still signs out', async () => {
+    test('refuses when the proxy does not say who it signed in', async () => {
         const page = buildPage(httpResponse(200, HUB_URL));
         page.evaluate.mockResolvedValue(null);
-        browserWith(page);
 
-        const err = await readQseowBrowserUser(SKIP).catch((e) => e);
+        const err = await signInOnQseowHub(browserFor(page), SKIP).catch((e) => e);
 
         expect(err).toBeInstanceOf(QseowError);
         expect(err.message).toContain('cannot tell which account should own the apps');
-        expect(qseowLogoutQuietly).toHaveBeenCalledTimes(1);
-        expect(closeBrowserQuietly).toHaveBeenCalledTimes(1);
     });
 
     test('refuses an HTTP error page rather than reading it as signed in', async () => {
-        browserWith(buildPage(httpResponse(401, HUB_URL, 'Unauthorized')));
+        const page = buildPage(httpResponse(401, HUB_URL, 'Unauthorized'));
 
-        const err = await readQseowBrowserUser(SKIP).catch((e) => e);
+        const err = await signInOnQseowHub(browserFor(page), SKIP).catch((e) => e);
 
         expect(err.message).toContain('could not sign in to find the app owner');
         expect(err.message).toContain('HTTP 401');
-        expect(closeBrowserQuietly).toHaveBeenCalledTimes(1);
     });
 
     test('refuses when the proxy served its login form instead', async () => {
-        browserWith(withLoginForm(buildPage(httpResponse(200, HUB_URL)), USERNAME_SELECTOR));
+        const page = withLoginForm(buildPage(httpResponse(200, HUB_URL)), USERNAME_SELECTOR);
 
-        await expect(readQseowBrowserUser(SKIP)).rejects.toBeInstanceOf(QseowError);
-        expect(closeBrowserQuietly).toHaveBeenCalledTimes(1);
+        await expect(signInOnQseowHub(browserFor(page), SKIP)).rejects.toBeInstanceOf(QseowError);
+    });
+});
+
+describe('qseowPageTimeout', () => {
+    test.each([
+        [undefined, 90000],
+        [0, 90000],
+        [30, 30000],
+    ])('--browser-page-timeout %p gives %i ms', (browserPageTimeout, expected) => {
+        expect(qseowPageTimeout({ browserPageTimeout })).toBe(expected);
+    });
+});
+
+describe('openQseowAppWithSession (issue #1312)', () => {
+    const COOKIES = [{ name: 'X-Qlik-Session', value: 'session-a', domain: 'sense.example.com' }];
+    const GORAN = { userDirectory: 'ACME', userId: 'goran' };
+
+    /**
+     * Opens an app with the run's session.
+     *
+     * @param {object} page - The page to use.
+     * @param {object} [more] - Options for the run.
+     * @param {string} [more.expectedUser] - Who the session belongs to.
+     *
+     * @returns {Promise<{result: object, setCookie: jest.Mock}>} The outcome, and the cookie setter.
+     */
+    const openWith = async (page, { expectedUser, ...options } = {}) => {
+        const setCookie = jest.fn().mockResolvedValue(undefined);
+        const result = await openQseowAppWithSession(
+            { ...browserFor(page), setCookie },
+            { ...OPTIONS, ...options },
+            'app-1',
+            { pageTimeout: 90000, cookies: COOKIES, expectedUser }
+        );
+        return { result, setCookie };
+    };
+
+    test('sets the cookies before it opens the app, types nothing and takes no login picture', async () => {
+        const page = buildPage();
+        page.evaluate.mockResolvedValue({ session: 'active', ...GORAN });
+
+        const { result, setCookie } = await openWith(page);
+
+        expect(setCookie).toHaveBeenCalledWith(...COOKIES);
+        expect(setCookie.mock.invocationCallOrder[0]).toBeLessThan(
+            page.goto.mock.invocationCallOrder[0]
+        );
+        expect(result).toEqual({
+            page,
+            appUrl: APP_URL,
+            hubUrl: 'https://sense.example.com/hub',
+            qpsUserPath: '/qps/user',
+        });
+        expect(page.keyboard.type).not.toHaveBeenCalled();
+        expect(page.screenshot).not.toHaveBeenCalled();
+    });
+
+    test('is not put off by a proxy that does not answer who is signed in', async () => {
+        const page = buildPage();
+        page.evaluate.mockRejectedValue(new Error('timed out'));
+
+        expect((await openWith(page)).result.page).toBe(page);
+    });
+
+    const answering = (answer) => {
+        const page = buildPage();
+        page.evaluate.mockResolvedValue(answer);
+        return page;
+    };
+
+    test.each([
+        ['HTTP 401', () => buildPage(httpResponse(401, APP_URL)), {}, 'HTTP 401'],
+        ['HTTP 403', () => buildPage(httpResponse(403, APP_URL)), {}, 'HTTP 403'],
+        [
+            'the login form',
+            () => withLoginForm(buildPage(), USERNAME_SELECTOR),
+            {},
+            'served its login form',
+        ],
+        [
+            'the login form with an error status',
+            () => withLoginForm(buildPage(httpResponse(500, APP_URL)), USERNAME_SELECTOR),
+            {},
+            'served its login form',
+        ],
+        ['an inactive session', () => answering({ session: 'inactive' }), {}, 'not active'],
+        [
+            'another user, put in its place by Windows authentication',
+            () => answering({ userDirectory: 'CORP', userId: 'svc' }),
+            { expectedUser: 'ACME\\goran' },
+            'another user',
+        ],
+        [
+            'no user, for a session BSI made',
+            () => answering(null),
+            { loginMethod: 'session' },
+            'does not say who is signed in',
+        ],
+    ])('says that the session is gone on %s', async (_name, page, more, reason) => {
+        const { result } = await openWith(page(), more);
+
+        expect(result).toEqual({ goneBecause: expect.stringContaining(reason) });
+    });
+
+    test('says that the session is gone when the proxy asks for Windows authentication', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(new Error(`net::ERR_INVALID_AUTH_CREDENTIALS at ${APP_URL}`));
+
+        expect((await openWith(page)).result.goneBecause).toContain('Windows authentication');
+    });
+
+    test('the same user in other letter case is the same user', async () => {
+        const { result } = await openWith(answering(GORAN), { expectedUser: 'acme\\GORAN' });
+
+        expect(result.goneBecause).toBeUndefined();
+    });
+
+    // None of these says anything about the session, and a new sign-in would not help.
+    test.each([400, 500, 503])('fails the app on HTTP %i', async (status) => {
+        await expect(openWith(buildPage(httpResponse(status, APP_URL)))).rejects.toThrow(
+            `HTTP ${status}`
+        );
+    });
+
+    test('fails the app when it does not load in time', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(new Error('Navigation timeout of 90000 ms exceeded'));
+
+        await expect(openWith(page)).rejects.toThrow('Navigation timeout');
     });
 });
 
@@ -707,13 +785,12 @@ describe('sign-in failures name the skipping option the operator gave (issue #12
      * @returns {Promise<Error>} The rejection.
      */
     const hubFailureOf = async (page, options) => {
-        launchBrowserForApp.mockResolvedValue(browserFor(page));
         try {
-            await readQseowBrowserUser(options);
+            await signInOnQseowHub(browserFor(page), options);
         } catch (err) {
             return err;
         }
-        throw new Error('expected readQseowBrowserUser to reject');
+        throw new Error('expected signInOnQseowHub to reject');
     };
 
     describe.each([

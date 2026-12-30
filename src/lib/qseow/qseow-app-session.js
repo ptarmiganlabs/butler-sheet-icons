@@ -1,14 +1,11 @@
 import { logger, sleep } from '../../globals.js';
-import { launchBrowserForApp, closeBrowserQuietly } from '../browser/browser-launch.js';
-import { assertNoSenseErrorDialog } from '../util/sense-error-dialog.js';
+import { assertNoSenseErrorDialog, watchForTooManySessions } from '../util/sense-error-dialog.js';
 import { QseowError } from '../util/errors.js';
 import { formLogin, assertAuthenticated } from '../browser/form-login.js';
 import { skipLoginWording } from '../browser/login-credentials.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
-import { buildQseowLogoutOptions, qseowLogoutQuietly } from './qseow-logout.js';
 import { removeStaleImage } from '../util/image-dir.js';
 import { currentAccount } from '../util/os-account.js';
-import { getQseowHubSelectors } from './qseow-selectors.js';
 import { CAPTURE_VIEWPORT } from '../util/thumbnail-aspect.js';
 import {
     QSEOW_SESSION_LOGIN_METHOD,
@@ -71,8 +68,8 @@ export const buildQseowAppUrls = (options, appId) => {
  * The one host the browser may offer the running account's Windows credentials to, if any.
  *
  * Decided here, by the QSEoW session code, and handed to the launcher explicitly: only a
- * `--skip-login` run relies on Windows authentication, and only QSEoW has one. Both QSEoW browser
- * sessions - the main one and the after-capture - launch through this.
+ * `--skip-login` run relies on Windows authentication, and only QSEoW has one. Every QSEoW browser
+ * that may have to sign in launches through this.
  *
  * @param {object} options - Command options (`skipLogin`, `host`).
  *
@@ -82,12 +79,27 @@ export const ambientAuthHostFor = (options) =>
     options.skipLogin === true ? options.host : undefined;
 
 /**
+ * The page operation timeout of a run.
+ *
+ * @param {object} options - Command options (`browserPageTimeout`, in seconds).
+ *
+ * @returns {number} The timeout in milliseconds, 90 seconds when none is set.
+ */
+export const qseowPageTimeout = (options) =>
+    options.browserPageTimeout && options.browserPageTimeout > 0
+        ? options.browserPageTimeout * 1000
+        : 90000;
+
+/**
  * How long the best-effort session-user lookup may take before it is given up on.
  *
  * Without a limit a proxy that holds the request open would stall every app until Puppeteer's
  * own protocol timeout - three minutes - for a fact the run does not need.
  */
 export const QSEOW_SESSION_USER_TIMEOUT_MS = 5000;
+
+/** What Chromium says when a server asks for Windows authentication the browser cannot complete. */
+const INVALID_AUTH_CREDENTIALS = 'ERR_INVALID_AUTH_CREDENTIALS';
 
 /**
  * Turns Chromium's `net::ERR_INVALID_AUTH_CREDENTIALS` into what an operator can act on.
@@ -110,7 +122,7 @@ export const QSEOW_SESSION_USER_TIMEOUT_MS = 5000;
  * @returns {Error} A `QseowError` explaining it, or `err` itself for any other failure.
  */
 const explainNavigationError = (err, appUrl, options, sessionCookieName) => {
-    if (!String(err?.message).includes('ERR_INVALID_AUTH_CREDENTIALS')) {
+    if (!String(err?.message).includes(INVALID_AUTH_CREDENTIALS)) {
         return err;
     }
 
@@ -274,9 +286,21 @@ export const readQseowSessionUserParts = async (
     page,
     qpsUserPath,
     timeoutMs = QSEOW_SESSION_USER_TIMEOUT_MS
-) => {
+) => userPartsOf(await askWhoIsSignedIn(page, qpsUserPath, timeoutMs), qpsUserPath);
+
+/**
+ * Asks the proxy's `/qps/user` about the browser's session. Never throws.
+ *
+ * @param {object} page - Puppeteer page.
+ * @param {string} qpsUserPath - Path of the endpoint, from `buildQseowAppUrls`.
+ * @param {number} timeoutMs - How long to wait for the answer.
+ *
+ * @returns {Promise<object|null>} The answer, or null when there was none. It carries the session id
+ *     of a live session, so it must not be logged.
+ */
+const askWhoIsSignedIn = async (page, qpsUserPath, timeoutMs) => {
     try {
-        const user = await page.evaluate(
+        return await page.evaluate(
             async (path, limit) => {
                 const response = await fetch(path, {
                     credentials: 'same-origin',
@@ -288,21 +312,59 @@ export const readQseowSessionUserParts = async (
             qpsUserPath,
             timeoutMs
         );
-
-        if (user?.userDirectory && user?.userId) {
-            return { userDirectory: user.userDirectory, userId: user.userId };
-        }
-
-        logger.debug(
-            `QSEOW APP: ${qpsUserPath} did not name a session user (fields: ${Object.keys(user ?? {}).join(', ') || 'none'}).`
-        );
     } catch (err) {
         logger.debug(
             `QSEOW APP: could not read the session user from ${qpsUserPath}: ${err.message}`
         );
+        return null;
+    }
+};
+
+/**
+ * Takes the user out of an answer from `/qps/user`.
+ *
+ * @param {object|null} answer - From {@link askWhoIsSignedIn}.
+ * @param {string} qpsUserPath - The path it came from, for the debug line.
+ *
+ * @returns {{userDirectory: string, userId: string}|null} The user, or null when it names none.
+ */
+const userPartsOf = (answer, qpsUserPath) => {
+    if (answer?.userDirectory && answer?.userId) {
+        return { userDirectory: answer.userDirectory, userId: answer.userId };
     }
 
+    logger.debug(
+        `QSEOW APP: ${qpsUserPath} did not name a session user (fields: ${Object.keys(answer ?? {}).join(', ') || 'none'}).`
+    );
     return null;
+};
+
+/**
+ * Opens a page sized and timed the way every QSEoW page is.
+ *
+ * @param {object} browser - Puppeteer browser instance.
+ * @param {number} pageTimeout - Page operation timeout in milliseconds.
+ *
+ * @returns {Promise<object>} The page.
+ */
+const newAppPage = async (browser, pageTimeout) => {
+    const page = await browser.newPage();
+
+    // A starting size only: the capture changes the height once the sheet has loaded, so the
+    // sheet part it screenshots comes out 3:2 like the hub's thumbnail box (#1246).
+    await page.setViewport({
+        width: CAPTURE_VIEWPORT.width,
+        height: CAPTURE_VIEWPORT.height,
+        deviceScaleFactor: 1,
+    });
+
+    // Set default timeout for all page operations to 90 seconds
+    // https://stackoverflow.com/questions/52163547/node-js-puppeteer-how-to-set-navigation-timeout
+    await page.setDefaultTimeout(pageTimeout);
+
+    await watchForTooManySessions(page, logger);
+
+    return page;
 };
 
 /**
@@ -360,14 +422,14 @@ const openWithQpsSession = async (
  * Opens a page, signs in to the QSEoW web UI and leaves the browser sitting on the
  * app overview.
  *
- * Shared by the main thumbnail session and the after-capture session so the second
- * login cannot drift away from the first: a login sequence that exists twice is a
- * login sequence that gets fixed once.
+ * The one sign-in of a run goes through this, and so does every sign-in that replaces it when the
+ * session is lost or refused (`qseow-run-session.js`, issue #1312). An app opened with the session
+ * the run already has goes through {@link openQseowAppWithSession} instead.
  *
- * `loginPagePrefix` names the two login screenshots. The two sessions must use
- * different prefixes - reusing `loginpage` for both would have the after-capture
- * silently overwrite the main session's login evidence, which is exactly the
- * material an operator needs when diagnosing a failed run.
+ * `loginPagePrefix` names the two login screenshots. The page an app's sheets are captured from and
+ * the one its overview is captured from after the update must use different prefixes - reusing
+ * `loginpage` for both would have a sign-in made for the second silently overwrite the evidence
+ * from the first, which is exactly the material an operator needs when diagnosing a failed run.
  *
  * @param {object} browser - Puppeteer browser instance.
  * @param {object} options - Command options.
@@ -396,19 +458,7 @@ export const openQseowAppOverviewPage = async (
     appId,
     { imgDir, pageTimeout, loginPagePrefix }
 ) => {
-    const page = await browser.newPage();
-
-    // A starting size only: the capture changes the height once the sheet has loaded, so the
-    // sheet part it screenshots comes out 3:2 like the hub's thumbnail box (#1246).
-    await page.setViewport({
-        width: CAPTURE_VIEWPORT.width,
-        height: CAPTURE_VIEWPORT.height,
-        deviceScaleFactor: 1,
-    });
-
-    // Set default timeout for all page operations to 90 seconds
-    // https://stackoverflow.com/questions/52163547/node-js-puppeteer-how-to-set-navigation-timeout
-    await page.setDefaultTimeout(pageTimeout);
+    const page = await newAppPage(browser, pageTimeout);
 
     const { appUrl, hubUrl, qpsUserPath } = buildQseowAppUrls(options, appId);
 
@@ -518,29 +568,116 @@ export const openQseowAppOverviewPage = async (
 };
 
 /**
+ * Opens an app in a new browser with the session the run already has, instead of signing in again
+ * (issue #1312).
+ *
+ * The session is the cookies the run's sign-in left behind, set before anything is opened. Nothing
+ * is typed, and no login screenshot is taken.
+ *
+ * A session can be gone by the time it is used: somebody signed the same user out in the hub, or the
+ * proxy service was restarted. That is not a failure of the app, so it is returned rather than
+ * thrown, and the caller signs in once more. Everything else that goes wrong - a timeout, a 400 or a
+ * 500 - says nothing about the session and fails the app, as it always has.
+ *
+ * @param {object} browser - Puppeteer browser instance, with nothing opened in it yet.
+ * @param {object} options - Command options.
+ * @param {string} appId - Qlik Sense app ID.
+ * @param {object} params - What to open it with.
+ * @param {number} params.pageTimeout - Page operation timeout in milliseconds.
+ * @param {object[]} params.cookies - The run's cookies, as Puppeteer returned them.
+ * @param {string} [params.expectedUser] - `DIRECTORY\userid` the session belongs to, when known. A
+ *     proxy that signs browsers in by itself can put another user in its place.
+ *
+ * @returns {Promise<{page: object, appUrl: string, hubUrl: string, qpsUserPath: string}|{goneBecause: string}>}
+ *     The page, or why the session can no longer be used.
+ *
+ * @throws {Error} When the app could not be opened for another reason.
+ */
+export const openQseowAppWithSession = async (
+    browser,
+    options,
+    appId,
+    { pageTimeout, cookies, expectedUser }
+) => {
+    await browser.setCookie(...cookies);
+
+    const page = await newAppPage(browser, pageTimeout);
+    const { appUrl, hubUrl, qpsUserPath } = buildQseowAppUrls(options, appId);
+
+    let response;
+    try {
+        response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
+    } catch (err) {
+        if (String(err?.message).includes(INVALID_AUTH_CREDENTIALS)) {
+            return { goneBecause: 'the virtual proxy asked for Windows authentication' };
+        }
+        throw err;
+    }
+
+    await sleep(options.pagewait * 1000);
+
+    const status = response && !response.ok() ? response.status() : null;
+    if (status === 401 || status === 403) {
+        return { goneBecause: `the virtual proxy answered HTTP ${status}` };
+    }
+
+    // Before the status is judged: a login page may come with an error status, as at the sign-in.
+    if ((await page.$(loginSelectors.username)) !== null) {
+        return { goneBecause: 'the virtual proxy served its login form' };
+    }
+
+    const httpFailure = describeHttpFailure(response, {
+        appUrl,
+        host: options.host,
+        skipLogin: options.skipLogin === true,
+    });
+    if (httpFailure) {
+        throw new QseowError(`QSEOW APP: could not open the app: ${httpFailure}`);
+    }
+
+    // The page's own timeout when the user has to be known, as in `openWithQpsSession`: no answer
+    // then counts as gone, and a slow proxy must not cost the run a sign-in.
+    const mustNameUser = options.loginMethod === QSEOW_SESSION_LOGIN_METHOD;
+    const answer = await askWhoIsSignedIn(
+        page,
+        qpsUserPath,
+        mustNameUser ? pageTimeout : QSEOW_SESSION_USER_TIMEOUT_MS
+    );
+    if (answer?.session === 'inactive') {
+        return { goneBecause: 'the virtual proxy says it is not active' };
+    }
+
+    const user = userPartsOf(answer, qpsUserPath);
+    if (mustNameUser && !user) {
+        return { goneBecause: 'the virtual proxy does not say who is signed in' };
+    }
+    if (
+        user &&
+        expectedUser &&
+        `${user.userDirectory}\\${user.userId}`.toLowerCase() !== expectedUser.toLowerCase()
+    ) {
+        return { goneBecause: 'the virtual proxy signed the browser in as another user' };
+    }
+
+    return { page, appUrl, hubUrl, qpsUserPath };
+};
+
+/**
  * Captures the app overview once the run's thumbnails are already in place.
  *
- * This runs in its own browser session because the main session has logged out and
- * closed by the time the thumbnails exist: uploading to the content library and
- * pointing the sheets at those images both happen after the browser is gone. A
- * second login is therefore the cost of showing the result rather than the
- * starting state.
+ * This runs in its own browser because the one the sheets were captured in has closed by the time
+ * the thumbnails exist: uploading to the content library and pointing the sheets at those images
+ * both happen after that browser is gone. It uses the run's session, so it costs no sign-in (issue
+ * #1312).
  *
- * @param {object} options - Command options.
  * @param {string} appId - Qlik Sense app ID.
  * @param {object} params - Capture parameters.
  * @param {string} params.imgDir - Root image directory.
- * @param {number} params.pageTimeout - Page operation timeout in milliseconds.
- * @param {string} params.userMenuButton - Hub user-menu selector, for the logout fallback.
- * @param {string} params.legacyLogoutButton - Legacy logout selector, for the logout fallback.
+ * @param {object} params.runSession - The run's session, from `createQseowRunSession`.
  *
  * @returns {Promise<string>} Path of the written screenshot.
  */
-export const captureQseowOverviewAfter = async (
-    options,
-    appId,
-    { imgDir, pageTimeout, userMenuButton, legacyLogoutButton }
-) => {
+export const captureQseowOverviewAfter = async (appId, { imgDir, runSession }) => {
     const imagePath = `${imgDir}/qseow/${appId}/overview-after.png`;
 
     // Cleared before the attempt, not after a failure: this capture is allowed to fail
@@ -549,84 +686,54 @@ export const captureQseowOverviewAfter = async (
     // after, which reads as one run's evidence and is not.
     removeStaleImage(imagePath);
 
-    const browser = await launchBrowserForApp(options, {
-        appId,
-        logPrefix: 'QSEOW',
-        appLabel: 'QSEoW app',
-        ErrorClass: QseowError,
-        ambientAuthHost: ambientAuthHostFor(options),
+    // Never waits for a free session: the thumbnails are in place already, and this picture is not
+    // worth minutes of waiting.
+    const opened = await runSession.openApp(appId, {
+        imgDir,
+        loginPagePrefix: 'loginpage-after',
+        waitForSession: false,
     });
 
-    let signedInPage;
-    let signedInHubUrl;
-    let qpsSession;
-
     try {
-        const opened = await openQseowAppOverviewPage(browser, options, appId, {
-            imgDir,
-            pageTimeout,
-            loginPagePrefix: 'loginpage-after',
-        });
-        const { page } = opened;
-
-        signedInPage = page;
-        signedInHubUrl = opened.hubUrl;
-        qpsSession = opened.qpsSession;
-
         // Before the screenshot: a picture of an error is not the app's overview (issue #1165).
-        await assertNoSenseErrorDialog(page, {
+        await assertNoSenseErrorDialog(opened.page, {
             insteadOf: 'the app',
             ErrorClass: QseowError,
             logger,
         });
 
-        await page.screenshot({ path: imagePath });
+        await opened.page.screenshot({ path: imagePath });
     } finally {
-        // Same reasoning as the main session: this session has to be released however the
-        // block ends, and a logout failure must not surface as "could not capture the app
-        // overview" when the screenshot is already on disk.
-        await qseowLogoutQuietly(
-            signedInPage,
-            buildQseowLogoutOptions(options, { hubUrl: signedInHubUrl, pageTimeout, qpsSession }),
-            userMenuButton,
-            legacyLogoutButton
-        );
-
-        await closeBrowserQuietly(browser, 'QSEOW');
+        await runSession.closeApp(opened);
     }
 
     return imagePath;
 };
 
 /**
- * Signs in once, before the first app, to learn which account the virtual proxy signs the
+ * Signs in on the hub, before the first app, to learn which account the virtual proxy signs the
  * browser in as (issue #1209).
  *
  * `--change-app-owner` makes the browser login user each app's owner while the app is processed.
  * With `--skip-login` that account is chosen by Windows authentication, not by any option, and it
- * has to be known before anything is changed: by the time an app's own session has signed in, the
- * app is already open. So this spends one extra session up front, signed out and closed again
- * before any app is touched - and a browser that cannot sign in stops the run here, before any
- * owner has changed.
+ * has to be known before anything is changed: by the time an app's own page has signed in, the
+ * app is already open. A browser that cannot sign in stops the run here, before any owner has
+ * changed.
+ *
+ * The session it makes is the run's: the apps are opened with it (issue #1312).
  *
  * Strict where {@link readQseowSessionUser} is lenient: there the answer only names the account in
  * the log, here it decides who the apps are handed to, so not knowing it is a failure.
  *
+ * @param {object} browser - Puppeteer browser instance, with nothing opened in it yet.
  * @param {object} options - Command options; `skipLogin` is expected to be set.
  *
  * @returns {Promise<{userDirectory: string, userId: string}>} The account the browser signs in as.
  *
  * @throws {QseowError} When the browser cannot sign in, or the proxy does not say who it signed in.
  */
-export const readQseowBrowserUser = async (options) => {
-    const pageTimeout =
-        options.browserPageTimeout && options.browserPageTimeout > 0
-            ? options.browserPageTimeout * 1000
-            : 90000;
-    const hubSelectors = getQseowHubSelectors(options.senseVersion);
-    if (!hubSelectors) {
-        throw new QseowError(`Invalid QSEoW Sense version specified: ${options.senseVersion}`);
-    }
+export const signInOnQseowHub = async (browser, options) => {
+    const pageTimeout = qseowPageTimeout(options);
     const skipLogin = options.skipLogin === true;
     const { skipNamed, skipHint } = skipLoginWording(options);
 
@@ -634,66 +741,46 @@ export const readQseowBrowserUser = async (options) => {
     // browser signs in; the proxy asks for credentials on the hub exactly as on an app.
     const { hubUrl, qpsUserPath } = buildQseowAppUrls(options, '');
 
-    const browser = await launchBrowserForApp(options, {
-        appId: 'to learn who the browser signs in as',
+    const page = await browser.newPage();
+    await page.setDefaultTimeout(pageTimeout);
+
+    let response;
+    try {
+        response = await page.goto(hubUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
+    } catch (err) {
+        throw explainNavigationError(err, hubUrl, options);
+    }
+
+    const httpFailure = describeHttpFailure(response, {
+        appUrl: hubUrl,
+        host: options.host,
+        skipLogin,
+        skipNamed,
+        skipHint,
+    });
+    if (httpFailure) {
+        throw new QseowError(`QSEOW: could not sign in to find the app owner: ${httpFailure}`);
+    }
+
+    await assertAuthenticated(page, {
+        selectors: loginSelectors,
         logPrefix: 'QSEOW',
-        appLabel: '--change-app-owner',
         ErrorClass: QseowError,
-        ambientAuthHost: ambientAuthHostFor(options),
+        logger,
+        situation: `opening the hub with ${skipNamed}, to find out who should own the apps`,
+        remedy:
+            'The virtual proxy served its login form instead of signing the browser in, so ' +
+            `${skipNamed} cannot work with it. Use --prefix with a virtual proxy that signs ` +
+            `Windows users in, or drop ${skipNamed} and supply credentials.`,
     });
 
-    let page;
-    try {
-        page = await browser.newPage();
-        await page.setDefaultTimeout(pageTimeout);
-
-        let response;
-        try {
-            response = await page.goto(hubUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
-        } catch (err) {
-            throw explainNavigationError(err, hubUrl, options);
-        }
-
-        const httpFailure = describeHttpFailure(response, {
-            appUrl: hubUrl,
-            host: options.host,
-            skipLogin,
-            skipNamed,
-            skipHint,
-        });
-        if (httpFailure) {
-            throw new QseowError(`QSEOW: could not sign in to find the app owner: ${httpFailure}`);
-        }
-
-        await assertAuthenticated(page, {
-            selectors: loginSelectors,
-            logPrefix: 'QSEOW',
-            ErrorClass: QseowError,
-            logger,
-            situation: `opening the hub with ${skipNamed}, to find out who should own the apps`,
-            remedy:
-                'The virtual proxy served its login form instead of signing the browser in, so ' +
-                `${skipNamed} cannot work with it. Use --prefix with a virtual proxy that signs ` +
-                `Windows users in, or drop ${skipNamed} and supply credentials.`,
-        });
-
-        const user = await readQseowSessionUserParts(page, qpsUserPath);
-        if (!user) {
-            throw new QseowError(
-                `QSEOW: signed in, but ${qpsUserPath} did not say as whom, so --change-app-owner ` +
-                    'cannot tell which account should own the apps.'
-            );
-        }
-
-        return user;
-    } finally {
-        await qseowLogoutQuietly(
-            page,
-            buildQseowLogoutOptions(options, { hubUrl, pageTimeout }),
-            hubSelectors.userMenuButton,
-            hubSelectors.legacyLogoutButton
+    const user = await readQseowSessionUserParts(page, qpsUserPath);
+    if (!user) {
+        throw new QseowError(
+            `QSEOW: signed in, but ${qpsUserPath} did not say as whom, so --change-app-owner ` +
+                'cannot tell which account should own the apps.'
         );
-
-        await closeBrowserQuietly(browser, 'QSEOW');
     }
+
+    return user;
 };

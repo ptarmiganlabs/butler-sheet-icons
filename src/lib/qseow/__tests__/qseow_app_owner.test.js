@@ -39,8 +39,8 @@ jest.unstable_mockModule('../qrs-client.js', () => ({
     }),
 }));
 
-const readQseowBrowserUser = jest.fn();
-jest.unstable_mockModule('../qseow-app-session.js', () => ({ readQseowBrowserUser }));
+const readBrowserUser = jest.fn();
+const runSession = { readBrowserUser };
 
 const { findQseowOwner, qseowAppOwners, resolveQseowOwnerTarget } =
     await import('../qseow-app-owner.js');
@@ -263,15 +263,15 @@ describe('qseowAppOwners - the objects an owner change moves', () => {
 
 describe('resolveQseowOwnerTarget', () => {
     test('with form login, is the logon user, without opening a browser', async () => {
-        const target = await resolveQseowOwnerTarget(OPTIONS, { dryRun: false });
+        const target = await resolveQseowOwnerTarget(OPTIONS, { dryRun: false, runSession });
 
         expect(target.label).toBe('ACME\\joe');
         expect(filterOf(requests[0].path)).toBe("userDirectory eq 'ACME' and userId eq 'joe'");
-        expect(readQseowBrowserUser).not.toHaveBeenCalled();
+        expect(readBrowserUser).not.toHaveBeenCalled();
     });
 
     test('says at the start that the objects an owner change moves are given back', async () => {
-        await resolveQseowOwnerTarget(OPTIONS, { dryRun: false });
+        await resolveQseowOwnerTarget(OPTIONS, { dryRun: false, runSession });
 
         expect(logger.info).toHaveBeenCalledWith(
             expect.stringContaining(
@@ -283,15 +283,15 @@ describe('resolveQseowOwnerTarget', () => {
     test('with --login-method session, is the logon user, without opening a browser', async () => {
         const target = await resolveQseowOwnerTarget(
             { ...OPTIONS, loginMethod: 'session', logonpwd: undefined },
-            { dryRun: false }
+            { dryRun: false, runSession }
         );
 
         expect(target.label).toBe('ACME\\joe');
-        expect(readQseowBrowserUser).not.toHaveBeenCalled();
+        expect(readBrowserUser).not.toHaveBeenCalled();
     });
 
     test('with --skip-login, asks the browser who it signs in as', async () => {
-        readQseowBrowserUser.mockResolvedValue({ userDirectory: 'CORP', userId: 'svc-bsi' });
+        readBrowserUser.mockResolvedValue({ userDirectory: 'CORP', userId: 'svc-bsi' });
         const options = {
             ...OPTIONS,
             skipLogin: true,
@@ -299,18 +299,18 @@ describe('resolveQseowOwnerTarget', () => {
             logonuserid: undefined,
         };
 
-        await resolveQseowOwnerTarget(options, { dryRun: false });
+        await resolveQseowOwnerTarget(options, { dryRun: false, runSession });
 
-        expect(readQseowBrowserUser).toHaveBeenCalledWith(options);
+        expect(readBrowserUser).toHaveBeenCalledTimes(1);
         expect(filterOf(requests[0].path)).toBe("userDirectory eq 'CORP' and userId eq 'svc-bsi'");
     });
 
     test('with --skip-login on a dry run, leaves it unknown rather than open a browser', async () => {
         await expect(
-            resolveQseowOwnerTarget({ ...OPTIONS, skipLogin: true }, { dryRun: true })
+            resolveQseowOwnerTarget({ ...OPTIONS, skipLogin: true }, { dryRun: true, runSession })
         ).resolves.toBeNull();
 
-        expect(readQseowBrowserUser).not.toHaveBeenCalled();
+        expect(readBrowserUser).not.toHaveBeenCalled();
         expect(requests).toHaveLength(0);
     });
 });

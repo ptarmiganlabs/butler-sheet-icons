@@ -8,7 +8,6 @@ import { determineSheetExcludeStatus } from './determine-sheet-exclude-status.js
 import { determineSheetBlurStatus } from './determine-sheet-blur-status.js';
 import { readQseowAppContext } from './qseow-tagged-sheets.js';
 import { QseowError } from '../util/errors.js';
-import { launchBrowserForApp, closeBrowserQuietly } from '../browser/browser-launch.js';
 import {
     sortSheetsByRank,
     getSheetList,
@@ -31,24 +30,18 @@ import {
 } from '../util/run-report.js';
 import { appProgressLine, sheetProgressLine } from '../util/run-report-render.js';
 import { captureSheetImage, blurSheetImage } from './sheet-screenshot.js';
-import { buildQseowLogoutOptions, qseowLogoutQuietly } from './qseow-logout.js';
 import { getQseowHubSelectors } from './qseow-selectors.js';
 import { logError, logAppFailure, describeWithCauses } from '../util/log-error.js';
-import {
-    openQseowAppOverviewPage,
-    captureQseowOverviewAfter,
-    readQseowSessionUser,
-    ambientAuthHostFor,
-} from './qseow-app-session.js';
+import { captureQseowOverviewAfter, qseowPageTimeout } from './qseow-app-session.js';
 import { parseTrueFalseOption } from '../util/true-false-option.js';
 import { extensions } from '#extensions';
 import { runImageTransform } from '../extensions/apply.js';
 
 /**
  * Processes a Qlik Sense Enterprise on Windows (QSEoW) application to generate
- * and manage thumbnails for app sheets. It handles browser setup, logging in,
- * navigating through app sheets, capturing screenshots, and managing session
- * interactions with the Qlik engine.
+ * and manage thumbnails for app sheets. It handles navigating through app sheets,
+ * capturing screenshots, and managing session interactions with the Qlik engine.
+ * The browser and its sign-in come from the run's session, which outlives the app.
  *
  * @param {string} appId - The ID of the QSEoW application to process.
  * @param {object} options - Configuration options for processing the application.
@@ -72,26 +65,22 @@ import { runImageTransform } from '../extensions/apply.js';
  * @param {object} [report] - Run report from `createRunReport`; per-sheet
  *     decisions and outcome counts are recorded onto it as they happen. The
  *     progress lines and the run verdict render from these records.
+ * @param {object} runSession - The run's session, from `createQseowRunSession`. The
+ *     caller made it and ends it: one sign-in serves every app (issue #1312).
  *
  * @returns {Promise<void>} Resolves when thumbnail generation, upload, and sheet-property updates for the app are complete.
  */
-export const qseowProcessApp = async (appId, options, report = null) => {
-    // Get page timeout from options
-    let pageTimeout = 90000; // 90 seconds
-    if (options.browserPageTimeout && options.browserPageTimeout > 0) {
-        pageTimeout = options.browserPageTimeout * 1000; // Convert to milliseconds
-    }
+export const qseowProcessApp = async (appId, options, report, runSession) => {
+    const pageTimeout = qseowPageTimeout(options);
 
-    // The version-specific user-menu selector is only needed if the API logout fallback runs. The
-    // logout item itself is selected by its stable `tid`, not by its position in the menu.
-    const hubSelectors = getQseowHubSelectors(options.senseVersion);
-    if (!hubSelectors) {
+    // The version-specific selectors are only needed at the end of the run, if the session cannot be
+    // ended through the API. Checked here all the same, before anything is opened.
+    if (!getQseowHubSelectors(options.senseVersion)) {
         logger.error(
             `CREATE QSEoW THUMBNAILS: Invalid Sense version specified as parameter when starting Butler Sheet Icons: "${options.senseVersion}"`
         );
         throw new QseowError(`Invalid QSEoW Sense version specified: ${options.senseVersion}`);
     }
-    const { userMenuButton: xpathHubUserPageButton, legacyLogoutButton } = hubSelectors;
 
     // Create image directory for this app
     let blurFailures = 0;
@@ -162,74 +151,18 @@ export const qseowProcessApp = async (appId, options, report = null) => {
                 }
 
                 if (sheets.length > 0) {
-                    const browser = await launchBrowserForApp(options, {
-                        appId,
-                        logPrefix: 'QSEOW',
-                        appLabel: 'QSEoW app',
-                        ErrorClass: QseowError,
-                        ambientAuthHost: ambientAuthHostFor(options),
+                    // Signs in for the first app and opens the others with the same session. The
+                    // overview picture further down is opened the same way, with
+                    // `loginpage-after` for its screenshot stem, so a sign-in made there cannot
+                    // overwrite the evidence from one made here.
+                    const opened = await runSession.openApp(appId, {
+                        imgDir,
+                        loginPagePrefix: 'loginpage',
                     });
 
-                    // Declared outside the try so the `finally` can reach them even when the
-                    // sign-in itself is what failed.
-                    let signedInPage;
-                    let signedInHubUrl;
-                    let qpsSession;
-
                     try {
-                        // The live `signed in` row (issue #1075) is bound to
-                        // the real login below: it begins here and resolves
-                        // only once the post-login navigation has settled.
-                        activeLiveView()?.beginStep('signed in');
-                        activeLiveView()?.appPhase('signin');
+                        const { browser, page, appUrl } = opened;
 
-                        // The same helper opens the after-capture session further down, so
-                        // the two logins cannot drift apart. `loginpage` is this session's
-                        // screenshot stem; the after-capture uses `loginpage-after` so it
-                        // cannot overwrite the evidence from this one.
-                        const opened = await openQseowAppOverviewPage(browser, options, appId, {
-                            imgDir,
-                            pageTimeout,
-                            loginPagePrefix: 'loginpage',
-                        });
-                        const { page, appUrl, hubUrl, qpsUserPath, loginSkipped } = opened;
-
-                        // Held for the `finally` below, which has to log this session out
-                        // however this block ends.
-                        signedInPage = page;
-                        signedInHubUrl = hubUrl;
-                        qpsSession = opened.qpsSession;
-
-                        // With --skip-login the identity is Windows authentication's choice,
-                        // not an option's, and section access means it decides what the
-                        // thumbnails show - so it is read from the proxy and stated. Asked
-                        // here, not in the shared helper, so the after-capture session does
-                        // not announce it a second time.
-                        let signedInAs = `${options.logonuserdir}\\${options.logonuserid}`;
-                        if (qpsSession) {
-                            signedInAs = `${opened.sessionUser} (session)`;
-                            logger.info(
-                                `Signed the browser in as ${opened.sessionUser} through a Qlik Sense proxy session (--login-method session)`
-                            );
-                        } else if (loginSkipped) {
-                            const sessionUser = await readQseowSessionUser(page, qpsUserPath);
-
-                            // `--login-method skip` sets the same `skipLogin`, and nothing
-                            // downstream can tell which was given, so both are named - as the
-                            // run card does.
-                            signedInAs = sessionUser
-                                ? `${sessionUser} (login skipped)`
-                                : 'Windows authentication (login skipped)';
-                            logger.info(
-                                sessionUser
-                                    ? `Login skipped (--skip-login or --login-method skip): the virtual proxy signed the browser in as ${sessionUser}`
-                                    : 'Login skipped (--skip-login or --login-method skip): the virtual proxy signed the browser in'
-                            );
-                        }
-
-                        // Only now is the session real: the login click has
-                        // navigated and the page has settled.
-                        activeLiveView()?.stepDone('signed in', signedInAs);
                         activeLiveView()?.appPhase('sheets');
 
                         // Take screenshot of app overview page
@@ -392,7 +325,7 @@ export const qseowProcessApp = async (appId, options, report = null) => {
 
                                     // The extension point's image transform, if the build has one
                                     // (issue #1158). Here and not before the upload, because by
-                                    // then the session is logged out and the browser closed; and
+                                    // then the browser is closed; and
                                     // before the pushes below, so a transform that throws fails
                                     // this sheet the way a capture failure does - reported and
                                     // counted by runOverSheets, never recorded, icon kept. In
@@ -460,29 +393,9 @@ export const qseowProcessApp = async (appId, options, report = null) => {
 
                         logger.verbose(`QSEoW APP: Done creating thumbnails`);
                     } finally {
-                        // In the `finally`, not at the end of the try: a failure anywhere in
-                        // the sheet loop used to skip the logout entirely and strand the Qlik
-                        // Sense session until it timed out. Closing the browser does not
-                        // release it. Since a stranded session counts against the user's
-                        // parallel-session limit, one failed run made the next likelier to
-                        // fail, and a run of failures could take the server to the point where
-                        // it refuses to open apps at all.
-                        //
-                        // `qseowLogout` ends only this run's session where the QPS API allows it,
-                        // so the logon user stays signed in elsewhere (#1256), and falls back to
-                        // the logout that ends all of the user's sessions on this virtual proxy.
-                        await qseowLogoutQuietly(
-                            signedInPage,
-                            buildQseowLogoutOptions(options, {
-                                hubUrl: signedInHubUrl,
-                                pageTimeout,
-                                qpsSession,
-                            }),
-                            xpathHubUserPageButton,
-                            legacyLogoutButton
-                        );
-
-                        await closeBrowserQuietly(browser, 'QSEOW');
+                        // The browser only. The session stays for the next app, and the run ends
+                        // it when the last one is done (issue #1312).
+                        await runSession.closeApp(opened);
                     }
                 }
             }
@@ -527,10 +440,10 @@ export const qseowProcessApp = async (appId, options, report = null) => {
 
         // The sheets now point at their new thumbnails, which is the first moment an
         // overview screenshot can show the result rather than the starting state. The
-        // main session logged out and closed long before this point - uploading and
-        // assigning both happen after the browser is gone - so showing the result costs
-        // a second sign-in. Opt out with --capture-overview-after false when running
-        // over many apps, where that login is paid once per app.
+        // browser closed long before this point - uploading and assigning both happen
+        // after it is gone - so showing the result means opening the app once more, with
+        // the session the run already has. Opt out with --capture-overview-after false
+        // when running over many apps, where that time is spent once per app.
         //
         // Never allowed to fail the run: the thumbnails are already created, uploaded and
         // assigned by now. Losing the evidence screenshot is worth a warning, not the
@@ -538,13 +451,11 @@ export const qseowProcessApp = async (appId, options, report = null) => {
         if (parseTrueFalseOption(options.captureOverviewAfter) && createdFiles.length > 0) {
             try {
                 logger.info(
-                    `QSEOW APP: Signing in again to capture the app overview after thumbnails were applied`
+                    `QSEOW APP: Opening the app again to capture its overview after thumbnails were applied`
                 );
-                const afterImagePath = await captureQseowOverviewAfter(options, appId, {
+                const afterImagePath = await captureQseowOverviewAfter(appId, {
                     imgDir,
-                    pageTimeout,
-                    userMenuButton: xpathHubUserPageButton,
-                    legacyLogoutButton,
+                    runSession,
                 });
                 logger.verbose(`QSEOW APP: Wrote after-overview screenshot ${afterImagePath}`);
             } catch (err) {

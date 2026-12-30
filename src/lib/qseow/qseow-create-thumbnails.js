@@ -11,6 +11,7 @@ import {
     withQseowSenseRelease,
 } from './qseow-sense-release.js';
 import { qseowProcessApp } from './qseow-process-app.js';
+import { createQseowRunSession } from './qseow-run-session.js';
 import { qseowPlanApp } from './qseow-plan-app.js';
 import { listAppsByTag } from './qseow-app-lookup.js';
 import { readQseowPlanFacts } from './qseow-tagged-sheets.js';
@@ -62,6 +63,7 @@ import { qseowAppOwners, resolveQseowOwnerTarget } from './qseow-app-owner.js';
  */
 export const qseowCreateThumbnails = async (givenOptions) => {
     let options = givenOptions;
+    let runSession;
 
     try {
         setLoggingLevel(options.loglevel);
@@ -155,6 +157,10 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         // that they say what a real run would use. From here on `options` is a copy that names it.
         options = await withQseowSenseRelease(options);
 
+        // The one Qlik Sense session every app is opened with (issue #1312). Nothing is signed in yet:
+        // that happens at the first app, or below for --change-app-owner.
+        runSession = createQseowRunSession(options);
+
         // Every tag named by --blur-sheet-tag and --exclude-sheet-tag must exist before any app is
         // opened (issue #1099). A misspelled blur tag matches no sheet in any app, and the run
         // would publish readable thumbnails of the sheets it was meant to hide. Dry runs check
@@ -215,12 +221,12 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         // --change-app-owner (issue #1209): who owns each app while it is processed, decided once
         // and before any app is touched, so a run that cannot tell stops here having changed
         // nothing. Skipped for an empty selection: the run is about to stop with "No apps to
-        // process", and with --skip-login finding out costs a browser sign-in.
+        // process", and with --skip-login finding out takes a browser sign-in.
         let ownerTarget = null;
         if (options.changeAppOwner === true && appIdsToProcess.length > 0) {
             live?.beginStep('app owner');
             try {
-                ownerTarget = await resolveQseowOwnerTarget(options, { dryRun });
+                ownerTarget = await resolveQseowOwnerTarget(options, { dryRun, runSession });
             } catch (err) {
                 live?.stepFailed('app owner');
                 throw err;
@@ -239,7 +245,7 @@ export const qseowCreateThumbnails = async (givenOptions) => {
             },
             {
                 planApp: (appId, report) => qseowPlanApp(appId, options, report),
-                processApp: (appId, report) => qseowProcessApp(appId, options, report),
+                processApp: (appId, report) => qseowProcessApp(appId, options, report, runSession),
             }
         );
 
@@ -300,6 +306,8 @@ export const qseowCreateThumbnails = async (givenOptions) => {
             emptySelectionHint: 'Check the --appid and --qliksensetag options.',
             planApp,
             processApp,
+            // Signs out while a stop is still handled gracefully, and before the verdict.
+            afterApps: runSession.end,
         });
     } catch (err) {
         // First, unconditionally: a throw mid-animation must hand the cursor
@@ -312,5 +320,9 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         noteJsonRunError(err);
 
         return false;
+    } finally {
+        // For a run that signed in and then stopped before its first app. After any other run the
+        // session has been ended already, and this does nothing.
+        await runSession?.end();
     }
 };

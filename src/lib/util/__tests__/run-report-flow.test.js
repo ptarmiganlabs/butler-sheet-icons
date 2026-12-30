@@ -292,6 +292,63 @@ describe('runOverAppsWithReport - the verdict', () => {
     });
 });
 
+describe('runOverAppsWithReport - afterApps (issue #1312)', () => {
+    const verdictAt = () => timeline.findIndex((entry) => entry.startsWith('LOG RESULT'));
+    const afterApps = () =>
+        jest.fn(async () => {
+            timeline.push(`AFTER interruptible=${hasInterruptibleWork()}`);
+        });
+
+    test('runs once, after the last app, before the verdict, while a stop is still graceful', async () => {
+        const after = afterApps();
+
+        await runOverAppsWithReport(runArgs({ afterApps: after }));
+
+        expect(after).toHaveBeenCalledTimes(1);
+        const at = timeline.indexOf('AFTER interruptible=true');
+        expect(at).toBeGreaterThan(timeline.indexOf('PROCESS app-2'));
+        expect(at).toBeLessThan(verdictAt());
+        expect(hasInterruptibleWork()).toBe(false);
+    });
+
+    test('a failure in it is logged, and costs neither the verdict nor the outcome', async () => {
+        const result = await runOverAppsWithReport(
+            runArgs({ afterApps: jest.fn().mockRejectedValue(new Error('sign-out exploded')) })
+        );
+
+        expect(exitCodeOf(result)).toBe(0);
+        expect(timeline.some((entry) => /^ERROR .*sign-out exploded/.test(entry))).toBe(true);
+        expect(timeline).toContain('LOG RESULT  ok');
+        expect(hasInterruptibleWork()).toBe(false);
+    });
+
+    test('runs when an interrupt ended the loop', async () => {
+        const after = afterApps();
+        const processApp = jest.fn(async () => {
+            markInterrupted('SIGINT');
+        });
+
+        const result = await runOverAppsWithReport(runArgs({ processApp, afterApps: after }));
+
+        expect(processApp).toHaveBeenCalledTimes(1);
+        expect(after).toHaveBeenCalledTimes(1);
+        expect(result.interrupted).toBe(true);
+    });
+
+    test('runs when an app stopped the run', async () => {
+        const after = afterApps();
+        const processApp = jest.fn(async () => {
+            throw Object.assign(new Error('owner not restored'), { stopsRun: true });
+        });
+
+        await runOverAppsWithReport(runArgs({ processApp, afterApps: after }));
+
+        expect(processApp).toHaveBeenCalledTimes(1);
+        expect(after).toHaveBeenCalledTimes(1);
+        expect(verdictAt()).toBeGreaterThan(-1);
+    });
+});
+
 describe('runOverAppsWithReport - visibility at quiet log levels', () => {
     test('a dry run forces the plan visible at warn', async () => {
         getLoggingLevel.mockReturnValue('warn');

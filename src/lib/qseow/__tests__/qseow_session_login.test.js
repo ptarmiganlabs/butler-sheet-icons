@@ -26,8 +26,6 @@ const logger = {
 jest.unstable_mockModule('../../../globals.js', () => ({
     logger,
     bsiExecutablePath: '/opt/bsi',
-    // For the logout's hub fallback, which these tests prove is never reached.
-    sleep: jest.fn().mockResolvedValue(undefined),
 }));
 
 /**
@@ -90,8 +88,6 @@ jest.unstable_mockModule('../qrs-client.js', () => ({
 const { startQpsSessionSignIn, assertQpsSessionSignedIn, resolveQpsSessionCookieName } =
     await import('../qseow-session-login.js');
 const { QseowError } = await import('../../util/errors.js');
-const { buildQseowLogoutOptions, qseowLogout, qseowLogoutQuietly } =
-    await import('../qseow-logout.js');
 const { markInterrupted, resetInterruptState } = await import('../../util/interrupt.js');
 
 const certDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bsi-session-login-test-'));
@@ -301,7 +297,7 @@ describe('startQpsSessionSignIn', () => {
         qrsGet.mockResolvedValue({ statusCode: 403, body: 'Forbidden' });
         const options = baseOptions();
 
-        // Two apps, each with the main and the after-capture sign-in.
+        // The run's sign-in, and three that replaced it.
         for (let i = 0; i < 4; i += 1) {
             const page = fakePage();
             const handle = await startQpsSessionSignIn(page, options);
@@ -822,81 +818,5 @@ describe('no secret reaches a log line or a message', () => {
         expect(everything).not.toContain(CERT_KEY_CONTENT);
         // And the echo was turned into something an administrator can still read.
         expect(everything).toContain('Bad session [session id]');
-    });
-});
-
-describe('a failed delete by id never becomes a delete-all', () => {
-    // `DELETE /qps/user` ends every session the user has on the virtual proxy. For a session BSI
-    // made it must stay out of reach on every outcome of the delete by id: refused, unreachable,
-    // or too slow. The real handle, through the real logout, against the fake proxy.
-    const failures = [
-        ['an HTTP 500', () => ({ status: 500, data: 'Internal error' })],
-        [
-            'a network error',
-            () => {
-                throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' });
-            },
-        ],
-        [
-            'a timeout',
-            () => {
-                throw Object.assign(new Error('timeout of 10000ms exceeded'), {
-                    code: 'ECONNABORTED',
-                });
-            },
-        ],
-    ];
-
-    /**
-     * A signed-in page whose every way of reaching the proxy is watched.
-     *
-     * @returns {object} The page.
-     */
-    const signedInPage = () =>
-        fakePage({
-            goto: jest.fn().mockResolvedValue(null),
-            $: jest.fn().mockResolvedValue(null),
-            $$: jest.fn().mockResolvedValue([]),
-            waitForSelector: jest.fn().mockResolvedValue(null),
-            click: jest.fn().mockResolvedValue(undefined),
-        });
-
-    describe.each([
-        ['qseowLogout', (page, options) => qseowLogout(page, options, '#menu', '#legacy')],
-        [
-            'qseowLogoutQuietly',
-            (page, options) => qseowLogoutQuietly(page, options, '#menu', '#legacy'),
-        ],
-    ])('%s', (_name, logout) => {
-        test.each(failures)('%s is logged and left there', async (_label, fail) => {
-            qps.sessions.set('their-own-browser-session', 'ACME\\svc_thumbs');
-            const page = signedInPage();
-            const handle = await startQpsSessionSignIn(page, baseOptions());
-            const [id] = madeIds();
-            qps.next.push(fail);
-
-            const outcome = await logout(
-                page,
-                buildQseowLogoutOptions(baseOptions(), {
-                    hubUrl: 'https://sense.example.com/form/hub',
-                    pageTimeout: 1000,
-                    qpsSession: handle,
-                })
-            );
-
-            if (outcome !== undefined) {
-                expect(outcome).toBe(false);
-            }
-            // One delete, by id, and no other call: not /qps/user from Node, not from the page,
-            // not through the hub's menu, and not a second try.
-            expect(calls()).toEqual(['POST /qps/form/session', `DELETE /qps/form/session/${id}`]);
-            expect(page.evaluate).not.toHaveBeenCalled();
-            expect(page.goto).not.toHaveBeenCalled();
-            expect(page.click).not.toHaveBeenCalled();
-            expect(logger.warn).toHaveBeenCalledWith(
-                expect.stringContaining('It stays until Qlik Sense times it out')
-            );
-            expect(qps.sessions.has('their-own-browser-session')).toBe(true);
-        });
     });
 });

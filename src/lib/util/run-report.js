@@ -42,6 +42,7 @@ import {
     endInterruptibleRun,
 } from './interrupt.js';
 import { isAbortArtifact } from './abort-artifact.js';
+import { logError } from './log-error.js';
 import { createRunOutcome, gradeRun, isSheetFailure, RUN_OUTCOMES } from './run-outcome.js';
 import { CLEAR_REASON } from './sheet-decision-reasons.js';
 import {
@@ -1420,6 +1421,10 @@ const planAppOnReport = (report, planApp) => async (appId, position) => {
  * @param {string} run.emptySelectionHint - Guidance when nothing was selected.
  * @param {(appId: string, report: object) => Promise<void>} run.planApp - The per-app planner.
  * @param {(appId: string, report: object) => Promise<unknown>} run.processApp - The per-app processor.
+ * @param {() => Promise<unknown>} [run.afterApps] - What is left to do for the run as a whole once no
+ *     more apps are started, such as ending a session they shared (issue #1312). Called once, however
+ *     the app loop ended, before the verdict renders. A failure in it is logged and changes nothing
+ *     about the run's outcome.
  *
  * @returns {Promise<Readonly<object>>} The run outcome from the app loop (`run-outcome.js`):
  *     the counts `runCommand` grades into an exit code, with `interrupted` read once more after
@@ -1439,6 +1444,7 @@ export const runOverAppsWithReport = async ({
     emptySelectionHint,
     planApp,
     processApp,
+    afterApps = null,
 }) => {
     if (!rung) {
         // Loud, not lenient: re-deciding here from different inputs is the
@@ -1614,6 +1620,14 @@ export const runOverAppsWithReport = async ({
                   }
         );
     } finally {
+        // Inside the region a signal unwinds gracefully, and never able to cost the run its verdict:
+        // by now the apps are done, whatever becomes of this.
+        try {
+            await afterApps?.();
+        } catch (err) {
+            logError('Could not finish up after the last app', err);
+        }
+
         endInterruptibleRun();
     }
 

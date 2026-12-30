@@ -219,7 +219,7 @@ const buildQseowCommand = () => {
         .addOption(
             new Option(
                 '--capture-overview-after <true|false>',
-                'Capture a second screenshot of the app overview after the thumbnails have been applied, showing the result rather than the starting state. Costs one extra browser login per app'
+                'Capture a second screenshot of the app overview after the thumbnails have been applied, showing the result rather than the starting state. Opens each app once more, without signing in again'
             )
                 // Not mandatory, matching --blur-factor and --browser-page-timeout: a tuning
                 // flag with a working default. specsFromCommand() reads option.mandatory to

@@ -29,6 +29,7 @@ const {
     QSEOW_LOGOUT_API_TIMEOUT_MS,
     QSEOW_LOGOUT_BUTTON_SELECTOR,
     buildQseowLogoutOptions,
+    endQseowSessionById,
     qseowLogout,
     qseowLogoutQuietly,
     resetQpsSessionApiState,
@@ -305,7 +306,7 @@ describe('qseowLogoutQuietly', () => {
 });
 
 describe('qseowLogout ends only its own session through the QPS API (#1256)', () => {
-    // What the three call sites pass: the connection details the QPS API needs, on top of the
+    // What the caller passes: the connection details the QPS API needs, on top of the
     // fields the older paths use.
     const qpsLogoutOptions = {
         ...logoutOptions,
@@ -603,58 +604,73 @@ describe('buildQseowLogoutOptions', () => {
     });
 });
 
-describe('a session Butler Sheet Icons made itself (--login-method session, issue #1259)', () => {
-    const qpsSessionWith = (ended) => ({
-        cookieName: 'X-Qlik-Session',
-        end: jest.fn(async () => ended),
-    });
-    const options = (qpsSession) =>
-        buildQseowLogoutOptions(
-            {
-                host: 'sense.example.com',
-                certfile,
-                certkeyfile,
-                prefix: '',
-                senseVersion: '2026-May',
-            },
-            { hubUrl: 'https://sense.example.com/hub', pageTimeout: 1000, qpsSession }
-        );
+describe('endQseowSessionById (issue #1312)', () => {
+    const options = {
+        host: 'sense.example.com',
+        qpsport: '4243',
+        prefix: '',
+        certfile,
+        certkeyfile,
+    };
+    const unreachable = () =>
+        Object.assign(new Error('connect ECONNREFUSED 10.0.0.1:4243'), { code: 'ECONNREFUSED' });
+    const said = (level) => logger[level].mock.calls.map(([message]) => String(message)).join('\n');
 
     beforeEach(() => {
         axiosMock.mockReset();
     });
 
-    test('the builder carries the handle to the logout', () => {
-        const qpsSession = qpsSessionWith(true);
+    test.each([
+        [200, 'ended'],
+        [404, 'gone'],
+        [403, 'failed'],
+        [500, 'failed'],
+    ])('HTTP %i: the session is %s', async (status, outcome) => {
+        axiosMock.mockResolvedValue({ status, data: {} });
 
-        expect(options(qpsSession).qpsSession).toBe(qpsSession);
-        expect(options(undefined).qpsSession).toBeUndefined();
+        await expect(endQseowSessionById(options, 'session-a')).resolves.toBe(outcome);
+        expect(new URL(axiosMock.mock.calls[0][0].url).pathname).toBe('/qps/session/session-a');
     });
 
-    test.each([true, false])(
-        'is ended by its handle alone, never by /qps/user or the hub menu (ended: %p)',
-        async (ended) => {
-            const page = buildPage();
-            const qpsSession = qpsSessionWith(ended);
+    test('has no way to end a session without a client certificate', async () => {
+        await expect(
+            endQseowSessionById({ ...options, certfile: undefined }, 'session-a')
+        ).resolves.toBe('failed');
+        expect(axiosMock).not.toHaveBeenCalled();
+    });
 
-            await expect(qseowLogout(page, options(qpsSession), '#menu', '#legacy')).resolves.toBe(
-                ended
-            );
+    test('a session that is left alone is worth a verbose line, and no more', async () => {
+        axiosMock.mockRejectedValue(unreachable());
 
-            expect(qpsSession.end).toHaveBeenCalledTimes(1);
-            // Neither fallback, each of which can end the user's other sessions too.
-            expect(page.evaluate).not.toHaveBeenCalled();
-            expect(page.goto).not.toHaveBeenCalled();
-            expect(page.browserContext).not.toHaveBeenCalled();
-            expect(axiosMock).not.toHaveBeenCalled();
+        await endQseowSessionById(options, 'session-a');
+
+        expect(said('verbose')).toContain('left for Qlik Sense to time out');
+        for (const level of ['info', 'warn', 'error']) {
+            expect(logger[level]).not.toHaveBeenCalled();
         }
-    );
+    });
 
-    test('qseowLogoutQuietly ends it even with no page, as after an interrupt closed the browser', async () => {
-        const qpsSession = qpsSessionWith(true);
+    test('says what is done instead at info, also when the port was found unreachable before', async () => {
+        axiosMock.mockRejectedValue(unreachable());
+        await endQseowSessionById(options, 'session-a');
 
-        await qseowLogoutQuietly(undefined, options(qpsSession), '#menu', '#legacy');
+        await endQseowSessionById(options, 'session-b', { consequence: 'Doing it another way.' });
 
-        expect(qpsSession.end).toHaveBeenCalledTimes(1);
+        // Not tried again, and still explained: nobody has been told yet.
+        expect(axiosMock).toHaveBeenCalledTimes(1);
+        expect(said('info')).toContain('could not be reached earlier in this run');
+        expect(said('info')).toContain('Doing it another way.');
+        expect(said('info')).toContain('--qpsport');
+    });
+
+    test('never logs the session id, not even when the proxy echoes it', async () => {
+        axiosMock.mockResolvedValue({ status: 500, data: "Cannot end 'session-a' now" });
+
+        await endQseowSessionById(options, 'session-a', { consequence: 'Next.' });
+
+        expect(said('info')).toContain("Cannot end '[session id]' now");
+        for (const level of ['info', 'verbose', 'debug', 'warn', 'error']) {
+            expect(said(level)).not.toContain('session-a');
+        }
     });
 });

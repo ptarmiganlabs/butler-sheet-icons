@@ -40,16 +40,14 @@ For example `app-a3e0f5d2-000a-464f-998d-33d333b175d7-sheet-2.png`.
 
 Finally, looking in the ./img directory (as specified by the `--imagedir` option) we find the three sheet screen shots, but also several screenshots associated with the app itself:
 
-| File                    | What it shows                                             |
-| ----------------------- | --------------------------------------------------------- |
-| `loginpage-1.png`       | the Qlik Sense login page, before credentials are entered |
-| `loginpage-2.png`       | the same page with credentials filled in                  |
-| `overview-before.png`   | the app overview before any sheet icon was changed        |
-| `loginpage-after-1.png` | the login page of the second sign-in                      |
-| `loginpage-after-2.png` | the same, with credentials filled in                      |
-| `overview-after.png`    | the app overview once the new sheet icons are in place    |
+| File                  | What it shows                                             |
+| --------------------- | --------------------------------------------------------- |
+| `loginpage-1.png`     | the Qlik Sense login page, before credentials are entered |
+| `loginpage-2.png`     | the same page with credentials filled in                  |
+| `overview-before.png` | the app overview before any sheet icon was changed        |
+| `overview-after.png`  | the app overview once the new sheet icons are in place    |
 
-The second sign-in and `overview-after.png` are what `--capture-overview-after` controls; set it to `false` and only the first three files are written. Note that the screenshots below were taken with an earlier version, which wrote a single `overview-1.png` instead of the before/after pair:
+`overview-after.png` is what `--capture-overview-after` controls: Butler Sheet Icons opens the app once more, without signing in again, to take it. Set the option to `false` and only the first three files are written. When a run updates several apps, only the first one gets the two `loginpage` files, because Butler Sheet Icons signs in once for the whole run. Note that the screenshots below were taken with an earlier version, which wrote a single `overview-1.png` instead of the before/after pair:
 
 ![Image files created by Butler Sheet Icons](./img/create-qseow-created-images_1.png 'Image files created by Butler Sheet Icons')
 
