@@ -26,6 +26,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 
 const { setupEnigmaConnection } = await import('../cloud-enigma.js');
+const { engineIdentity } = await import('../../util/engine-identity.js');
 
 const BASE_OPTIONS = {
     schemaversion: '12.2015.0',
@@ -47,13 +48,14 @@ describe('setupEnigmaConnection (Qlik Sense Cloud)', () => {
         expect(config.schema).toBe(SCHEMA);
     });
 
-    test('builds the engine URL from the tenant URL and app id', () => {
+    test("builds the engine URL from the tenant URL and app id, and names the run's own session", () => {
         setupEnigmaConnection('test-app-id', BASE_OPTIONS);
 
         expect(buildUrl).toHaveBeenCalledWith({
             host: 'tenant.eu.qlikcloud.com',
             secure: true,
             appId: 'test-app-id',
+            identity: engineIdentity(),
         });
     });
 

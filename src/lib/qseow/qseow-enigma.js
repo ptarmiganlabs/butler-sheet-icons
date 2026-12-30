@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import fs from 'fs-extra';
 
 import { logger, bsiExecutablePath } from '../../globals.js';
+import { engineIdentity } from '../util/engine-identity.js';
 import { getEnigmaSchema } from '../util/enigma-util.js';
 import { getCertFilePaths } from '../util/cert.js';
 import { attachSocketKeepalive } from '../util/socket-keepalive.js';
@@ -62,6 +63,7 @@ export const setupEnigmaConnection = (appId, options, _command) => {
             prefix: normalizeVirtualProxyPrefix(options.prefix),
             secure: options.secure === 'true' || options.secure === true,
             appId,
+            identity: engineIdentity(),
         }),
         /**
          * Builds a `WebSocket` connection to the QSEoW Enigma endpoint, using the loaded

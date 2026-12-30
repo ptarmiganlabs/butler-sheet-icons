@@ -42,6 +42,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
 }));
 
 const { setupEnigmaConnection } = await import('../qseow-enigma.js');
+const { engineIdentity } = await import('../../util/engine-identity.js');
 
 const BASE_OPTIONS = {
     host: 'sense.example.com',
@@ -91,7 +92,7 @@ describe('setupEnigmaConnection (QSEoW)', () => {
         expect(config.schema).toBe(SCHEMA);
     });
 
-    test('builds the engine URL from host, port, prefix and app id', () => {
+    test("builds the engine URL from host, port, prefix and app id, and names the run's own session", () => {
         setupEnigmaConnection('test-app-id', BASE_OPTIONS);
 
         expect(buildUrl).toHaveBeenCalledWith({
@@ -100,6 +101,7 @@ describe('setupEnigmaConnection (QSEoW)', () => {
             prefix: '',
             secure: true,
             appId: 'test-app-id',
+            identity: engineIdentity(),
         });
     });
 
