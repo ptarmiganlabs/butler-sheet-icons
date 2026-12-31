@@ -24,6 +24,7 @@ const {
     sheetHasNoObjects,
 } = await import('../sheet-list.js');
 const { markInterrupted, resetInterruptState } = await import('../interrupt.js');
+const { explainPageLoadTimeout } = await import('../sheet-failure-evidence.js');
 const { isSheetFailure } = await import('../run-outcome.js');
 const { isAbortArtifact } = await import('../abort-artifact.js');
 
@@ -514,6 +515,105 @@ describe('runOverSheets — Qlik Sense refuses to show the sheets (issue #1165)'
 
         expect(worker).toHaveBeenCalledTimes(5);
         expect(errorLog()).not.toContain('Lost the engine session');
+    });
+});
+
+describe('runOverSheets — the browser, not the engine (issue #1034)', () => {
+    const CTX = {
+        logPrefix: 'TEST PREFIX',
+        appId: 'app-1',
+        action: 'update',
+        ErrorClass: class TestError extends Error {},
+    };
+    const sheets = ['a', 'b', 'c', 'd', 'e'].map((id) => ({
+        qInfo: { qId: id },
+        qMeta: { title: `Sheet ${id}` },
+    }));
+    const named = (name, message) => Object.assign(new Error(message), { name });
+    const slow = () =>
+        explainPageLoadTimeout(
+            named('TimeoutError', 'Navigation timeout of 90000 ms exceeded'),
+            'while opening https://sense.example.com/sheet'
+        );
+    const missing = () =>
+        Object.assign(named('TimeoutError', 'Waiting for selector `#grid-wrap` failed'), {
+            missingSheetPart: '#grid-wrap',
+        });
+    const run = async (outcomes) => {
+        const worker = jest.fn(async (_s, n) => {
+            const outcome = outcomes[n - 1];
+            if (outcome instanceof Error) throw outcome;
+            return outcome;
+        });
+        return { worker, result: await runOverSheets(sheets, CTX, worker) };
+    };
+
+    test('one page that loads too slowly is that sheet, and the run goes on', async () => {
+        const { worker, result } = await run([undefined, slow()]);
+
+        expect(worker).toHaveBeenCalledTimes(5);
+        expect(result).toMatchObject({ failed: 1, changed: 4 });
+        expect(errorLog()).toContain("Failed to update sheet 2 ('Sheet b'");
+        expect(errorLog()).not.toContain('Lost');
+        expect(() => result.assertAllProcessed()).toThrow('Failed to update 1 of 5 sheet(s)');
+    });
+
+    test('a second one directly after it stops the app, with the reason', async () => {
+        const second = slow();
+        const { worker, result } = await run([undefined, slow(), second]);
+
+        expect(worker).toHaveBeenCalledTimes(3);
+        expect(result.failed).toBe(2);
+        expect(errorLog()).toContain('for the same reason as the sheet before it, abandoning');
+        expect(errorLog()).not.toContain('Lost');
+        expect(() => result.assertAllProcessed()).toThrow(second);
+    });
+
+    test('a captured sheet in between starts the count again', async () => {
+        const { worker, result } = await run([slow(), undefined, slow()]);
+
+        expect(worker).toHaveBeenCalledTimes(5);
+        expect(result.failed).toBe(2);
+    });
+
+    test('a skipped sheet in between does not', async () => {
+        const { worker } = await run([slow(), SHEET_SKIPPED, slow()]);
+
+        expect(worker).toHaveBeenCalledTimes(3);
+    });
+
+    test('a sheet part that does not appear is never a reason to stop', async () => {
+        const { worker, result } = await run([missing(), missing(), slow(), missing()]);
+
+        expect(worker).toHaveBeenCalledTimes(5);
+        expect(result.failed).toBe(4);
+    });
+
+    test('a timeout without the mark is judged as before', async () => {
+        const { worker } = await run([new Error('Navigation timeout of 90000 ms exceeded')]);
+
+        expect(worker).toHaveBeenCalledTimes(1);
+        expect(errorLog()).toContain('Lost the engine session');
+    });
+
+    test.each([
+        ['TargetCloseError', 'Protocol error (Page.captureScreenshot): Target closed'],
+        ['TargetCloseError2', 'Protocol error (Page.captureScreenshot): Target closed'],
+        ['ConnectionClosedError', 'Connection closed.'],
+        [
+            'ProtocolError',
+            "Runtime.callFunctionOn timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed.",
+        ],
+    ])('a %s still stops the app, and is not blamed on the engine', async (name, message) => {
+        const err = named(name, message);
+        const { worker, result } = await run([undefined, err]);
+
+        expect(worker).toHaveBeenCalledTimes(2);
+        expect(errorLog()).toContain(
+            'Lost contact with the browser while processing app app-1 at sheet 2, abandoning the remaining sheets'
+        );
+        expect(errorLog()).not.toContain('engine session');
+        expect(() => result.assertAllProcessed()).toThrow(err);
     });
 });
 
