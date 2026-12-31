@@ -1288,3 +1288,43 @@ describe('runOverAppsWithReport - a partly-done app (issue #1096)', () => {
         expect(outcome).toMatchObject({ partial: 0, failed: 1 });
     });
 });
+
+describe('runOverAppsWithReport - tags and collections that match no app (issue #1093)', () => {
+    const selector = {
+        option: 'qliksensetag',
+        value: 'Sales,Old',
+        values: [
+            { value: 'Sales', apps: 2 },
+            { value: 'Old', apps: 0 },
+        ],
+    };
+    const selection = { namedAppIds: [], selectorAppIds: ['app-1', 'app-2'], selector };
+
+    const noMatch = () => timeline.filter((entry) => entry.includes('NO MATCH'));
+
+    test.each(['qseow create-sheet-thumbnails', 'qseow remove-sheet-icons'])(
+        '%s warns about it in the summary, and the run is a success',
+        async (command) => {
+            const result = await runOverAppsWithReport(runArgs({ ...selection, command }));
+
+            expect(noMatch()).toEqual(['WARN   NO MATCH      --qliksensetag "Old" matched no app']);
+            expect(exitCodeOf(result)).toBe(0);
+        }
+    );
+
+    test('BSI_OUTPUT=off leaves out the summary, but not the warning', async () => {
+        await runOverAppsWithReport(runArgs({ ...selection, rung: 'off' }));
+
+        expect(noMatch()).toEqual(['WARN NO MATCH: --qliksensetag "Old" matched no app.']);
+    });
+
+    test('a dry run says it after its summary', async () => {
+        const result = await runOverAppsWithReport(runArgs({ ...selection, dryRun: true }));
+
+        expect(noMatch()).toEqual(['LOG NO MATCH: --qliksensetag "Old" matched no app.']);
+        expect(timeline.findIndex((entry) => entry.includes('NO MATCH'))).toBeGreaterThan(
+            timeline.findIndex((entry) => entry.includes('Summary: '))
+        );
+        expect(exitCodeOf(result)).toBe(0);
+    });
+});

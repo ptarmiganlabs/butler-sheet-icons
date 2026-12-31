@@ -14,6 +14,7 @@ import {
     appCountSummary,
     dryRunOwnerLine,
     describeObjects,
+    selectionParts,
     appUnmatchedLine,
     renderUnmatchedRows,
     sectionAccessLines,
@@ -22,6 +23,7 @@ import {
     createRunReport,
     recordSelection,
     addAppToReport,
+    buildAppSelector,
     buildSheetRules,
 } from '../run-report.js';
 import { EXCLUDE_REASON, BLUR_REASON, CLEAR_REASON } from '../sheet-decision-reasons.js';
@@ -47,7 +49,11 @@ const qseowReport = (overrides = {}) => {
     recordSelection(report, {
         namedAppIds: ['app-1', 'app-7'],
         selectorAppIds: ['app-1', 'app-2', 'app-3', 'app-4', 'app-5', 'app-6'],
-        selector: { option: 'qliksensetag', value: 'sheet-thumbnails' },
+        selector: {
+            option: 'qliksensetag',
+            value: 'sheet-thumbnails',
+            values: [{ value: 'sheet-thumbnails', apps: 6 }],
+        },
     });
     report.plan = {
         target: {
@@ -572,6 +578,82 @@ describe('renderRunVerdictLines', () => {
         const text = renderRunVerdictLines(report).join('\n');
         expect(text).not.toContain('thumbnails');
         expect(text).not.toContain('images kept');
+    });
+});
+
+describe('several tags or collections (issue #1093)', () => {
+    /**
+     * A finished run over the apps that these values selected.
+     *
+     * @param {object} args - Arguments.
+     * @param {Array<[string, string[]]>} args.matches - Each value and the apps it selected.
+     * @param {string[]} [args.named] - The apps named by `--appid`.
+     * @param {string} [args.command] - The command.
+     *
+     * @returns {object} The report.
+     */
+    const reportFor = ({ matches, named = [], command }) => {
+        const report = qseowReport({ succeeded: true, ...(command ? { command } : {}) });
+        recordSelection(report, {
+            namedAppIds: named,
+            selectorAppIds: matches.flatMap(([, appIds]) => appIds),
+            selector: buildAppSelector(
+                'qliksensetag',
+                matches.map(([value, appIds]) => ({ value, appIds }))
+            ),
+        });
+
+        return report;
+    };
+
+    test('one value reads as it always has', () => {
+        expect(selectionParts(reportFor({ matches: [['Sales', ['a', 'b']]] }).selection)).toEqual([
+            '0 named by --appid',
+            '2 matched by --qliksensetag "Sales"',
+        ]);
+    });
+
+    test('several values are counted together and one by one', () => {
+        const { selection } = reportFor({
+            matches: [
+                ['Sales', ['a', 'b']],
+                ['Finance', ['b', 'c']],
+                ['Old', []],
+            ],
+        });
+
+        expect(selectionParts(selection)).toEqual([
+            '0 named by --appid',
+            '3 matched by --qliksensetag "Sales" (2), "Finance" (2), "Old" (0)',
+        ]);
+    });
+
+    test.each([
+        ['making thumbnails', 'qseow create-sheet-thumbnails'],
+        ['removing icons', 'qseow remove-sheet-icons'],
+    ])('values that matched no app get one row when %s', (_what, command) => {
+        const report = reportFor({
+            matches: [
+                ['Old', []],
+                ['Sales', ['a']],
+                ['Older', []],
+            ],
+            command,
+        });
+        const row = '  NO MATCH      --qliksensetag "Old", "Older" matched no app';
+
+        expect(renderUnmatchedRows(report)).toEqual([row]);
+        expect(renderRunVerdictLines(report)).toContain(row);
+    });
+
+    test('a single value that matched nothing gets the row next to --appid', () => {
+        expect(renderUnmatchedRows(reportFor({ matches: [['Old', []]], named: ['a'] }))).toEqual([
+            '  NO MATCH      --qliksensetag "Old" matched no app',
+        ]);
+    });
+
+    test('a run without any app gives no row, it has an error of its own', () => {
+        expect(renderUnmatchedRows(reportFor({ matches: [['Old', []]] }))).toEqual([]);
     });
 });
 

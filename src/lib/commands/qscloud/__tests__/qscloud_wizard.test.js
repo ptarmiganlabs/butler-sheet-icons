@@ -3,7 +3,7 @@ import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globa
 const qscloudTestConnection = jest.fn();
 const listCollections = jest.fn();
 const listApps = jest.fn();
-const listAppsByCollection = jest.fn();
+const listAppsByCollections = jest.fn();
 const qscloudCreateThumbnails = jest.fn().mockResolvedValue(true);
 
 jest.unstable_mockModule('../../../cloud/cloud-repo.js', () => ({
@@ -15,7 +15,7 @@ jest.unstable_mockModule('../../../cloud/cloud-test-connection.js', () => ({
 jest.unstable_mockModule('../../../cloud/cloud-apps.js', () => ({
     listCollections,
     listApps,
-    listAppsByCollection,
+    listAppsByCollections,
 }));
 jest.unstable_mockModule('../../../cloud/cloud-create-thumbnails.js', () => ({
     qscloudCreateThumbnails,
@@ -67,6 +67,16 @@ const baseAnswers = (overrides = {}) => ({
     ...overrides,
 });
 
+/** The apps in each collection. `app-c` is in two of them. */
+const APPS_IN = {
+    'coll-1': [{ id: 'app-c', name: 'HR' }],
+    'coll-2': [
+        { id: 'app-c', name: 'HR' },
+        { id: 'app-d', name: 'Payroll' },
+    ],
+    'coll-3': [],
+};
+
 beforeEach(() => {
     jest.clearAllMocks();
     qscloudTestConnection.mockResolvedValue({ user: 'someone' });
@@ -74,8 +84,14 @@ beforeEach(() => {
         { id: 'app-a', name: 'Finance' },
         { id: 'app-b', name: 'Sales' },
     ]);
-    listAppsByCollection.mockResolvedValue([{ id: 'app-c', name: 'HR' }]);
-    listCollections.mockResolvedValue([{ id: 'coll-1', name: 'Finance', itemCount: 4 }]);
+    listAppsByCollections.mockImplementation(async (_saas, ids) =>
+        ids.map((id) => ({ id, apps: APPS_IN[id] }))
+    );
+    listCollections.mockResolvedValue([
+        { id: 'coll-1', name: 'Finance', itemCount: 4 },
+        { id: 'coll-2', name: 'Sales', itemCount: 2 },
+        { id: 'coll-3', name: 'Archive', itemCount: 0 },
+    ]);
 });
 
 describe('the connection probe', () => {
@@ -360,12 +376,12 @@ describe('choosing which apps to update', () => {
         // so unticking an app in a list of its apps never removed it from the
         // run. Saying how many it holds is the honest version of that.
         const runtime = scriptedRuntime(
-            baseAnswers({ _appSource: 'grouped', collectionid: 'coll-1' })
+            baseAnswers({ _appSource: 'grouped', collectionid: ['coll-1'] })
         );
 
         await runInteractive({ path: PATH, runtime });
 
-        expect(listAppsByCollection).toHaveBeenCalledWith(expect.anything(), 'coll-1');
+        expect(listAppsByCollections).toHaveBeenCalledWith(expect.anything(), ['coll-1']);
         expect(listApps).not.toHaveBeenCalled();
         expect(runtime.asked.map((a) => a.key)).not.toContain('appid');
         expect(runtime.output()).toContain(
@@ -375,7 +391,7 @@ describe('choosing which apps to update', () => {
 
     test('shows how many items a collection holds, so an empty one is visible', async () => {
         const runtime = scriptedRuntime(
-            baseAnswers({ _appSource: 'grouped', collectionid: 'coll-1' })
+            baseAnswers({ _appSource: 'grouped', collectionid: ['coll-1'] })
         );
 
         await runInteractive({ path: PATH, runtime });
@@ -385,16 +401,50 @@ describe('choosing which apps to update', () => {
     });
 
     test('re-asks a collection that holds no apps, rather than running over nothing', async () => {
-        listAppsByCollection.mockResolvedValueOnce([]).mockResolvedValue([{ id: 'app-c' }]);
-
         const runtime = scriptedRuntime(
-            baseAnswers({ _appSource: 'grouped', collectionid: ['coll-1', 'coll-1'] })
+            baseAnswers({ _appSource: 'grouped', collectionid: ['coll-3'] })
+        );
+
+        // A checkbox takes one scripted answer, so asking again is what ends the script.
+        await expect(runInteractive({ path: PATH, runtime })).rejects.toThrow(
+            '"collectionid" was asked again'
+        );
+
+        expect(runtime.output()).toContain("Collection 'coll-3' holds no apps.");
+    });
+
+    test('several collections: says what each holds, and how many apps that is in all', async () => {
+        const runtime = scriptedRuntime(
+            baseAnswers({
+                _appSource: 'grouped',
+                collectionid: ['coll-1', 'coll-2', 'coll-3'],
+                _review: 'run',
+            })
         );
 
         await runInteractive({ path: PATH, runtime });
 
-        expect(runtime.asked.filter((a) => a.key === 'collectionid')).toHaveLength(2);
-        expect(runtime.output()).toContain("Collection 'coll-1' holds no apps.");
+        const output = runtime.output();
+        expect(output).toContain("1 app(s) are in collection 'coll-1' and will be updated.");
+        expect(output).toContain("2 app(s) are in collection 'coll-2' and will be updated.");
+        expect(output).toContain("Collection 'coll-3' holds no apps.");
+        expect(output).toContain('2 app(s) in all, each updated once.');
+        expect(qscloudCreateThumbnails.mock.calls[0][0].collectionid).toEqual([
+            'coll-1',
+            'coll-2',
+            'coll-3',
+        ]);
+    });
+
+    test('ids are typed with commas between them when the list cannot be fetched', async () => {
+        listCollections.mockRejectedValue(new Error('403 Forbidden'));
+        const runtime = scriptedRuntime(
+            baseAnswers({ _appSource: 'grouped', collectionid: 'coll-1, coll-2', _review: 'run' })
+        );
+
+        await runInteractive({ path: PATH, runtime });
+
+        expect(qscloudCreateThumbnails.mock.calls[0][0].collectionid).toEqual(['coll-1', 'coll-2']);
     });
 
     test('still lets an app id be typed, without fetching any list', async () => {
@@ -403,7 +453,7 @@ describe('choosing which apps to update', () => {
         await runInteractive({ path: PATH, runtime });
 
         expect(listApps).not.toHaveBeenCalled();
-        expect(listAppsByCollection).not.toHaveBeenCalled();
+        expect(listAppsByCollections).not.toHaveBeenCalled();
     });
 
     test('does not ask which collection when apps are chosen another way', async () => {
@@ -512,18 +562,18 @@ describe('a selection that would process nothing', () => {
         // The run is the union of the two, so naming no apps is fine as long as
         // the collection holds some.
         const runtime = scriptedRuntime(
-            baseAnswers({ collectionid: 'coll-1', appid: [], _review: 'run' })
+            baseAnswers({ collectionid: ['coll-1'], appid: [], _review: 'run' })
         );
 
         await runInteractive({
             path: PATH,
-            presetOptions: { collectionid: 'coll-1' },
+            presetOptions: { collectionid: ['coll-1'] },
             runtime,
         });
 
         expect(runtime.asked.filter((a) => a.key === 'appid')).toHaveLength(1);
         expect(qscloudCreateThumbnails).toHaveBeenCalledWith(
-            expect.objectContaining({ collectionid: 'coll-1' })
+            expect.objectContaining({ collectionid: ['coll-1'] })
         );
     });
 });
@@ -601,40 +651,53 @@ describe('a collection supplied before the wizard starts', () => {
     const supplied = {
         tenanturl: 'acme.eu.qlikcloud.com',
         apikey: 'a-real-key',
-        collectionid: 'coll-1',
+        collectionid: ['coll-1'],
     };
 
     test('is asked about on the all-apps route too, opening on the supplied one', async () => {
-        const runtime = scriptedRuntime(baseAnswers({ collectionid: 'coll-1' }));
+        const runtime = scriptedRuntime(baseAnswers({ collectionid: ['coll-1'] }));
 
         await runInteractive({ path: PATH, presetOptions: supplied, runtime });
 
         const question = runtime.asked.find((a) => a.key === 'collectionid');
         expect(question).toBeDefined();
-        expect(question.default).toBe('coll-1');
+        expect(question.choices.map(({ value, checked }) => [value, checked])).toEqual([
+            ['coll-1', true],
+            ['coll-2', false],
+            ['coll-3', false],
+        ]);
     });
 
-    test('offers a way to drop it, which the collection route does not need', async () => {
-        const runtime = scriptedRuntime(baseAnswers({ collectionid: '' }));
+    test('the supplied ones come first, and one that is gone is said, not dropped', async () => {
+        const runtime = scriptedRuntime(baseAnswers({ collectionid: ['coll-3', 'coll-2'] }));
 
-        await runInteractive({ path: PATH, presetOptions: supplied, runtime });
+        await runInteractive({
+            path: PATH,
+            presetOptions: { ...supplied, collectionid: ['coll-3', 'gone', 'coll-2'] },
+            runtime,
+        });
 
-        const question = runtime.asked.find((a) => a.key === 'collectionid');
-        expect(question.choices[0]).toEqual(expect.objectContaining({ value: '' }));
+        const { choices } = runtime.asked.find((a) => a.key === 'collectionid');
+        expect(choices.map(({ value, checked }) => [value, checked])).toEqual([
+            ['coll-3', true],
+            ['coll-2', true],
+            ['coll-1', false],
+        ]);
+        expect(runtime.output()).toContain(
+            'gone - supplied, but no longer on the tenant, so not listed below.'
+        );
     });
 
     test('choosing none stops the collection apps being added to the run', async () => {
         const runtime = scriptedRuntime(
-            baseAnswers({ collectionid: '', appid: ['app-a'], _review: 'run' })
+            baseAnswers({ collectionid: [], appid: ['app-a'], _review: 'run' })
         );
 
         await runInteractive({ path: PATH, presetOptions: supplied, runtime });
 
-        // An empty collection matches the option's own default, so it is never
-        // emitted to the command line and the bag carries exactly what the plain
-        // CLI produces when no collection is given. qscloudCreateThumbnails
-        // gates on `collectionid && length > 0`, so no collection lookup
-        // happens: the run covers the picked app and nothing else.
+        // No collection is nothing to put on the command line, so the bag
+        // carries exactly what the plain CLI produces when none is given: the
+        // run covers the picked app and nothing else.
         const bag = qscloudCreateThumbnails.mock.calls[0][0];
         expect(bag.appid).toEqual(['app-a']);
         expect(bag.collectionid).toBe('');
@@ -642,13 +705,13 @@ describe('a collection supplied before the wizard starts', () => {
 
     test('keeping it still adds the collection apps, as the CLI does', async () => {
         const runtime = scriptedRuntime(
-            baseAnswers({ collectionid: 'coll-1', appid: ['app-a'], _review: 'run' })
+            baseAnswers({ collectionid: ['coll-1'], appid: ['app-a'], _review: 'run' })
         );
 
         await runInteractive({ path: PATH, presetOptions: supplied, runtime });
 
         expect(qscloudCreateThumbnails).toHaveBeenCalledWith(
-            expect.objectContaining({ appid: ['app-a'], collectionid: 'coll-1' })
+            expect.objectContaining({ appid: ['app-a'], collectionid: ['coll-1'] })
         );
     });
 

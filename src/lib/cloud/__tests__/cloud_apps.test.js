@@ -17,9 +17,18 @@ const Get = jest.fn();
 const saasInstance = { Get };
 
 const { logger } = await import('../../../globals.js');
-const { listAppsByCollection, listCollections, listApps } = await import('../cloud-apps.js');
+const { listAppsByCollections, listCollections, listApps } = await import('../cloud-apps.js');
 
 const COLLECTION_ID = 'collection-1';
+
+/**
+ * Looks up one collection.
+ *
+ * @param {string} id - The collection's id.
+ *
+ * @returns {Promise<Array<{id: string, name: string}>>} Its apps.
+ */
+const appsIn = async (id) => (await listAppsByCollections(saasInstance, [id]))[0].apps;
 
 /**
  * Points the mocked `Get` at a tenant with one collection holding the given items.
@@ -40,7 +49,7 @@ beforeEach(() => {
     jest.clearAllMocks();
 });
 
-describe('listAppsByCollection', () => {
+describe('listAppsByCollections, one collection', () => {
     describe('happy path', () => {
         test('returns id and name for every app in the collection', async () => {
             withCollectionItems([
@@ -56,7 +65,7 @@ describe('listAppsByCollection', () => {
                 },
             ]);
 
-            const apps = await listAppsByCollection(saasInstance, COLLECTION_ID);
+            const apps = await appsIn(COLLECTION_ID);
 
             expect(apps).toEqual([
                 { id: 'app-a', name: 'Alpha' },
@@ -67,7 +76,7 @@ describe('listAppsByCollection', () => {
         test('fetches collections and then collection items, in that order', async () => {
             withCollectionItems([]);
 
-            await listAppsByCollection(saasInstance, COLLECTION_ID);
+            await appsIn(COLLECTION_ID);
 
             expect(Get).toHaveBeenCalledTimes(2);
             expect(Get.mock.calls[0][0]).toBe('collections');
@@ -77,7 +86,7 @@ describe('listAppsByCollection', () => {
         test('returns an empty array for a collection with no apps', async () => {
             withCollectionItems([]);
 
-            const apps = await listAppsByCollection(saasInstance, COLLECTION_ID);
+            const apps = await appsIn(COLLECTION_ID);
 
             expect(apps).toEqual([]);
         });
@@ -99,7 +108,7 @@ describe('listAppsByCollection', () => {
                 },
             ]);
 
-            const apps = await listAppsByCollection(saasInstance, COLLECTION_ID);
+            const apps = await appsIn(COLLECTION_ID);
 
             expect(apps).toEqual([
                 { id: 'app-a', name: 'Alpha' },
@@ -110,7 +119,7 @@ describe('listAppsByCollection', () => {
         test('logs a verbose line for each skipped non-app item', async () => {
             withCollectionItems([{ id: 'item-ds', resourceType: 'dataset' }]);
 
-            await listAppsByCollection(saasInstance, COLLECTION_ID);
+            await appsIn(COLLECTION_ID);
 
             const verbose = logger.verbose.mock.calls.map((c) => String(c[0])).join('\n');
             expect(verbose).toContain('item-ds');
@@ -123,7 +132,7 @@ describe('listAppsByCollection', () => {
                 { id: 'ds-2', resourceType: 'dataset' },
             ]);
 
-            const apps = await listAppsByCollection(saasInstance, COLLECTION_ID);
+            const apps = await appsIn(COLLECTION_ID);
 
             expect(apps).toEqual([]);
         });
@@ -135,7 +144,7 @@ describe('listAppsByCollection', () => {
                 { id: 'item-a', resourceType: 'app', resourceAttributes: { id: 'app-a' } },
             ]);
 
-            const apps = await listAppsByCollection(saasInstance, COLLECTION_ID);
+            const apps = await appsIn(COLLECTION_ID);
 
             expect(apps).toEqual([{ id: 'app-a', name: 'app-a' }]);
         });
@@ -149,7 +158,7 @@ describe('listAppsByCollection', () => {
                 },
             ]);
 
-            const apps = await listAppsByCollection(saasInstance, COLLECTION_ID);
+            const apps = await appsIn(COLLECTION_ID);
 
             expect(apps).toEqual([{ id: 'app-a', name: 'app-a' }]);
         });
@@ -159,24 +168,20 @@ describe('listAppsByCollection', () => {
         test('throws when the collection does not exist on the tenant', async () => {
             Get.mockResolvedValue([{ id: 'some-other-collection' }]);
 
-            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
-                /does not exist/
-            );
+            await expect(appsIn(COLLECTION_ID)).rejects.toThrow(/does not exist/);
         });
 
         test('the error message names the requested collection', async () => {
             Get.mockResolvedValue([{ id: 'some-other-collection' }]);
 
-            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
-                COLLECTION_ID
-            );
+            await expect(appsIn(COLLECTION_ID)).rejects.toThrow(COLLECTION_ID);
         });
 
         // Read by cloud-app-selection.js to word this case for --collectionid (issue #1291).
         test('the error is marked, and its text says nothing about an option', async () => {
             Get.mockResolvedValue([{ id: 'some-other-collection' }]);
 
-            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toMatchObject({
+            await expect(appsIn(COLLECTION_ID)).rejects.toMatchObject({
                 code: 'COLLECTION_NOT_FOUND',
                 message: `Collection '${COLLECTION_ID}' does not exist`,
             });
@@ -185,7 +190,7 @@ describe('listAppsByCollection', () => {
         test('does not fetch items when the collection is missing', async () => {
             Get.mockResolvedValue([{ id: 'some-other-collection' }]);
 
-            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow();
+            await expect(appsIn(COLLECTION_ID)).rejects.toThrow();
 
             expect(Get).toHaveBeenCalledTimes(1);
             expect(Get).toHaveBeenCalledWith('collections');
@@ -194,9 +199,7 @@ describe('listAppsByCollection', () => {
         test('matches on id, not on name', async () => {
             Get.mockResolvedValue([{ id: COLLECTION_ID, name: 'Finance' }]);
 
-            await expect(listAppsByCollection(saasInstance, 'Finance')).rejects.toThrow(
-                "Collection 'Finance' does not exist"
-            );
+            await expect(appsIn('Finance')).rejects.toThrow("Collection 'Finance' does not exist");
 
             expect(Get).toHaveBeenCalledTimes(1);
             expect(Get).toHaveBeenCalledWith('collections');
@@ -205,9 +208,7 @@ describe('listAppsByCollection', () => {
         test('throws when the tenant has no collections at all', async () => {
             Get.mockResolvedValue([]);
 
-            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
-                /does not exist/
-            );
+            await expect(appsIn(COLLECTION_ID)).rejects.toThrow(/does not exist/);
         });
     });
 
@@ -215,9 +216,7 @@ describe('listAppsByCollection', () => {
         test('propagates errors from the collections call', async () => {
             Get.mockRejectedValue(new Error('401 Unauthorized'));
 
-            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
-                '401 Unauthorized'
-            );
+            await expect(appsIn(COLLECTION_ID)).rejects.toThrow('401 Unauthorized');
         });
 
         test('propagates errors from the items call', async () => {
@@ -226,10 +225,64 @@ describe('listAppsByCollection', () => {
                 throw new Error('500 Internal Server Error');
             });
 
-            await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
-                '500 Internal Server Error'
-            );
+            await expect(appsIn(COLLECTION_ID)).rejects.toThrow('500 Internal Server Error');
         });
+    });
+});
+
+describe('listAppsByCollections, several collections (issue #1093)', () => {
+    /**
+     * Points the mocked `Get` at a tenant with these collections, each holding the given apps.
+     *
+     * @param {object} collections - App ids by collection id.
+     *
+     * @returns {void}
+     */
+    const withCollections = (collections) => {
+        Get.mockImplementation(async (path) =>
+            path === 'collections'
+                ? Object.keys(collections).map((id) => ({ id }))
+                : collections[path.split('/')[1]].map((id) => ({
+                      resourceType: 'app',
+                      resourceAttributes: { id, name: `Name of ${id}` },
+                  }))
+        );
+    };
+
+    test('answers for each id in the order given, an empty collection included', async () => {
+        withCollections({ 'col-1': ['app-a', 'app-b'], 'col-2': [], 'col-3': ['app-b'] });
+
+        const collections = await listAppsByCollections(saasInstance, ['col-3', 'col-2', 'col-1']);
+
+        expect(collections.map(({ id, apps }) => [id, apps.map((app) => app.id)])).toEqual([
+            ['col-3', ['app-b']],
+            ['col-2', []],
+            ['col-1', ['app-a', 'app-b']],
+        ]);
+    });
+
+    test('fetches the list of collections once', async () => {
+        withCollections({ 'col-1': [], 'col-2': [] });
+
+        await listAppsByCollections(saasInstance, ['col-1', 'col-2']);
+
+        expect(Get.mock.calls.map(([path]) => path)).toEqual([
+            'collections',
+            'collections/col-1/items',
+            'collections/col-2/items',
+        ]);
+    });
+
+    test('names every missing id at once, and reads no collection', async () => {
+        withCollections({ 'col-1': [] });
+
+        await expect(
+            listAppsByCollections(saasInstance, ['col-8', 'col-1', 'col-9'])
+        ).rejects.toMatchObject({
+            code: 'COLLECTION_NOT_FOUND',
+            message: "Collections 'col-8', 'col-9' do not exist",
+        });
+        expect(Get).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -386,7 +439,7 @@ describe('both app sources agree on shape', () => {
             return [item];
         });
 
-        const [fromCollection] = await listAppsByCollection(saasInstance, COLLECTION_ID);
+        const [fromCollection] = await appsIn(COLLECTION_ID);
         const [fromTenant] = await listApps(saasInstance);
 
         expect(fromCollection).toEqual(fromTenant);
@@ -411,15 +464,13 @@ describe('a tenant that does not answer with a list (issue #935)', () => {
         await expect(listCollections(saasInstance)).rejects.not.toThrow(TypeError);
     });
 
-    test('listAppsByCollection fails on an unusable collections response', async () => {
+    test('listAppsByCollections fails on an unusable collections response', async () => {
         Get.mockResolvedValue({ errors: [{ code: 'x' }] });
 
-        await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
-            /expected a list, got object/
-        );
+        await expect(appsIn(COLLECTION_ID)).rejects.toThrow(/expected a list, got object/);
     });
 
-    test('listAppsByCollection fails on an unusable items response', async () => {
+    test('listAppsByCollections fails on an unusable items response', async () => {
         // The collection resolves fine; the second request is the bad one. Naming the path is
         // what tells those two apart.
         Get.mockImplementation(async (path) => {
@@ -427,7 +478,7 @@ describe('a tenant that does not answer with a list (issue #935)', () => {
             return { errors: [{ code: 'x' }] };
         });
 
-        await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
+        await expect(appsIn(COLLECTION_ID)).rejects.toThrow(
             new RegExp(`collections/${COLLECTION_ID}/items`)
         );
     });
@@ -449,9 +500,7 @@ describe('a tenant that does not answer with a list (issue #935)', () => {
         // The guard must not swallow the ordinary case it sits next to.
         Get.mockResolvedValue([{ id: 'some-other-collection' }]);
 
-        await expect(listAppsByCollection(saasInstance, COLLECTION_ID)).rejects.toThrow(
-            /does not exist/
-        );
+        await expect(appsIn(COLLECTION_ID)).rejects.toThrow(/does not exist/);
     });
 });
 

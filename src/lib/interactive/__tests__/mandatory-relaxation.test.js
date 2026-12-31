@@ -261,8 +261,16 @@ describe('a literal -i used as an option value does not relax anything', () => {
             'p',
         ]);
 
-        expect(program.reached.opts.qliksensetag).toBe('-i');
+        expect(program.reached.opts.qliksensetag).toEqual(['-i']);
         expect(program.reached.opts.interactive).toBeUndefined();
+    });
+
+    test('but after a tag it is the flag, and not a second tag', async () => {
+        const { reached, error } = await run([...QSEOW, '--qliksensetag', 'Sales', '-i']);
+
+        expect(error).toBeUndefined();
+        expect(reached.opts.qliksensetag).toEqual(['Sales']);
+        expect(reached.opts.interactive).toBe(true);
     });
 });
 

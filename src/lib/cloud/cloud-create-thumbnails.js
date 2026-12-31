@@ -31,7 +31,7 @@ import { checkLoginCredentials, CLOUD_LOGON_CREDENTIALS } from '../browser/login
  * @param {string} options.loglevel - Log level for the operation.
  * @param {string} options.logonuserid - User ID for Qlik Sense Cloud tenant.
  * @param {string} options.logonpwd - Password for Qlik Sense Cloud tenant.
- * @param {string} options.collectionid - ID of collection in Qlik Sense Cloud tenant.
+ * @param {string[]} options.collectionid - IDs of collections in Qlik Sense Cloud tenant.
  * @param {string[]} options.appid - IDs of apps in Qlik Sense Cloud tenant. Added to whatever
  *     `collectionid` matches rather than replacing it.
  * @param {string} options.imagedir - Directory where images will be stored.

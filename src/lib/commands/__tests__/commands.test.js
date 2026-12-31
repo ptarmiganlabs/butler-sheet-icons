@@ -119,6 +119,7 @@ let browserCheck;
 let parsePositiveInteger;
 let collectPositiveIntegers;
 let collectAppIds;
+let collectNames;
 let buildQseowCommand;
 let handleQseowCreateSheetThumbnails;
 let handleCloudCreateSheetThumbnails;
@@ -165,7 +166,7 @@ beforeAll(async () => {
     ({ browserUninstall, browserUninstallAll } =
         await import('../../browser/browser-uninstall.js'));
     ({ browserListAvailable } = await import('../../browser/browser-list-available.js'));
-    ({ parsePositiveInteger, collectPositiveIntegers, collectAppIds } =
+    ({ parsePositiveInteger, collectPositiveIntegers, collectAppIds, collectNames } =
         await import('../helpers.js'));
     ({ buildQseowCommand, handleQseowCreateSheetThumbnails } = await import('../qseow/index.js'));
     ({ handleQseowRemoveSheetIcons } = await import('../qseow/remove-sheet-icons.js'));
@@ -928,6 +929,101 @@ describe('--appid accepts several apps (issue #895)', () => {
             process.env[envVar] = 'from-env';
             const opts = parseOptionInIsolation(subcommand(), '--appid', ['from-cli']);
             expect(opts.appid).toEqual(['from-cli']);
+        });
+    });
+});
+
+describe('collectNames', () => {
+    test('accumulates names as they were given, commas and all', () => {
+        expect(collectNames('Nightly thumbnails')).toEqual(['Nightly thumbnails']);
+        expect(collectNames('a,b', ['c'])).toEqual(['c', 'a,b']);
+    });
+
+    test('drops a blank value', () => {
+        expect(collectNames('')).toEqual([]);
+        expect(collectNames('  ', ['a'])).toEqual(['a']);
+    });
+});
+
+describe('--qliksensetag and --collectionid accept several values (issue #1093)', () => {
+    const QSEOW = ['qseow', () => buildQseowCommand(), '--qliksensetag', 'qliksensetag'];
+    const CLOUD = ['qscloud', () => buildQscloudCommand(), '--collectionid', 'collectionid'];
+
+    const cases = [
+        [...QSEOW, 'create-sheet-thumbnails', 'BSI_QSEOW_CST_QLIKSENSE_TAG'],
+        [...QSEOW, 'remove-sheet-icons', 'BSI_QSEOW_RSI_QLIKSENSE_TAG'],
+        [...CLOUD, 'create-sheet-thumbnails', 'BSI_QSCLOUD_CST_COLLECTION_ID'],
+        [...CLOUD, 'remove-sheet-icons', 'BSI_QSCLOUD_RSI_COLLECTIONID'],
+    ];
+
+    describe.each(cases)('%s', (_platform, build, flag, key, leaf, envVar) => {
+        // What a comma means for a tag is only known once the server has been asked, so a tag
+        // keeps it. An id never has one.
+        const splits = key === 'collectionid';
+
+        /**
+         * Parses a command line that holds nothing but this option.
+         *
+         * @param {string[]} [argv] - The words, the flag included.
+         *
+         * @returns {unknown} The option's value.
+         */
+        const parse = (argv = []) => {
+            const command = build().commands.find((cmd) => cmd.name() === leaf);
+            const parent = new Command();
+            parent.exitOverride();
+            parent.addOption(command.options.find((opt) => opt.long === flag));
+            parent.parse(['node', 'test', ...argv]);
+
+            return parent.opts()[key];
+        };
+
+        beforeEach(() => {
+            delete process.env[envVar];
+        });
+
+        afterEach(() => {
+            delete process.env[envVar];
+        });
+
+        test(`${leaf}: reads ${envVar}`, () => {
+            process.env[envVar] = 'x';
+            expect(parse()).toEqual(['x']);
+        });
+
+        test(`${leaf}: nothing supplied is still an empty string`, () => {
+            expect(parse()).toBe('');
+        });
+
+        test(`${leaf}: one value, one with a space, and several`, () => {
+            expect(parse([flag, 'a'])).toEqual(['a']);
+            expect(parse([flag, 'Nightly thumbnails'])).toEqual(['Nightly thumbnails']);
+            expect(parse([flag, 'a', 'b', 'c'])).toEqual(['a', 'b', 'c']);
+        });
+
+        test(`${leaf}: given twice, both count`, () => {
+            expect(parse([flag, 'a', flag, 'b'])).toEqual(['a', 'b']);
+        });
+
+        test(`${leaf}: a value with a comma, from both places`, () => {
+            const expected = splits ? ['a', 'b'] : ['a,b'];
+            expect(parse([flag, 'a,b'])).toEqual(expected);
+            process.env[envVar] = 'a,b';
+            expect(parse()).toEqual(expected);
+        });
+
+        test(`${leaf}: blank values are nothing at all`, () => {
+            expect(parse([flag, ''])).toEqual([]);
+            expect(parse([flag, '', 'a'])).toEqual(['a']);
+            process.env[envVar] = '';
+            expect(parse()).toEqual([]);
+            process.env[envVar] = '  ';
+            expect(parse()).toEqual([]);
+        });
+
+        test(`${leaf}: the command line wins over the environment`, () => {
+            process.env[envVar] = 'from-env';
+            expect(parse([flag, 'from-cli'])).toEqual(['from-cli']);
         });
     });
 });

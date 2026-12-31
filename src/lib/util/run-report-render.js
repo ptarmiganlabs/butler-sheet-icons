@@ -112,6 +112,27 @@ export const isOptionEnabled = (value) => value === true || value === 'true';
 export const isRemovalReport = (report) => (report.command ?? '').includes('remove-sheet-icons');
 
 /**
+ * The option an app selection was made by and its values, e.g. `--qliksensetag "Sales"`.
+ *
+ * Several values are each followed by how many apps they selected, zero included, for the reason
+ * given at {@link describeRule}: the number is what shows a wrong one. A single value has its
+ * number in front of the text already.
+ *
+ * @param {object} selector - From `buildAppSelector`.
+ *
+ * @returns {string} The text.
+ */
+const describeAppSelector = (selector) => {
+    const { option, value, values } = selector;
+    const list =
+        values?.length > 1
+            ? values.map((entry) => `"${entry.value}" (${entry.apps})`).join(', ')
+            : `"${value}"`;
+
+    return `--${option} ${list}`;
+};
+
+/**
  * The provenance parts of the app-selection line, shared wording with the
  * pre-#1073 dry-run report: named count, selector count, overlap.
  *
@@ -127,7 +148,7 @@ export const selectionParts = (selection) => {
 
     if (selection.selector) {
         parts.push(
-            `${selection.fromSelector} matched by --${selection.selector.option} "${selection.selector.value}"`
+            `${selection.fromSelector} matched by ${describeAppSelector(selection.selector)}`
         );
     }
 
@@ -536,29 +557,54 @@ export const appUnmatchedLine = (selectors) =>
     `  no sheet matches ${describeSheetSelectors(selectors).join(' or ')}`;
 
 /**
- * What to say about sheet numbers and titles that matched no sheet in the whole run
- * (issue #1280): one sentence per option.
+ * What to say about tags or collections that selected no app, in a run that has apps from
+ * elsewhere (issue #1093). A run with no apps at all stops with an error that says so.
  *
- * One wording for the plain verdict, the board verdict and the dry-run report. It names how many
- * apps were checked, because the statement goes no further than that: an app that could not be
- * opened may have the sheet.
+ * @param {object} report - The report.
+ *
+ * @returns {string[]} One sentence, without a full stop, or none.
+ */
+const unmatchedAppSelectorLines = (report) => {
+    const { selection } = report;
+    const empty = (selection?.selector?.values ?? []).filter(({ apps }) => apps === 0);
+
+    if (empty.length === 0 || selection.total === 0) {
+        return [];
+    }
+
+    const values = empty.map(({ value }) => `"${value}"`).join(', ');
+
+    return [`--${selection.selector.option} ${values} matched no app`];
+};
+
+/**
+ * What to say about the values that matched nothing in the whole run: tags and collections that
+ * selected no app, then sheet numbers and titles that matched no sheet (issue #1280). One sentence
+ * per option.
+ *
+ * One wording for the plain verdict, the board verdict and the dry-run report. For sheets it names
+ * how many apps were checked, because the statement goes no further than that: an app that could
+ * not be opened may have the sheet.
  *
  * @param {object} report - The report.
  *
  * @returns {string[]} The sentences, without a full stop. Empty when everything matched.
  */
-export const unmatchedSheetLines = (report) => {
+export const unmatchedLines = (report) => {
     const { appsChecked, selectors } = unmatchedInEveryApp(report.apps);
     const where =
         appsChecked === 1 ? 'the 1 app checked' : `any of the ${appsChecked} apps checked`;
 
-    return describeSheetSelectors(selectors ?? []).map(
-        (text) => `${text} matched no sheet in ${where}`
-    );
+    return [
+        ...unmatchedAppSelectorLines(report),
+        ...describeSheetSelectors(selectors ?? []).map(
+            (text) => `${text} matched no sheet in ${where}`
+        ),
+    ];
 };
 
 /**
- * The plain verdict's rows for {@link unmatchedSheetLines}.
+ * The plain verdict's rows for {@link unmatchedLines}.
  *
  * Exported so that the emitter can tell them from the rest of the block: they are logged as
  * warnings, everything else at `info`.
@@ -568,7 +614,7 @@ export const unmatchedSheetLines = (report) => {
  * @returns {string[]} The rows, possibly none.
  */
 export const renderUnmatchedRows = (report) =>
-    unmatchedSheetLines(report).map((line) => row('NO MATCH', line));
+    unmatchedLines(report).map((line) => row('NO MATCH', line));
 
 /**
  * Whose data access the thumbnails are made with: the user in the browser.
@@ -1111,7 +1157,10 @@ export const renderRunVerdictLines = (report) => {
     // must still summarise in remove vocabulary.
     if (isRemovalReport(report)) {
         const noIconNote = noIcon > 0 ? `, ${noIcon} had no icon` : '';
-        lines.push(row('sheets', `${seen} seen, ${cleared} icon(s) cleared${noIconNote}`));
+        lines.push(
+            row('sheets', `${seen} seen, ${cleared} icon(s) cleared${noIconNote}`),
+            ...renderUnmatchedRows(report)
+        );
 
         if (facts.mediaFilesDeleted !== null) {
             lines.push(

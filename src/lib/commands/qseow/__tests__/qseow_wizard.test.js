@@ -24,6 +24,21 @@ jest.unstable_mockModule('../../../qseow/qseow-create-thumbnails.js', () => ({
     qseowCreateThumbnails,
 }));
 
+// The real check of which tags exist, against a repository that has these.
+let existingTags;
+jest.unstable_mockModule('../../../qseow/qseow-qrs.js', () => ({
+    setupQseowQrsConnection: jest.fn(() => ({})),
+}));
+jest.unstable_mockModule('../../../qseow/qrs-client.js', () => ({
+    QrsClient: jest.fn(() => ({
+        Get: async (url) => {
+            const [, name] = /\(name eq '(.*)'\)$/.exec(decodeURIComponent(url));
+
+            return { statusCode: 200, body: { value: existingTags.includes(name) ? 1 : 0 } };
+        },
+    })),
+}));
+
 const { runInteractive } = await import('../../../interactive/index.js');
 const { scriptedRuntime } = await import('../../../interactive/test-helpers/scripted-runtime.js');
 const { labelForApp } = await import('../create-sheet-thumbnails.interactive.js');
@@ -65,10 +80,16 @@ beforeEach(() => {
     qseowVerifyCertificatesExist.mockResolvedValue(true);
     qseowVerifyContentLibraryExists.mockResolvedValue(true);
     listAllApps.mockResolvedValue([
-        { id: 'app-a', name: 'Finance' },
-        { id: 'app-b', name: 'Sales' },
+        { id: 'app-a', name: 'Finance', tags: ['Monthly'] },
+        { id: 'app-b', name: 'Sales', tags: [] },
+        { id: 'app-c', name: 'Tagged', tags: ['BSI', 'Monthly'] },
     ]);
-    listAppsByTag.mockResolvedValue([{ id: 'app-c', name: 'Tagged' }]);
+    existingTags = ['BSI', 'Monthly', 'Unused'];
+    listAppsByTag.mockImplementation(async ({ qliksensetag }) =>
+        (await listAllApps())
+            .filter((app) => app.tags.includes(qliksensetag))
+            .map(({ id, name }) => ({ id, name }))
+    );
 });
 
 describe('the certificate probe', () => {
@@ -457,7 +478,7 @@ describe('choosing which apps to update', () => {
 
         expect(listAllApps).toHaveBeenCalledTimes(1);
         const question = runtime.asked.find((a) => a.key === 'appid');
-        expect(question.choices.map((c) => c.value)).toEqual(['app-a', 'app-b']);
+        expect(question.choices.map((c) => c.value)).toEqual(['app-a', 'app-b', 'app-c']);
     });
 
     test('labels every app with its id, marked as an id', async () => {
@@ -474,37 +495,137 @@ describe('choosing which apps to update', () => {
         // unticking an app in a list of tagged apps never removed it from the
         // run. Saying how many the tag matched is the honest version of that.
         const runtime = scriptedRuntime(
-            baseAnswers({ _appSource: 'grouped', qliksensetag: 'BSI' })
+            baseAnswers({ _appSource: 'grouped', qliksensetag: ['BSI'] })
         );
 
         await runInteractive({ path: PATH, runtime });
 
         expect(listAppsByTag).toHaveBeenCalledTimes(1);
-        expect(listAllApps).not.toHaveBeenCalled();
         expect(runtime.asked.map((a) => a.key)).not.toContain('appid');
         expect(runtime.output()).toContain("1 app(s) carry the tag 'BSI' and will be updated.");
     });
 
-    test('re-asks a tag that matches no apps, rather than running over nothing', async () => {
-        listAppsByTag
-            .mockResolvedValueOnce([])
-            .mockResolvedValue([{ id: 'app-c', name: 'Tagged' }]);
-
+    test('lists the tags that apps carry, each with how many apps carry it', async () => {
         const runtime = scriptedRuntime(
-            baseAnswers({ _appSource: 'grouped', qliksensetag: ['nosuchtag', 'BSI'] })
+            baseAnswers({ _appSource: 'grouped', qliksensetag: ['BSI'] })
         );
 
         await runInteractive({ path: PATH, runtime });
 
-        expect(runtime.asked.filter((a) => a.key === 'qliksensetag')).toHaveLength(2);
-        expect(runtime.output()).toContain("No apps on the server carry the tag 'nosuchtag'.");
+        // `Unused` is on no app, so it cannot select one.
+        const question = runtime.asked.find((a) => a.key === 'qliksensetag');
+        expect(question.type).toBe('checkbox');
+        expect(question.choices).toEqual([
+            { name: 'BSI  (1 app)', value: 'BSI', checked: false },
+            { name: 'Monthly  (2 apps)', value: 'Monthly', checked: false },
+        ]);
+    });
+
+    test('several tags: says what each one selects, and how many apps that is in all', async () => {
+        const runtime = scriptedRuntime(
+            baseAnswers({
+                _appSource: 'grouped',
+                qliksensetag: ['BSI', 'Monthly'],
+                _review: 'run',
+            })
+        );
+
+        await runInteractive({ path: PATH, runtime });
+
+        const output = runtime.output();
+        expect(output).toContain("1 app(s) carry the tag 'BSI' and will be updated.");
+        expect(output).toContain("2 app(s) carry the tag 'Monthly' and will be updated.");
+        expect(output).toContain('2 app(s) in all, each updated once.');
+        expect(qseowCreateThumbnails.mock.calls[0][0].qliksensetag).toEqual(['BSI', 'Monthly']);
+    });
+
+    describe('when the tags cannot be listed', () => {
+        /**
+         * Runs the wizard with the tag typed instead of picked.
+         *
+         * @param {string|string[]} typed - The text, or one text for each time it is asked.
+         *
+         * @returns {Promise<object>} The runtime.
+         */
+        const typeTags = async (typed) => {
+            const listed = await listAllApps();
+            listAllApps.mockRejectedValue(new Error('403 Forbidden'));
+            listAppsByTag.mockImplementation(async ({ qliksensetag }) =>
+                listed.filter((app) => app.tags.includes(qliksensetag))
+            );
+            const runtime = scriptedRuntime(
+                baseAnswers({ _appSource: 'grouped', qliksensetag: typed, _review: 'run' })
+            );
+            await runInteractive({ path: PATH, runtime });
+
+            return runtime;
+        };
+
+        /**
+         * The tags the run was started with.
+         *
+         * @returns {string[]} The value of the option.
+         */
+        const tagsOfTheRun = () => qseowCreateThumbnails.mock.calls[0][0].qliksensetag;
+
+        test('a list is typed with commas, and the run reads it the same way', async () => {
+            const runtime = await typeTags('BSI, Monthly');
+
+            expect(runtime.output()).toContain("1 app(s) carry the tag 'BSI'");
+            expect(runtime.output()).toContain("2 app(s) carry the tag 'Monthly'");
+            expect(tagsOfTheRun()).toEqual(['BSI, Monthly']);
+        });
+
+        test('a tag with a space in it is one tag', async () => {
+            existingTags.push('Nightly thumbnails');
+            listAllApps.mockResolvedValue([
+                { id: 'app-a', name: 'Finance', tags: ['Nightly thumbnails'] },
+            ]);
+
+            await typeTags('Nightly thumbnails');
+
+            expect(tagsOfTheRun()).toEqual(['Nightly thumbnails']);
+        });
+
+        test('a tag that does not exist is asked about again', async () => {
+            const runtime = await typeTags(['nosuchtag', 'BSI']);
+
+            expect(runtime.output()).toContain("There is no tag 'nosuchtag' on the server.");
+            expect(tagsOfTheRun()).toEqual(['BSI']);
+        });
+
+        test('a tag that no app carries is asked about again', async () => {
+            const runtime = await typeTags(['Unused', 'BSI']);
+
+            expect(runtime.output()).toContain("No apps on the server carry the tag 'Unused'.");
+            expect(tagsOfTheRun()).toEqual(['BSI']);
+        });
+    });
+
+    test('a tag with a space, and one with a comma, reach the run unchanged', async () => {
+        // The answers become a command line that Commander reads again, so a name that was cut
+        // up on the way would be two tags.
+        const names = ['Nightly thumbnails', 'Sales, north'];
+        existingTags = names;
+        listAllApps.mockResolvedValue([{ id: 'app-a', name: 'Finance', tags: names }]);
+
+        for (const picked of [[names[0]], [names[1]], names]) {
+            qseowCreateThumbnails.mockClear();
+            const runtime = scriptedRuntime(
+                baseAnswers({ _appSource: 'grouped', qliksensetag: picked, _review: 'run' })
+            );
+
+            await runInteractive({ path: PATH, runtime });
+
+            expect(qseowCreateThumbnails.mock.calls[0][0].qliksensetag).toEqual(picked);
+        }
     });
 
     test('still asks for app ids on the tag route when some were supplied', async () => {
         // Otherwise the banner promises --appid is asked about again and then
         // this route quietly skips it.
         const runtime = scriptedRuntime(
-            baseAnswers({ _appSource: 'grouped', qliksensetag: 'BSI', appid: ['app-a'] })
+            baseAnswers({ _appSource: 'grouped', qliksensetag: ['BSI'], appid: ['app-a'] })
         );
 
         await runInteractive({
@@ -689,18 +810,18 @@ describe('a selection that would process nothing', () => {
         // The run is the union of the two, so naming no apps is fine as long as
         // the tag names some.
         const runtime = scriptedRuntime(
-            baseAnswers({ qliksensetag: 'BSI', appid: [], _review: 'run' })
+            baseAnswers({ qliksensetag: ['BSI'], appid: [], _review: 'run' })
         );
 
         await runInteractive({
             path: PATH,
-            presetOptions: { qliksensetag: 'BSI' },
+            presetOptions: { qliksensetag: ['BSI'] },
             runtime,
         });
 
         expect(runtime.asked.filter((a) => a.key === 'appid')).toHaveLength(1);
         expect(qseowCreateThumbnails).toHaveBeenCalledWith(
-            expect.objectContaining({ qliksensetag: 'BSI' })
+            expect.objectContaining({ qliksensetag: ['BSI'] })
         );
     });
 });
@@ -737,6 +858,7 @@ describe('an app id supplied before the wizard starts', () => {
         expect(question.choices).toEqual([
             expect.objectContaining({ value: 'app-b', checked: true }),
             expect.objectContaining({ value: 'app-a', checked: false }),
+            expect.objectContaining({ value: 'app-c', checked: false }),
         ]);
     });
 
@@ -814,23 +936,71 @@ describe('a tag supplied before the wizard starts', () => {
         logonuserdir: 'ACME',
         logonuserid: 'goran',
         logonpwd: 'a-password',
-        qliksensetag: 'BSI',
+        qliksensetag: ['BSI'],
         contentlibrary: 'Butler sheet thumbnails',
     };
 
     test('is asked about on the all-apps route too, opening on the supplied tag', async () => {
-        const runtime = scriptedRuntime(baseAnswers({ qliksensetag: 'BSI' }));
+        const runtime = scriptedRuntime(baseAnswers({ qliksensetag: ['BSI'] }));
 
         await runInteractive({ path: PATH, presetOptions: supplied, runtime });
 
         const question = runtime.asked.find((a) => a.key === 'qliksensetag');
         expect(question).toBeDefined();
-        expect(question.default).toBe('BSI');
+        expect(question.choices).toEqual([
+            { name: 'BSI  (1 app)', value: 'BSI', checked: true },
+            { name: 'Monthly  (2 apps)', value: 'Monthly', checked: false },
+        ]);
+    });
+
+    test.each([
+        ['a list in one value ticks each of them', ['BSI,Monthly'], ['BSI', 'Monthly'], ''],
+        [
+            'one that does not exist is said, not dropped',
+            ['BSI', 'nosuchtag'],
+            ['BSI'],
+            'nosuchtag - supplied, but there is no such tag on the server',
+        ],
+        [
+            'one that no app carries is said, not dropped',
+            ['Unused', 'BSI'],
+            ['BSI'],
+            'Unused - supplied, but no app carries the tag',
+        ],
+    ])('%s', async (_case, qliksensetag, ticked, said) => {
+        const runtime = scriptedRuntime(baseAnswers({ qliksensetag: ticked }));
+
+        await runInteractive({
+            path: PATH,
+            presetOptions: { ...supplied, qliksensetag },
+            runtime,
+        });
+
+        const { choices } = runtime.asked.find((a) => a.key === 'qliksensetag');
+        expect(choices.filter((c) => c.checked).map((c) => c.value)).toEqual(ticked);
+        expect(runtime.output()).toContain(said);
+    });
+
+    test('a supplied tag with a comma in its name ticks that one tag', async () => {
+        existingTags.push('BSI,Monthly');
+        listAllApps.mockResolvedValue([
+            { id: 'app-a', name: 'Finance', tags: ['BSI,Monthly', 'BSI', 'Monthly'] },
+        ]);
+        const runtime = scriptedRuntime(baseAnswers({ qliksensetag: ['BSI,Monthly'] }));
+
+        await runInteractive({
+            path: PATH,
+            presetOptions: { ...supplied, qliksensetag: ['BSI,Monthly'] },
+            runtime,
+        });
+
+        const { choices } = runtime.asked.find((a) => a.key === 'qliksensetag');
+        expect(choices.filter((c) => c.checked).map((c) => c.value)).toEqual(['BSI,Monthly']);
     });
 
     test('is asked about on the typed route too', async () => {
         const runtime = scriptedRuntime(
-            baseAnswers({ _appSource: 'typed', appid: 'app-z', qliksensetag: 'BSI' })
+            baseAnswers({ _appSource: 'typed', appid: 'app-z', qliksensetag: ['BSI'] })
         );
 
         await runInteractive({ path: PATH, presetOptions: supplied, runtime });
@@ -840,16 +1010,14 @@ describe('a tag supplied before the wizard starts', () => {
 
     test('clearing it stops the tagged apps being added to the run', async () => {
         const runtime = scriptedRuntime(
-            baseAnswers({ qliksensetag: '', appid: ['app-a'], _review: 'run' })
+            baseAnswers({ qliksensetag: [], appid: ['app-a'], _review: 'run' })
         );
 
         await runInteractive({ path: PATH, presetOptions: supplied, runtime });
 
-        // An empty tag matches the option's own default, so it is never emitted
-        // to the command line and the bag carries exactly what the plain CLI
-        // produces when no tag is given. qseowCreateThumbnails gates on
-        // `qliksensetag && length > 0`, so no tag lookup happens: the run covers
-        // the picked app and nothing else.
+        // No tag is nothing to put on the command line, so the bag carries
+        // exactly what the plain CLI produces when no tag is given: the run
+        // covers the picked app and nothing else.
         const bag = qseowCreateThumbnails.mock.calls[0][0];
         expect(bag.appid).toEqual(['app-a']);
         expect(bag.qliksensetag).toBe('');
@@ -857,13 +1025,13 @@ describe('a tag supplied before the wizard starts', () => {
 
     test('keeping it still adds the tagged apps, as the CLI does', async () => {
         const runtime = scriptedRuntime(
-            baseAnswers({ qliksensetag: 'BSI', appid: ['app-a'], _review: 'run' })
+            baseAnswers({ qliksensetag: ['BSI'], appid: ['app-a'], _review: 'run' })
         );
 
         await runInteractive({ path: PATH, presetOptions: supplied, runtime });
 
         expect(qseowCreateThumbnails).toHaveBeenCalledWith(
-            expect.objectContaining({ appid: ['app-a'], qliksensetag: 'BSI' })
+            expect.objectContaining({ appid: ['app-a'], qliksensetag: ['BSI'] })
         );
     });
 

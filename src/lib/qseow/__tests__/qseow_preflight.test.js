@@ -30,6 +30,7 @@ const {
     namedSheetTags,
     runQseowSheetTagPreflight,
     appSelectionTags,
+    resolveAppTags,
     verifyQseowAppTagsExist,
     runQseowAppTagPreflight,
 } = await import('../qseow-preflight.js');
@@ -461,12 +462,11 @@ describe('appSelectionTags', () => {
         expect(appSelectionTags({ qliksensetag: '' })).toEqual([]);
         expect(appSelectionTags({ qliksensetag: '   ' })).toEqual([]);
         expect(appSelectionTags({ qliksensetag: [] })).toEqual([]);
+        expect(appSelectionTags({ qliksensetag: [''] })).toEqual([]);
     });
 
-    test('checks every value of a list as the app lookup queries it, once a tag is named', () => {
-        // Commander gives this option as one string; a list comes only from a programmatic
-        // caller, and listAppsByTag queries each of its values, a blank one included.
-        expect(appSelectionTags({ qliksensetag: [' ', 'BSI'] })).toEqual([' ', 'BSI']);
+    test('leaves the blank values of a list out', () => {
+        expect(appSelectionTags({ qliksensetag: [' ', 'BSI', ''] })).toEqual(['BSI']);
     });
 
     test('keeps a tag as given, spaces inside and around it included', () => {
@@ -601,7 +601,101 @@ describe('verifyQseowAppTagsExist', () => {
     });
 });
 
+// A tag may have a comma in its name, so whether `a,b` is one tag or two takes the repository.
+describe('a value with a comma in it (issue #1093)', () => {
+    test.each([
+        ['the name of a tag is that one tag', ['a,b', 'a', 'b'], ['a,b'], ['a,b']],
+        ['no tag has that name, so it is a list', ['a', 'b'], ['a,b'], ['a', 'b']],
+        ['spaces around the entries do not matter', ['a', 'b c'], [' a , b c '], ['a', 'b c']],
+        ['empty entries are left out', ['a', 'b'], [',a,,b,'], ['a', 'b']],
+        ['the two ways can be mixed', ['a,b', 'c', 'd'], ['a,b', 'c,d'], ['a,b', 'c', 'd']],
+        ['a tag named twice is used once', ['a', 'b'], ['a', 'a,b'], ['a', 'b']],
+    ])('%s', async (_case, existing, qliksensetag, tags) => {
+        const qrsClient = fakeQrs(existing);
+
+        await expect(resolveAppTags({ qliksensetag }, { qrsClient })).resolves.toEqual({
+            tags,
+            missing: [],
+        });
+        // What the run selects its apps by is the same.
+        await expect(
+            runQseowAppTagPreflight({ qliksensetag }, null, { qrsClient })
+        ).resolves.toEqual(tags);
+    });
+
+    test('nothing but commas is a tag that does not exist', async () => {
+        await expect(
+            resolveAppTags({ qliksensetag: [','] }, { qrsClient: fakeQrs(['a']) })
+        ).resolves.toEqual({ tags: [], missing: [','] });
+    });
+
+    test('asks about each tag once', async () => {
+        const qrs = fakeQrs(['a', 'b']);
+
+        await resolveAppTags({ qliksensetag: ['a,b', 'b'] }, { qrsClient: qrs });
+
+        expect(urlsAsked(qrs)).toHaveLength(3);
+    });
+
+    test('refuses the run by the missing entry, and says how the value was read', async () => {
+        const err = await rejectionOf(
+            verifyQseowAppTagsExist({ qliksensetag: ['a,x'] }, { qrsClient: fakeQrs(['a']) })
+        );
+
+        expect(err.message).toBe(
+            'App tag not found in the Qlik Sense repository: --qliksensetag "x"'
+        );
+        expect(logged('error')).toContain(
+            '--qliksensetag "a,x" was read as a list of 2 tag(s), because no tag has that whole name.'
+        );
+    });
+
+    test('says nothing about lists when the missing tag was not in one', async () => {
+        await rejectionOf(
+            verifyQseowAppTagsExist(
+                { qliksensetag: ['a,b', 'x'] },
+                { qrsClient: fakeQrs(['a', 'b']) }
+            )
+        );
+
+        expect(logged('error')).not.toContain('was read as a list');
+    });
+
+    test('is never a list for a sheet tag, which fails closed', async () => {
+        const err = await rejectionOf(
+            verifyQseowSheetTagsExist({ blurSheetTag: ['a,b'] }, { qrsClient: fakeQrs(['a', 'b']) })
+        );
+
+        expect(err.message).toBe(
+            'Sheet tag not found in the Qlik Sense repository: --blur-sheet-tag "a,b"'
+        );
+    });
+
+    test('asks QRS nothing when no tag was named', async () => {
+        const qrs = fakeQrs(['a']);
+
+        await expect(resolveAppTags({ qliksensetag: '' }, { qrsClient: qrs })).resolves.toEqual({
+            tags: [],
+            missing: [],
+        });
+        expect(qrs.Get).not.toHaveBeenCalled();
+    });
+});
+
 describe('runQseowAppTagPreflight', () => {
+    test('shows the tags of a list one by one', async () => {
+        const live = fakeLive();
+
+        await runQseowAppTagPreflight({ qliksensetag: ['Sales,Finance'] }, live, {
+            qrsClient: fakeQrs(['Sales', 'Finance']),
+        });
+
+        expect(live.calls).toEqual([
+            'begin app tag',
+            'done app tag: --qliksensetag "Sales", "Finance"',
+        ]);
+    });
+
     test('shows no row and asks QRS nothing when no tag is named', async () => {
         const qrs = fakeQrs(['Monthly']);
         const live = fakeLive();

@@ -239,7 +239,7 @@ command qscloud create-sheet-thumbnails
   option --capture-overview-after <true|false>
     env BSI_QSCLOUD_CST_CAPTURE_OVERVIEW_AFTER
     default true
-  option --collectionid <id>
+  option --collectionid <id...>
     env BSI_QSCLOUD_CST_COLLECTION_ID
     default ""
   option --dry-run
@@ -341,7 +341,7 @@ command qscloud remove-sheet-icons
     mandatory
   option --appid <id...>
     env BSI_QSCLOUD_RSI_APPID
-  option --collectionid <id>
+  option --collectionid <id...>
     env BSI_QSCLOUD_RSI_COLLECTIONID
     default ""
   option --dry-run
@@ -511,7 +511,7 @@ command qseow create-sheet-thumbnails
     env BSI_QSEOW_CST_PREFIX
     default ""
     mandatory
-  option --qliksensetag <value>
+  option --qliksensetag <value...>
     env BSI_QSEOW_CST_QLIKSENSE_TAG
     default ""
   option --qpsport <port>
@@ -607,7 +607,7 @@ command qseow remove-sheet-icons
     env BSI_QSEOW_RSI_PREFIX
     default ""
     mandatory
-  option --qliksensetag <value>
+  option --qliksensetag <value...>
     env BSI_QSEOW_RSI_QLIKSENSE_TAG
     default ""
   option --qrsport <port>

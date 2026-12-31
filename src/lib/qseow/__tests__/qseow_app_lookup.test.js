@@ -27,7 +27,7 @@ jest.unstable_mockModule('../qrs-client.js', () => ({
     QrsClient: jest.fn().mockImplementation(() => ({ Get })),
 }));
 
-const { listAppsByTag } = await import('../qseow-app-lookup.js');
+const { listAppsByTag, listAllApps } = await import('../qseow-app-lookup.js');
 
 const OPTIONS = {
     host: 'sense.example.com',
@@ -122,6 +122,29 @@ describe('listAppsByTag', () => {
         Get.mockResolvedValue({ statusCode: 200, body: { error: 'proxy failure' } });
 
         await expect(listAppsByTag(OPTIONS)).rejects.toThrow(/unusable response/);
+    });
+});
+
+describe('listAllApps', () => {
+    test('returns the names of the tags on each app, for the tag picker', async () => {
+        withApps([
+            {
+                id: 'app-a',
+                name: 'Finance',
+                tags: [
+                    { id: 't1', name: 'Monthly' },
+                    { id: 't2', name: 'Nightly thumbnails' },
+                ],
+            },
+            { id: 'app-b', name: 'Sales', tags: [] },
+            { id: 'app-c' },
+        ]);
+
+        await expect(listAllApps(OPTIONS)).resolves.toEqual([
+            { id: 'app-a', name: 'Finance', tags: ['Monthly', 'Nightly thumbnails'] },
+            { id: 'app-b', name: 'Sales', tags: [] },
+            { id: 'app-c', name: 'app-c', tags: [] },
+        ]);
     });
 });
 

@@ -4,7 +4,7 @@ import { addRunOutputFormatOption } from '../run-output-format-option.js';
 import { logger, setLoggingLevel } from '../../../globals.js';
 import { qseowRemoveSheetIcons } from '../../qseow/qseow-remove-sheet-icons.js';
 import { runCommand } from '../run-command.js';
-import { collectAppIds, buildStopOnStdinOption } from '../helpers.js';
+import { collectAppIds, collectNames, buildStopOnStdinOption } from '../helpers.js';
 import { applyStopOnStdin } from '../../util/stdin-stop.js';
 import { buildQseowConnectionOptions } from '../qseow-connection-options.js';
 import { toAppIdList } from '../../util/app-ids.js';
@@ -86,9 +86,10 @@ const buildQseowRemoveSheetIconsCommand = () => {
         )
         .addOption(
             new Option(
-                '--qliksensetag <value>',
-                'Used to control which Sense apps should have their sheet icons removed. All apps with this tag will be updated. The run stops before its first app if a tag does not exist in the Qlik Sense repository.'
+                '--qliksensetag <value...>',
+                'Used to control which Sense apps should have their sheet icons removed. All apps with at least one of these tags will be updated, each one once. Several tags can be given, separated by spaces or commas. Put quotes around a tag that has spaces in its name. The run stops before its first app if a tag does not exist in the Qlik Sense repository.'
             )
+                .argParser(collectNames)
                 .default('')
                 .env('BSI_QSEOW_RSI_QLIKSENSE_TAG')
         )

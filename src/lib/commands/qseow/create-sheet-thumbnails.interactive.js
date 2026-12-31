@@ -1,6 +1,7 @@
 import { qseowVerifyCertificatesExist } from '../../qseow/qseow-certificates.js';
 import { qseowVerifyContentLibraryExists } from '../../qseow/qseow-contentlibrary.js';
 import { listAppsByTag, listAllApps } from '../../qseow/qseow-app-lookup.js';
+import { resolveAppTags } from '../../qseow/qseow-preflight.js';
 import { qseowCreateThumbnails } from '../../qseow/qseow-create-thumbnails.js';
 import {
     QSEOW_LOGIN_METHODS,
@@ -20,6 +21,7 @@ import {
     appSourceQuestion,
     appPickerQuestion,
     typedAppQuestion,
+    groupingRows,
     resolvesToApps,
     markPerRun,
     APP_SOURCE,
@@ -37,6 +39,16 @@ const FILTERING = '_filtering';
 
 /** Key of the synthetic question gating the long tail of options. */
 const ADVANCED = '_advanced';
+
+/**
+ * Label one app tag for a picker, with how many apps carry it.
+ *
+ * @param {string} name - The tag's name.
+ * @param {number} count - How many apps carry it.
+ *
+ * @returns {string} The label to show.
+ */
+const labelForTag = (name, count) => `${name}  (${count} app${count === 1 ? '' : 's'})`;
 
 /** What the tag route is called wherever it has to be named in a sentence. */
 const GROUPING_LABEL = 'a tag';
@@ -286,15 +298,16 @@ export default {
 
         // A tag is not an alternative to naming apps, it is a second way of
         // naming them: the run covers everything --appid names *and* everything
-        // carrying the tag. So a tag that is already set changes what the run
-        // does no matter which route is taken here, and hiding it behind the
-        // tag route would let it add apps the operator was never shown.
+        // carrying one of the tags. So a tag that is already set changes what
+        // the run does no matter which route is taken here, and hiding it behind
+        // the tag route would let it add apps the operator was never shown.
         const tag = {
             ...openingOn(
                 {
                     ...byKey.qliksensetag,
-                    message: 'Which tag?',
-                    hint: 'Every app carrying it is updated, on top of any apps named below. Leave empty for none.',
+                    type: 'checkbox',
+                    message: 'Which tags?',
+                    hint: 'Every app carrying one of them is updated, on top of any apps named below. Tick none to use no tag.',
                 },
                 answers.qliksensetag
             ),
@@ -306,13 +319,72 @@ export default {
             // operator says "not this time".
             when: (ctx) =>
                 ctx.answers[APP_SOURCE] === APP_SOURCES.GROUPED || isSupplied(answers.qliksensetag),
+            choices: async (ctx) => {
+                // From the apps rather than from the repository's list of tags: that one also has
+                // the tags of sheets, tasks and everything else, and those select no app.
+                const counts = new Map();
+                for (const name of (await listAllApps(ctx.answers)).flatMap((app) => app.tags)) {
+                    counts.set(name, (counts.get(name) ?? 0) + 1);
+                }
+
+                // Read by the run's own rule, so that `BSI_..._TAG=Sales,Finance` ticks two rows,
+                // or one if there is a tag with that name.
+                const { tags, missing } = await resolveAppTags({
+                    ...ctx.answers,
+                    qliksensetag: answers.qliksensetag,
+                });
+
+                return groupingRows({
+                    rows: [...counts]
+                        .sort(([a], [b]) => a.localeCompare(b, 'en'))
+                        .map(([name, count]) => ({ name: labelForTag(name, count), value: name })),
+                    supplied: [...tags, ...missing],
+                    whenNotListed: (value) =>
+                        missing.includes(value)
+                            ? 'supplied, but there is no such tag on the server'
+                            : 'supplied, but no app carries the tag',
+                    write: ctx.write,
+                });
+            },
             probe: resolvesToApps({
                 groupingKey: 'qliksensetag',
-                resolve: (ctx) => listAppsByTag(ctx.answers),
+                resolve: async (ctx, values) => {
+                    const { tags, missing } = await resolveAppTags({
+                        ...ctx.answers,
+                        qliksensetag: values,
+                    });
+
+                    // Only typed text can name one. The run would refuse it, so it is asked about
+                    // again here.
+                    if (missing.length > 0) {
+                        throw new Error(
+                            missing
+                                .map((tag) => `There is no tag '${tag}' on the server.`)
+                                .join(' ')
+                        );
+                    }
+
+                    const matches = [];
+                    for (const tag of tags) {
+                        matches.push({
+                            value: tag,
+                            apps: await listAppsByTag({ ...ctx.answers, qliksensetag: tag }),
+                        });
+                    }
+
+                    return matches;
+                },
                 whenEmpty: (value) => `No apps on the server carry the tag '${value}'.`,
                 whenFound: (count, value) =>
                     `${count} app(s) carry the tag '${value}' and will be updated.`,
             }),
+            // The typed text is kept as one value. Whether it is one tag or a list is for the check
+            // above and for the run to find out, and they ask the server.
+            fallback: {
+                type: 'list',
+                message: 'Tag(s), separated by commas (no list to pick from)',
+                split: (text) => (isSupplied(text) ? [text.trim()] : []),
+            },
         };
 
         const app = appPickerQuestion({

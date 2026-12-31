@@ -12,6 +12,7 @@ import {
     parsePositiveInteger,
     collectPositiveIntegers,
     collectAppIds,
+    collectNames,
     buildBrowserCacheDirOption,
     buildBrowserExecutablePathOption,
     buildBrowserGpuOption,
@@ -180,9 +181,10 @@ const buildQseowCommand = () => {
         )
         .addOption(
             new Option(
-                '--qliksensetag <value>',
-                'Used to control which Sense apps should have their sheets updated with new icons. All apps with this tag will be updated. The run stops before its first app if a tag does not exist in the Qlik Sense repository.'
+                '--qliksensetag <value...>',
+                'Used to control which Sense apps should have their sheets updated with new icons. All apps with at least one of these tags will be updated, each one once. Several tags can be given, separated by spaces or commas. Put quotes around a tag that has spaces in its name. The run stops before its first app if a tag does not exist in the Qlik Sense repository.'
             )
+                .argParser(collectNames)
                 .default('')
                 .env('BSI_QSEOW_CST_QLIKSENSE_TAG')
         )
