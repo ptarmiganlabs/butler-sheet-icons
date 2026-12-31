@@ -19,6 +19,7 @@ import { CloudError } from '../util/errors.js';
  * @param {number} iSheetNum - Sheet number.
  * @param {object} options - Options object.
  * @param {object} logger - Logger instance.
+ * @param {number} pageTimeout - Page operation timeout in milliseconds.
  *
  * @returns {Promise<{ sheetPos: number, fileNameShort: string, fileNameShortBlurred: string }>} Created file information.
  *
@@ -32,7 +33,8 @@ export async function takeSheetScreenshot(
     sheet,
     iSheetNum,
     options,
-    logger
+    logger,
+    pageTimeout
 ) {
     const sheetUrl = `${appUrl}/sheet/${sheet.qInfo.qId}/state/analysis`;
     logger.debug(`Sheet URL: ${sheetUrl}`);
@@ -48,7 +50,9 @@ export async function takeSheetScreenshot(
     };
 
     await keepEvidenceOfFailure(page, evidence, async () => {
-        await Promise.all([page.goto(sheetUrl, { waitUntil: 'networkidle2', timeout: 90000 })]);
+        await Promise.all([
+            page.goto(sheetUrl, { waitUntil: 'networkidle2', timeout: pageTimeout }),
+        ]);
         await sleep(options.pagewait * 1000);
 
         // Which part of the sheet to capture. The map is the single source of truth for the values

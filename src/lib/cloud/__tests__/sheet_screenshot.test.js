@@ -29,6 +29,7 @@ const mockLogger = {
 const APP_URL = 'https://tenant.eu.qlikcloud.com/sense/app/test-app-id';
 const IMG_DIR = './img';
 const APP_ID = 'test-app-id';
+const PAGE_TIMEOUT = 40000;
 const SHEET = { qInfo: { qId: 'engine-sheet-1' } };
 
 const BASE_OPTIONS = { pagewait: 5, includesheetpart: '1', blurFactor: 5 };
@@ -79,7 +80,8 @@ const run = (page, optionOverrides = {}) =>
             ...BASE_OPTIONS,
             ...optionOverrides,
         },
-        mockLogger
+        mockLogger,
+        PAGE_TIMEOUT
     );
 
 beforeEach(() => {
@@ -95,10 +97,10 @@ describe('takeSheetScreenshot', () => {
 
         await run(page);
 
-        expect(page.goto).toHaveBeenCalledWith(
-            `${APP_URL}/sheet/engine-sheet-1/state/analysis`,
-            expect.objectContaining({ waitUntil: 'networkidle2' })
-        );
+        expect(page.goto).toHaveBeenCalledWith(`${APP_URL}/sheet/engine-sheet-1/state/analysis`, {
+            waitUntil: 'networkidle2',
+            timeout: PAGE_TIMEOUT,
+        });
     });
 
     test('waits for the configured page settle time', async () => {
