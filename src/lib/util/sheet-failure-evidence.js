@@ -45,9 +45,10 @@ export const printableAddress = (address) => {
  *
  * @param {unknown} title - The title the browser reports.
  *
- * @returns {string} The title.
+ * @returns {string} The title. Empty when there is none.
  */
-export const printableTitle = (title) => String(title).replace(/\s+/g, ' ').trim().slice(0, 200);
+export const printableTitle = (title) =>
+    typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
 
 /**
  * Whether an error is one of Puppeteer's, by the name of its class.
@@ -62,7 +63,7 @@ export const printableTitle = (title) => String(title).replace(/\s+/g, ' ').trim
  * @returns {boolean} `true` when it is one of them, numbered or not.
  */
 export const isPuppeteerError = (err, ...classNames) =>
-    classNames.includes(String(err?.name).replace(/\d+$/, ''));
+    classNames.includes(String(err?.name).replace(/\d{1,4}$/, ''));
 
 /**
  * Says what was being done when a page took too long to load, and which option sets the limit.
@@ -244,12 +245,15 @@ const recordFailedPage = async (page, ctx, seen) => {
     const httpError = httpErrorOf(seen.response, address);
     const signedOut = loginForm.status === 'fulfilled' && loginForm.value;
 
+    const pageFacts = [titleText, httpError].filter(Boolean).join(', ');
+    const elsewhere = isAnotherPage(address, wanted) ? `, not on ${wanted}` : '';
+    const loginText = signedOut
+        ? 'The login form was on the page, so the browser was not signed in there. '
+        : '';
+
     logger.warn(
         `${logPrefix}: When ${failure}, the browser was on ${address} ` +
-            `(${[titleText, httpError].filter(Boolean).join(', ')})` +
-            `${isAnotherPage(address, wanted) ? `, not on ${wanted}` : ''}. ` +
-            `${signedOut ? 'The login form was on the page, so the browser was not signed in there. ' : ''}` +
-            pictureText
+            `(${pageFacts})${elsewhere}. ${loginText}${pictureText}`
     );
 
     return Boolean(httpError) || signedOut;

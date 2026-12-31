@@ -221,9 +221,12 @@ export const describeHttpFailure = (
     const requested = printableAddress(appUrl);
     const endedAt = response.url() ? printableAddress(response.url()) : requested;
 
+    const httpStatus = [status, statusText].filter(Boolean).join(' ');
+    const elsewhere = endedAt === requested ? '' : ` at ${endedAt}`;
+
     const facts =
-        `opening ${appUrl} ended on HTTP ${status}${statusText ? ` ${statusText}` : ''}` +
-        `${endedAt === requested ? '' : ` at ${endedAt}`} - not the app, and not a login page.`;
+        `opening ${appUrl} ended on HTTP ${httpStatus}${elsewhere} - ` +
+        'not the app, and not a login page.';
 
     if ((status === 401 || status === 403) && session) {
         return (
@@ -234,17 +237,23 @@ export const describeHttpFailure = (
     }
 
     if (status === 401 || status === 403) {
-        return skipLogin
-            ? `${facts} With ${skipNamed} the virtual proxy signs the browser in with Windows ` +
-                  'authentication, as the Windows account running Butler Sheet Icons ' +
-                  `(${currentAccount({ withDomain: true })}), and it was not accepted. Check that ` +
-                  'this account can open the app in Qlik Sense, and that it is the account you expect.'
-            : `${facts} ${
-                  asksForWindowsAuthentication(endedAt)
-                      ? 'The virtual proxy asked for Windows authentication instead of serving its login form. Use'
-                      : 'The virtual proxy refused the browser before showing any login form. If it uses Windows authentication, use'
-              } --prefix with a virtual proxy that serves its login form, or ${skipHint} if the ` +
-                  'Windows account running Butler Sheet Icons can open the app in Qlik Sense.';
+        if (skipLogin) {
+            return (
+                `${facts} With ${skipNamed} the virtual proxy signs the browser in with Windows ` +
+                'authentication, as the Windows account running Butler Sheet Icons ' +
+                `(${currentAccount({ withDomain: true })}), and it was not accepted. Check that ` +
+                'this account can open the app in Qlik Sense, and that it is the account you expect.'
+            );
+        }
+
+        const refusal = asksForWindowsAuthentication(endedAt)
+            ? 'The virtual proxy asked for Windows authentication instead of serving its login form. Use'
+            : 'The virtual proxy refused the browser before showing any login form. If it uses Windows authentication, use';
+
+        return (
+            `${facts} ${refusal} --prefix with a virtual proxy that serves its login form, or ` +
+            `${skipHint} if the Windows account running Butler Sheet Icons can open the app in Qlik Sense.`
+        );
     }
 
     if (status === 400) {

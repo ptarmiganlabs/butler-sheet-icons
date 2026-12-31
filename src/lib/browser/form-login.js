@@ -19,7 +19,9 @@ const describePage = async (page) => {
     try {
         const title = printableTitle(await page.title());
 
-        return `${printableAddress(page.url())}${title ? ` (title "${title}")` : ' (no title)'}`;
+        const titleText = title ? `(title "${title}")` : '(no title)';
+
+        return `${printableAddress(page.url())} ${titleText}`;
     } catch {
         return 'the page the browser is on';
     }
