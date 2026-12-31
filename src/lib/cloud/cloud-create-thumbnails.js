@@ -157,7 +157,15 @@ export const qscloudCreateThumbnails = async (options) => {
         // Selection resolution is shared with the other Cloud command; the
         // provenance it returns feeds the run report directly.
         live?.beginStep('app list');
-        const selection = await resolveCloudAppSelection(saasInstance, options);
+        let selection;
+        try {
+            selection = await resolveCloudAppSelection(saasInstance, options);
+        } catch (err) {
+            // Resolved before the error is passed on, or the row would vanish with the animation
+            // and nothing would say which step failed (issue #1287). Same in the QSEoW twin.
+            live?.stepFailed('app list');
+            throw err;
+        }
         // Same deduplicating counts and same empty-selection-is-failure rule
         // as the QSEoW twin (issue #1110).
         if (live) {
