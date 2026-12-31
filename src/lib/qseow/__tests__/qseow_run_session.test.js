@@ -433,6 +433,93 @@ describe.each(METHODS)(
     }
 );
 
+describe('an app that cannot be opened with the session of the run (issue #1034)', () => {
+    let imgDir;
+    let run;
+    const failedPictures = () =>
+        server.browsers
+            .flatMap((browser) => browser.pictures)
+            .filter((file) => file.endsWith('-failed.png'));
+    const said = () => lines('warn').filter((line) => line.includes('could not be opened'));
+    const tooSlow = (to) => {
+        if (to.endsWith('/app-2')) {
+            throw Object.assign(new Error('Navigation timeout of 90000 ms exceeded'), {
+                name: 'TimeoutError',
+            });
+        }
+    };
+
+    beforeEach(async () => {
+        imgDir = fs.mkdtempSync(path.join(certDir, 'img-'));
+        run = createQseowRunSession(FORM);
+        await visit(run, 'app-1');
+    });
+
+    test.each([
+        [
+            'loads too slowly',
+            () => {
+                server.onOpen = tooSlow;
+            },
+            '--browser-page-timeout sets the limit.',
+            '(title "Qlik Sense")',
+        ],
+        [
+            'answers HTTP 500',
+            () => {
+                server.status = 500;
+            },
+            'ended on HTTP 500',
+            '(title "Qlik Sense", HTTP 500)',
+        ],
+    ])('one that %s: one line and one picture', async (_label, breakIt, message, facts) => {
+        breakIt();
+        const picture = `${imgDir}/qseow/app-2/overview-before-failed.png`;
+
+        await expect(
+            run.openApp('app-2', { imgDir, loginPagePrefix: 'loginpage' })
+        ).rejects.toThrow(message);
+
+        expect(said()).toEqual([
+            `QSEOW APP: When the app could not be opened, the browser was on https://sense.example.com/sense/app/app-2 ${facts}. Saved a picture of it: ${picture}`,
+        ]);
+        expect(failedPictures()).toEqual([picture]);
+        expect(server.signIns).toBe(1);
+    });
+
+    test('a session that is gone is not a failure: no line and no picture', async () => {
+        server.sessions.clear();
+
+        await run.closeApp(await run.openApp('app-2', { imgDir, loginPagePrefix: 'loginpage' }));
+
+        expect(server.signIns).toBe(2);
+        expect(said()).toEqual([]);
+        expect(failedPictures()).toEqual([]);
+    });
+
+    test('the overview afterwards has a picture of its own, and leaves the first alone', async () => {
+        const dir = `${imgDir}/qseow/app-2`;
+        const before = `${dir}/overview-before-failed.png`;
+        const after = `${dir}/overview-after-failed.png`;
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(before, 'an earlier run');
+        fs.writeFileSync(after, 'an earlier run');
+
+        // Opened for its sheets: both are from an earlier run, also if this one gets no further.
+        await run.closeApp(await run.openApp('app-2', { imgDir, loginPagePrefix: 'loginpage' }));
+        expect(fs.readdirSync(dir)).toEqual([]);
+
+        fs.writeFileSync(before, 'this run');
+        server.onOpen = tooSlow;
+        await expect(
+            captureQseowOverviewAfter('app-2', { imgDir, runSession: run })
+        ).rejects.toThrow('Navigation timeout');
+
+        expect(failedPictures()).toEqual([after]);
+        expect(fs.readFileSync(before, 'utf8')).toBe('this run');
+    });
+});
+
 describe('nothing to end', () => {
     test('a run that opened no app does nothing at the end', async () => {
         await createQseowRunSession(FORM).end();

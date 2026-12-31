@@ -5,6 +5,12 @@ import { formLogin, assertAuthenticated } from '../browser/form-login.js';
 import { skipLoginWording } from '../browser/login-credentials.js';
 import { normalizeVirtualProxyPrefix } from './qseow-prefix.js';
 import { removeStaleImage } from '../util/image-dir.js';
+import {
+    keepEvidenceOfFailure,
+    openPage,
+    prepareOpeningEvidence,
+    printableAddress,
+} from '../util/sheet-failure-evidence.js';
 import { currentAccount } from '../util/os-account.js';
 import { CAPTURE_VIEWPORT } from '../util/thumbnail-aspect.js';
 import {
@@ -17,8 +23,8 @@ const selectorLoginPageUserName = '#username-input';
 const selectorLoginPageUserPwd = '#password-input';
 const selectorLoginPageLoginButton = '#loginbtn';
 
-/** The login form, as one set, so the skip-login assertion and the form login cannot disagree. */
-const loginSelectors = {
+/** The login form, as one set, so everything that looks for it looks for the same thing. */
+export const QSEOW_LOGIN_FORM = {
     username: selectorLoginPageUserName,
     password: selectorLoginPageUserPwd,
     submit: selectorLoginPageLoginButton,
@@ -161,6 +167,17 @@ const explainNavigationError = (err, appUrl, options, sessionCookieName) => {
 };
 
 /**
+ * Whether an address is the one where a virtual proxy signs browsers in with Windows authentication.
+ *
+ * @param {string} address - The address, from `printableAddress`.
+ *
+ * @returns {boolean} `true` when it is.
+ */
+const asksForWindowsAuthentication = (address) =>
+    URL.canParse(address) &&
+    new URL(address).pathname.split('/').includes('internal_windows_authentication');
+
+/**
  * Says what the page a navigation ended on actually is, when it is an HTTP error.
  *
  * `page.goto` throws for network failures but resolves for HTTP errors, so a 401 from the Windows
@@ -201,11 +218,12 @@ export const describeHttpFailure = (
 
     const status = response.status();
     const statusText = response.statusText();
-    const endedAt = response.url();
+    const requested = printableAddress(appUrl);
+    const endedAt = response.url() ? printableAddress(response.url()) : requested;
 
     const facts =
         `opening ${appUrl} ended on HTTP ${status}${statusText ? ` ${statusText}` : ''}` +
-        `${endedAt && endedAt !== appUrl ? ` at ${endedAt}` : ''} - not the app, and not a login page.`;
+        `${endedAt === requested ? '' : ` at ${endedAt}`} - not the app, and not a login page.`;
 
     if ((status === 401 || status === 403) && session) {
         return (
@@ -221,10 +239,12 @@ export const describeHttpFailure = (
                   'authentication, as the Windows account running Butler Sheet Icons ' +
                   `(${currentAccount({ withDomain: true })}), and it was not accepted. Check that ` +
                   'this account can open the app in Qlik Sense, and that it is the account you expect.'
-            : `${facts} The virtual proxy refused the browser before showing any login form. If it ` +
-                  'uses Windows authentication, use --prefix with a virtual proxy that serves its ' +
-                  `login form, or ${skipHint} if the Windows account running Butler Sheet Icons ` +
-                  'can open the app in Qlik Sense.';
+            : `${facts} ${
+                  asksForWindowsAuthentication(endedAt)
+                      ? 'The virtual proxy asked for Windows authentication instead of serving its login form. Use'
+                      : 'The virtual proxy refused the browser before showing any login form. If it uses Windows authentication, use'
+              } --prefix with a virtual proxy that serves its login form, or ${skipHint} if the ` +
+                  'Windows account running Butler Sheet Icons can open the app in Qlik Sense.';
     }
 
     if (status === 400) {
@@ -368,6 +388,29 @@ const newAppPage = async (browser, pageTimeout) => {
 };
 
 /**
+ * Gets ready to record what the browser shows if an app cannot be opened, for both ways to open one.
+ * See `prepareOpeningEvidence`.
+ *
+ * @param {string} appId - Qlik Sense app ID.
+ * @param {object} params - What is being opened.
+ * @param {string} params.appUrl - The app's address.
+ * @param {string} params.imgDir - Root image directory.
+ * @param {string} params.loginPagePrefix - Basename stem for the login screenshots, which tells
+ *     whether the app is opened for its sheets or for the overview afterwards.
+ *
+ * @returns {object} The context for `keepEvidenceOfFailure`.
+ */
+const evidenceOfOpening = (appId, { appUrl, imgDir, loginPagePrefix }) =>
+    prepareOpeningEvidence({
+        appImageDir: `${imgDir}/qseow/${appId}`,
+        loginPagePrefix,
+        askedFor: appUrl,
+        loginSelectors: QSEOW_LOGIN_FORM,
+        logPrefix: 'QSEOW APP',
+        logger,
+    });
+
+/**
  * Opens a URL in a browser that already carries a Qlik Sense session cookie, and checks the page
  * is signed in as the logon user (`--login-method session`, issue #1259).
  *
@@ -379,6 +422,7 @@ const newAppPage = async (browser, pageTimeout) => {
  * @param {number} params.pageTimeout - Navigation timeout in milliseconds.
  * @param {string} [params.screenshotPath] - Where to save what the page looked like, if anywhere.
  * @param {string} params.cookieName - The session cookie's name, for the messages.
+ * @param {{response?: object|null}} [params.seen] - Where to note what the page answered.
  *
  * @returns {Promise<string>} `DIRECTORY\userid` the page is signed in as.
  *
@@ -387,11 +431,10 @@ const newAppPage = async (browser, pageTimeout) => {
 const openWithQpsSession = async (
     page,
     options,
-    { appUrl, qpsUserPath, pageTimeout, screenshotPath, cookieName }
+    { appUrl, qpsUserPath, pageTimeout, screenshotPath, cookieName, seen = {} }
 ) => {
-    let response;
     try {
-        response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
+        seen.response = await openPage(page, appUrl, pageTimeout);
     } catch (err) {
         throw explainNavigationError(err, appUrl, options, cookieName);
     }
@@ -404,13 +447,13 @@ const openWithQpsSession = async (
     return assertQpsSessionSignedIn(page, {
         options,
         cookieName,
-        httpFailure: describeHttpFailure(response, {
+        httpFailure: describeHttpFailure(seen.response, {
             appUrl,
             host: options.host,
             skipLogin: false,
             session: true,
         }),
-        loginSelectors,
+        loginSelectors: QSEOW_LOGIN_FORM,
         // The navigation timeout, not the lookup's usual 5 s: here the answer decides whether the
         // app is processed at all, so a slow proxy must not fail a session that worked.
         readSessionUser: () => readQseowSessionUserParts(page, qpsUserPath, pageTimeout),
@@ -465,20 +508,27 @@ export const openQseowAppOverviewPage = async (
     logger.debug(`App URL: ${appUrl}`);
     logger.debug(`Hub URL: ${hubUrl}`);
 
-    // `skipLogin`, never `skiplogin` - see issue #890.
-    const skipLogin = options.skipLogin === true;
-    const { skipNamed, skipHint } = skipLoginWording(options);
+    // Before the session is made: when that fails nothing has been opened, so there is no page to
+    // record, and a picture from an earlier run must not stay behind.
+    const evidence = evidenceOfOpening(appId, { appUrl, imgDir, loginPagePrefix });
+    const qpsSession =
+        options.loginMethod === QSEOW_SESSION_LOGIN_METHOD
+            ? await startQpsSessionSignIn(page, options)
+            : null;
 
-    if (options.loginMethod === QSEOW_SESSION_LOGIN_METHOD) {
-        const qpsSession = await startQpsSessionSignIn(page, options);
+    const opening = keepEvidenceOfFailure(page, evidence, async (seen) => {
+        // `skipLogin`, never `skiplogin` - see issue #890.
+        const skipLogin = options.skipLogin === true;
+        const { skipNamed, skipHint } = skipLoginWording(options);
 
-        try {
+        if (qpsSession) {
             const signedIn = await openWithQpsSession(page, options, {
                 appUrl,
                 qpsUserPath,
                 pageTimeout,
                 screenshotPath: `${imgDir}/qseow/${appId}/${loginPagePrefix}-1.png`,
                 cookieName: qpsSession.cookieName,
+                seen,
             });
 
             return {
@@ -490,81 +540,85 @@ export const openQseowAppOverviewPage = async (
                 qpsSession,
                 sessionUser: signedIn,
             };
+        }
+
+        try {
+            seen.response = await openPage(page, appUrl, pageTimeout);
         } catch (err) {
-            // The caller only learns of the session from the return value, so a failure here
-            // would strand it.
-            await qpsSession.end();
-            throw err;
-        }
-    }
-
-    let response;
-    try {
-        response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
-    } catch (err) {
-        throw explainNavigationError(err, appUrl, options);
-    }
-
-    await sleep(options.pagewait * 1000);
-    await page.screenshot({ path: `${imgDir}/qseow/${appId}/${loginPagePrefix}-1.png` });
-
-    const httpFailure = describeHttpFailure(response, {
-        appUrl,
-        host: options.host,
-        skipLogin,
-        skipNamed,
-        skipHint,
-    });
-
-    if (skipLogin) {
-        // Skipped, not proven - the same reasoning as the Cloud twin. The virtual proxy was
-        // expected to sign the browser in by itself. An HTTP error page has no login form either,
-        // so the status is checked first: "no form" must not be read as "signed in" when the page
-        // is a 401 from the Windows authentication leg.
-        if (httpFailure) {
-            throw new QseowError(`QSEOW APP: not signed in with ${skipNamed}: ${httpFailure}`);
+            throw explainNavigationError(err, appUrl, options);
         }
 
-        // If the proxy served its login form instead, BSI would otherwise photograph that form
-        // once per sheet and report success.
-        await assertAuthenticated(page, {
-            selectors: loginSelectors,
+        await sleep(options.pagewait * 1000);
+        await page.screenshot({ path: `${imgDir}/qseow/${appId}/${loginPagePrefix}-1.png` });
+
+        const httpFailure = describeHttpFailure(seen.response, {
+            appUrl,
+            host: options.host,
+            skipLogin,
+            skipNamed,
+            skipHint,
+        });
+
+        if (skipLogin) {
+            // Skipped, not proven - the same reasoning as the Cloud twin. The virtual proxy was
+            // expected to sign the browser in by itself. An HTTP error page has no login form either,
+            // so the status is checked first: "no form" must not be read as "signed in" when the page
+            // is a 401 from the Windows authentication leg.
+            if (httpFailure) {
+                throw new QseowError(`QSEOW APP: not signed in with ${skipNamed}: ${httpFailure}`);
+            }
+
+            // If the proxy served its login form instead, BSI would otherwise photograph that form
+            // once per sheet and report success.
+            await assertAuthenticated(page, {
+                selectors: QSEOW_LOGIN_FORM,
+                logPrefix: 'QSEOW APP',
+                ErrorClass: QseowError,
+                logger,
+                situation: `opening the app with ${skipNamed}`,
+                remedy:
+                    'The virtual proxy served its login form instead of signing the browser in. Its ' +
+                    "Windows authentication pattern does not match this browser's User-Agent, or it " +
+                    'is not set up for Windows authentication. Use --prefix with a virtual proxy that ' +
+                    `signs Windows users in, or drop ${skipNamed} and supply credentials.`,
+            });
+
+            return { page, appUrl, hubUrl, qpsUserPath, loginSkipped: true };
+        }
+
+        // Not gated on the status on this path: the login form is what decides whether a form login
+        // can proceed, and gating on the status as well would stake every working run on which status
+        // a given Sense release gives its login page. The status only matters when the form is
+        // missing, so it is handed over for that message.
+        await formLogin(page, {
+            selectors: QSEOW_LOGIN_FORM,
+            username: `${options.logonuserdir}\\${options.logonuserid}`,
+            password: options.logonpwd,
+            pagewait: options.pagewait,
+            pageTimeout,
+            screenshotPath: `${imgDir}/qseow/${appId}/${loginPagePrefix}-2.png`,
             logPrefix: 'QSEOW APP',
             ErrorClass: QseowError,
             logger,
-            situation: `opening the app with ${skipNamed}`,
-            remedy:
-                'The virtual proxy served its login form instead of signing the browser in. Its ' +
-                "Windows authentication pattern does not match this browser's User-Agent, or it " +
-                'is not set up for Windows authentication. Use --prefix with a virtual proxy that ' +
-                `signs Windows users in, or drop ${skipNamed} and supply credentials.`,
+            seen,
+            pageFailure: httpFailure,
+            noFormRemedy:
+                'If that page is the app itself, the browser is already signed in - a virtual proxy ' +
+                `using Windows authentication does that - and ${skipHint}, without --logonuserdir, ` +
+                '--logonuserid and --logonpwd, is how to run against it.',
         });
 
-        return { page, appUrl, hubUrl, qpsUserPath, loginSkipped: true };
-    }
-
-    // Not gated on the status on this path: the login form is what decides whether a form login
-    // can proceed, and gating on the status as well would stake every working run on which status
-    // a given Sense release gives its login page. The status only matters when the form is
-    // missing, so it is handed over for that message.
-    await formLogin(page, {
-        selectors: loginSelectors,
-        username: `${options.logonuserdir}\\${options.logonuserid}`,
-        password: options.logonpwd,
-        pagewait: options.pagewait,
-        pageTimeout,
-        screenshotPath: `${imgDir}/qseow/${appId}/${loginPagePrefix}-2.png`,
-        logPrefix: 'QSEOW APP',
-        ErrorClass: QseowError,
-        logger,
-        pageFailure: httpFailure,
-        noFormRemedy:
-            'If that page is the app itself, the browser is already signed in - a virtual proxy ' +
-            `using Windows authentication does that - and ${skipHint}, without --logonuserdir, ` +
-            '--logonuserid and --logonpwd, is how to run against it.',
+        return { page, appUrl, hubUrl, qpsUserPath, loginSkipped: false };
     });
 
-    return { page, appUrl, hubUrl, qpsUserPath, loginSkipped: false };
+    try {
+        return await opening;
+    } catch (err) {
+        // The caller only learns of the session from the return value, so a failure here would strand
+        // it. Ended once the page has been recorded: without its session the page is another one.
+        await qpsSession?.end();
+        throw err;
+    }
 };
 
 /**
@@ -577,12 +631,16 @@ export const openQseowAppOverviewPage = async (
  * A session can be gone by the time it is used: somebody signed the same user out in the hub, or the
  * proxy service was restarted. That is not a failure of the app, so it is returned rather than
  * thrown, and the caller signs in once more. Everything else that goes wrong - a timeout, a 400 or a
- * 500 - says nothing about the session and fails the app, as it always has.
+ * 500 - says nothing about the session and fails the app, as it always has. Only then is it recorded
+ * what the browser was showing (issue #1034).
  *
  * @param {object} browser - Puppeteer browser instance, with nothing opened in it yet.
  * @param {object} options - Command options.
  * @param {string} appId - Qlik Sense app ID.
  * @param {object} params - What to open it with.
+ * @param {string} params.imgDir - Root image directory.
+ * @param {string} params.loginPagePrefix - Basename stem for login screenshots. None is taken here: it
+ *     tells whether the app is opened for its sheets or for the overview afterwards.
  * @param {number} params.pageTimeout - Page operation timeout in milliseconds.
  * @param {object[]} params.cookies - The run's cookies, as Puppeteer returned them.
  * @param {string} [params.expectedUser] - `DIRECTORY\userid` the session belongs to, when known. A
@@ -597,69 +655,75 @@ export const openQseowAppWithSession = async (
     browser,
     options,
     appId,
-    { pageTimeout, cookies, expectedUser }
+    { imgDir, loginPagePrefix, pageTimeout, cookies, expectedUser }
 ) => {
     await browser.setCookie(...cookies);
 
     const page = await newAppPage(browser, pageTimeout);
     const { appUrl, hubUrl, qpsUserPath } = buildQseowAppUrls(options, appId);
 
-    let response;
-    try {
-        response = await page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
-    } catch (err) {
-        if (String(err?.message).includes(INVALID_AUTH_CREDENTIALS)) {
-            return { goneBecause: 'the virtual proxy asked for Windows authentication' };
+    const evidence = evidenceOfOpening(appId, { appUrl, imgDir, loginPagePrefix });
+
+    // A session that is gone is returned, not thrown, so nothing is recorded for it: the caller signs
+    // in and opens the app again.
+    return keepEvidenceOfFailure(page, evidence, async (seen) => {
+        try {
+            seen.response = await openPage(page, appUrl, pageTimeout);
+        } catch (err) {
+            if (String(err?.message).includes(INVALID_AUTH_CREDENTIALS)) {
+                return { goneBecause: 'the virtual proxy asked for Windows authentication' };
+            }
+            throw err;
         }
-        throw err;
-    }
 
-    await sleep(options.pagewait * 1000);
+        await sleep(options.pagewait * 1000);
 
-    const status = response && !response.ok() ? response.status() : null;
-    if (status === 401 || status === 403) {
-        return { goneBecause: `the virtual proxy answered HTTP ${status}` };
-    }
+        const { response } = seen;
+        const status = response && !response.ok() ? response.status() : null;
+        if (status === 401 || status === 403) {
+            return { goneBecause: `the virtual proxy answered HTTP ${status}` };
+        }
 
-    // Before the status is judged: a login page may come with an error status, as at the sign-in.
-    if ((await page.$(loginSelectors.username)) !== null) {
-        return { goneBecause: 'the virtual proxy served its login form' };
-    }
+        // Before the status is judged: a login page may come with an error status, as at the sign-in.
+        if ((await page.$(QSEOW_LOGIN_FORM.username)) !== null) {
+            return { goneBecause: 'the virtual proxy served its login form' };
+        }
 
-    const httpFailure = describeHttpFailure(response, {
-        appUrl,
-        host: options.host,
-        skipLogin: options.skipLogin === true,
+        const httpFailure = describeHttpFailure(response, {
+            appUrl,
+            host: options.host,
+            skipLogin: options.skipLogin === true,
+        });
+        if (httpFailure) {
+            throw new QseowError(`QSEOW APP: could not open the app: ${httpFailure}`);
+        }
+
+        // The page's own timeout when the user has to be known, as in `openWithQpsSession`: no answer
+        // then counts as gone, and a slow proxy must not cost the run a sign-in.
+        const mustNameUser = options.loginMethod === QSEOW_SESSION_LOGIN_METHOD;
+        const answer = await askWhoIsSignedIn(
+            page,
+            qpsUserPath,
+            mustNameUser ? pageTimeout : QSEOW_SESSION_USER_TIMEOUT_MS
+        );
+        if (answer?.session === 'inactive') {
+            return { goneBecause: 'the virtual proxy says it is not active' };
+        }
+
+        const user = userPartsOf(answer, qpsUserPath);
+        if (mustNameUser && !user) {
+            return { goneBecause: 'the virtual proxy does not say who is signed in' };
+        }
+        if (
+            user &&
+            expectedUser &&
+            `${user.userDirectory}\\${user.userId}`.toLowerCase() !== expectedUser.toLowerCase()
+        ) {
+            return { goneBecause: 'the virtual proxy signed the browser in as another user' };
+        }
+
+        return { page, appUrl, hubUrl, qpsUserPath };
     });
-    if (httpFailure) {
-        throw new QseowError(`QSEOW APP: could not open the app: ${httpFailure}`);
-    }
-
-    // The page's own timeout when the user has to be known, as in `openWithQpsSession`: no answer
-    // then counts as gone, and a slow proxy must not cost the run a sign-in.
-    const mustNameUser = options.loginMethod === QSEOW_SESSION_LOGIN_METHOD;
-    const answer = await askWhoIsSignedIn(
-        page,
-        qpsUserPath,
-        mustNameUser ? pageTimeout : QSEOW_SESSION_USER_TIMEOUT_MS
-    );
-    if (answer?.session === 'inactive') {
-        return { goneBecause: 'the virtual proxy says it is not active' };
-    }
-
-    const user = userPartsOf(answer, qpsUserPath);
-    if (mustNameUser && !user) {
-        return { goneBecause: 'the virtual proxy does not say who is signed in' };
-    }
-    if (
-        user &&
-        expectedUser &&
-        `${user.userDirectory}\\${user.userId}`.toLowerCase() !== expectedUser.toLowerCase()
-    ) {
-        return { goneBecause: 'the virtual proxy signed the browser in as another user' };
-    }
-
-    return { page, appUrl, hubUrl, qpsUserPath };
 };
 
 /**
@@ -746,7 +810,7 @@ export const signInOnQseowHub = async (browser, options) => {
 
     let response;
     try {
-        response = await page.goto(hubUrl, { waitUntil: 'networkidle2', timeout: pageTimeout });
+        response = await openPage(page, hubUrl, pageTimeout);
     } catch (err) {
         throw explainNavigationError(err, hubUrl, options);
     }
@@ -763,7 +827,7 @@ export const signInOnQseowHub = async (browser, options) => {
     }
 
     await assertAuthenticated(page, {
-        selectors: loginSelectors,
+        selectors: QSEOW_LOGIN_FORM,
         logPrefix: 'QSEOW',
         ErrorClass: QseowError,
         logger,

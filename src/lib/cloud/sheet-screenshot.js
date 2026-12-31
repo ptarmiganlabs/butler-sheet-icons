@@ -4,9 +4,10 @@ import { sleep } from '../../globals.js';
 import { CLOUD_SHEET_PART_SELECTORS } from './sheet-parts.js';
 import { sheetWasStillLoading, stillLoadingWarning } from '../util/sheet-loading.js';
 import { fitSheetPartToThumbnailAspect } from '../util/thumbnail-aspect-fit.js';
-import { keepEvidenceOfFailure } from '../util/sheet-failure-evidence.js';
+import { keepEvidenceOfFailure, openPage } from '../util/sheet-failure-evidence.js';
 import { assertNoSenseErrorDialog, waitForSheetPart } from '../util/sense-error-dialog.js';
 import { CloudError } from '../util/errors.js';
+import { CLOUD_LOGIN_FORM } from './cloud-app-session.js';
 
 /**
  * Takes a screenshot of a sheet and creates a blurred version.
@@ -44,15 +45,17 @@ export async function takeSheetScreenshot(
 
     const evidence = {
         imagePath: `${imgDir}/cloud/${appId}/sheet-${iSheetNum}-failed.png`,
-        iSheetNum,
+        failure: `sheet ${iSheetNum} failed`,
+        askedFor: sheetUrl,
+        loginSelectors: CLOUD_LOGIN_FORM,
         logPrefix: 'CLOUD APP',
         logger,
+        options,
+        pageTimeout,
     };
 
-    await keepEvidenceOfFailure(page, evidence, async () => {
-        await Promise.all([
-            page.goto(sheetUrl, { waitUntil: 'networkidle2', timeout: pageTimeout }),
-        ]);
+    await keepEvidenceOfFailure(page, evidence, async (seen) => {
+        seen.response = await openPage(page, sheetUrl, pageTimeout);
         await sleep(options.pagewait * 1000);
 
         // Which part of the sheet to capture. The map is the single source of truth for the values

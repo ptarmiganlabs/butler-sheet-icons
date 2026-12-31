@@ -747,11 +747,13 @@ describe('launchBrowserForApp — slow launch reporting (issue #870)', () => {
      * The real one is a class in puppeteer-core that sets `name` from its constructor; only the
      * name is load-bearing here, so a plain Error carrying it is enough.
      *
+     * @param {string} [name] - The name of its class.
+     *
      * @returns {Error} An error the launch path will recognise as a timeout.
      */
-    function timeoutError() {
+    function timeoutError(name = 'TimeoutError') {
         const err = new Error('Timed out after 30000 ms while trying to connect to the browser');
-        err.name = 'TimeoutError';
+        err.name = name;
         return err;
     }
 
@@ -834,14 +836,18 @@ describe('launchBrowserForApp — slow launch reporting (issue #870)', () => {
         );
     });
 
-    test('explains a launch timeout instead of leaving it to read as a generic failure', async () => {
-        launchTaking(BROWSER_LAUNCH_TIMEOUT_MS + 1, { reject: timeoutError() });
+    // The second is what the packaged program can make of the name.
+    test.each(['TimeoutError', 'TimeoutError2'])(
+        'explains a launch timeout (%s) instead of leaving it to read as a generic failure',
+        async (name) => {
+            launchTaking(BROWSER_LAUNCH_TIMEOUT_MS + 1, { reject: timeoutError(name) });
 
-        await expect(launchBrowserForApp(OPTIONS, CONTEXT)).rejects.toThrow(TestError);
+            await expect(launchBrowserForApp(OPTIONS, CONTEXT)).rejects.toThrow(TestError);
 
-        expect(errorOutput()).toContain('did not become ready within 30s');
-        expect(errorOutput()).toContain('never reported a debugging endpoint');
-    });
+            expect(errorOutput()).toContain('did not become ready within 30s');
+            expect(errorOutput()).toContain('never reported a debugging endpoint');
+        }
+    );
 
     test('does not blame a stall for an ordinary launch timeout', async () => {
         // The measurement starts before puppeteer.launch() and Puppeteer's own clock starts later

@@ -238,6 +238,33 @@ describe('waitForSheetPart', () => {
         );
     });
 
+    test.each([
+        ['neither comes', 0, 'TimeoutError'],
+        ['the dialog went away and the sheet did not come', 1, 'TimeoutError'],
+        ['the packaged program numbered the class', 0, 'TimeoutError2'],
+    ])(
+        'a timeout is marked with the missing sheet part when %s',
+        async (_label, answered, name) => {
+            const page = pageWith([]);
+            const timeout = Object.assign(new Error('Waiting failed'), { name });
+            page.waitForSelector.mockRejectedValue(timeout);
+            if (answered) page.waitForSelector.mockResolvedValueOnce(undefined);
+
+            await expect(waitForSheetPart(page, '#grid-wrap', CTX)).rejects.toBe(timeout);
+            expect(timeout.missingSheetPart).toBe('#grid-wrap');
+            expect(page.waitForSelector).toHaveBeenCalledTimes(answered + 1);
+        }
+    );
+
+    test('a wait that failed for another reason is not marked', async () => {
+        const page = pageWith([]);
+        const gone = new Error('Target closed');
+        page.waitForSelector.mockRejectedValue(gone);
+
+        await expect(waitForSheetPart(page, '#grid-wrap', CTX)).rejects.toBe(gone);
+        expect(gone.missingSheetPart).toBeUndefined();
+    });
+
     test('never waits for the sheet alone once the dialog is showing', async () => {
         const page = pageWith([dialogElement('An error occurred\nAccess is denied.')]);
 

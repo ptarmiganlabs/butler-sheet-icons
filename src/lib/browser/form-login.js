@@ -1,4 +1,9 @@
 import { sleep } from '../../globals.js';
+import {
+    explainPageLoadTimeout,
+    printableAddress,
+    printableTitle,
+} from '../util/sheet-failure-evidence.js';
 
 /**
  * Names the page the browser is on - its address and title - for a message about it.
@@ -12,9 +17,9 @@ import { sleep } from '../../globals.js';
  */
 const describePage = async (page) => {
     try {
-        const title = await page.title();
+        const title = printableTitle(await page.title());
 
-        return `${page.url()}${title ? ` (title "${title}")` : ' (no title)'}`;
+        return `${printableAddress(page.url())}${title ? ` (title "${title}")` : ' (no title)'}`;
     } catch {
         return 'the page the browser is on';
     }
@@ -54,6 +59,8 @@ const capitalise = (text) => text.charAt(0).toUpperCase() + text.slice(1);
  * @param {object} params.logger - Logger instance.
  * @param {string} params.noFormRemedy - What to suggest when there is no login form to fill in,
  *     worded as one possibility: it follows a statement of what the page actually was.
+ * @param {{response?: object|null}} [params.seen] - Where to note what the page the browser is on
+ *     answered with: the login page's response stops counting when the form is submitted.
  * @param {string|null} [params.pageFailure] - The caller's description of an HTTP error the
  *     navigation ended on, if it did. Used only to explain a missing form.
  *
@@ -75,6 +82,7 @@ export const formLogin = async (page, params) => {
         logger,
         noFormRemedy,
         pageFailure = null,
+        seen = {},
     } = params;
 
     // No form to fill in. Puppeteer's click looks the field up once and fails on the spot, so this
@@ -110,16 +118,21 @@ export const formLogin = async (page, params) => {
     await page.screenshot({ path: screenshotPath });
 
     // Click login button and wait for page to load
-    await Promise.all([
-        page.click(selectors.submit, {
-            button: 'left',
-            delay: 10,
-        }),
-        page.waitForNavigation({
-            waitUntil: 'networkidle2',
-            timeout: pageTimeout,
-        }),
-    ]);
+    seen.response = null;
+    try {
+        [, seen.response] = await Promise.all([
+            page.click(selectors.submit, {
+                button: 'left',
+                delay: 10,
+            }),
+            page.waitForNavigation({
+                waitUntil: 'networkidle2',
+                timeout: pageTimeout,
+            }),
+        ]);
+    } catch (err) {
+        throw explainPageLoadTimeout(err, 'after the login form was submitted');
+    }
 
     await sleep(pagewait * 1000);
 

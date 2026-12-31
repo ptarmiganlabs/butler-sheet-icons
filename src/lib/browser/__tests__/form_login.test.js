@@ -2,6 +2,7 @@ import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
 jest.unstable_mockModule('../../../globals.js', () => ({
     sleep: jest.fn().mockResolvedValue(undefined),
+    logger: { debug: jest.fn() },
 }));
 
 const { sleep } = await import('../../../globals.js');
@@ -230,6 +231,48 @@ describe('formLogin', () => {
             expect(page.keyboard.type).not.toHaveBeenCalled();
             expect(page.click).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe('formLogin says where the browser was (issue #1034)', () => {
+    test('without a query string, and with the title on one line', async () => {
+        const page = createPage({ formShown: false });
+        page.url.mockReturnValue('https://sense.example.com/login/?targetId=secret#part');
+        page.title.mockResolvedValue('Two\n lines');
+
+        await expect(run(page)).rejects.toThrow(
+            'is not on https://sense.example.com/login/ (title "Two lines"), so'
+        );
+    });
+
+    test('a timeout after the submit says so', async () => {
+        const page = createPage();
+        page.waitForNavigation.mockRejectedValue(
+            Object.assign(new Error('Navigation timeout of 90000 ms exceeded'), {
+                name: 'TimeoutError',
+            })
+        );
+
+        await expect(run(page)).rejects.toMatchObject({
+            message:
+                'Navigation timeout of 90000 ms exceeded after the login form was submitted. --browser-page-timeout sets the limit.',
+            pageLoadTimeout: true,
+        });
+    });
+
+    test('notes what the page after the login answered, and forgets the login page', async () => {
+        const seen = { response: 'login page' };
+        const page = createPage();
+        page.waitForNavigation.mockResolvedValue('app page');
+        page.$.mockResolvedValueOnce({}).mockResolvedValue(null);
+        await run(page, { seen });
+        expect(seen.response).toBe('app page');
+
+        const failing = createPage();
+        failing.waitForNavigation.mockRejectedValue(new Error('gone'));
+        seen.response = 'login page';
+        await expect(run(failing, { seen })).rejects.toThrow('gone');
+        expect(seen.response).toBeNull();
     });
 });
 
