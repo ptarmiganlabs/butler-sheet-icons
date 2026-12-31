@@ -84,6 +84,28 @@ const assign = (name, value) => {
 };
 
 /**
+ * Render the line for an answer that may be a list, joined with commas.
+ *
+ * Several values cannot be joined when one of them has a comma in it: read back, `North, south` next
+ * to `Sales` would be three tags (issue #1093). The comment says so instead of saving other tags
+ * than the ones that were picked.
+ *
+ * @param {string} name - The environment variable.
+ * @param {unknown} answer - The answer, a list or a single value.
+ *
+ * @returns {string} The line to write.
+ */
+const assignAnswer = (name, answer) => {
+    if (!Array.isArray(answer)) {
+        return assign(name, answer);
+    }
+
+    return answer.length > 1 && answer.some((value) => String(value).includes(','))
+        ? `# ${name} could not be written: one of its values has a comma in it,\n# so they can't be told apart in one variable. Give them on the command line instead.`
+        : assign(name, answer.join(','));
+};
+
+/**
  * The `NAME=value` lines a set of answers produces, without the file around them.
  *
  * Shared by the whole-file renderer and the merger, so both decide what to write
@@ -131,7 +153,7 @@ export const envAssignments = (specs, answers, { includeSecrets = false, env } =
         out.push({
             name: spec.option.envVar,
             secret: false,
-            line: assign(spec.option.envVar, Array.isArray(answer) ? answer.join(',') : answer),
+            line: assignAnswer(spec.option.envVar, answer),
         });
     }
 

@@ -2,11 +2,13 @@ import { describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Command } from 'commander';
 import dotenv from 'dotenv';
 import { formatEnvFile, SECRET_PLACEHOLDER, quoteEnvValue } from '../render-env-file.js';
 import { saveEnvFile, ENV_FILE, BACKUP_FILE } from '../save-env-file.js';
 import { specsFromCommand } from '../option-introspect.js';
 import { leafCommandAt } from '../command-tree.js';
+import { resolveAppTags } from '../../qseow/qseow-preflight.js';
 
 const PATH = 'qscloud create-sheet-thumbnails';
 const specs = () => specsFromCommand(leafCommandAt(PATH), { env: {} });
@@ -161,6 +163,81 @@ describe('a saved file reads back as what was saved', () => {
 
         expect(dotenv.parse(Buffer.from(file)).BSI_QSCLOUD_CST_APIKEY).toBeUndefined();
         expect(file).toContain('could not be written');
+    });
+});
+
+describe('several tags in a saved file (issue #1093)', () => {
+    const TAG_PATH = 'qseow create-sheet-thumbnails';
+    const TAG_VARIABLE = 'BSI_QSEOW_CST_QLIKSENSE_TAG';
+    const tagSpecs = () => specsFromCommand(leafCommandAt(TAG_PATH), { env: {} });
+    const ON_THE_SERVER = ['North, south', 'Sales', 'Finance'];
+
+    let before;
+
+    beforeEach(() => {
+        before = process.env[TAG_VARIABLE];
+        delete process.env[TAG_VARIABLE];
+    });
+
+    afterEach(() => {
+        delete process.env[TAG_VARIABLE];
+        if (before !== undefined) {
+            process.env[TAG_VARIABLE] = before;
+        }
+    });
+
+    /**
+     * The tags that the next run selects its apps by, with this file in place.
+     *
+     * @param {string} file - The contents of the file.
+     *
+     * @returns {Promise<{tags: string[], missing: string[]}>} The tags, and those not found.
+     */
+    const tagsOfNextRun = async (file) => {
+        Object.assign(process.env, dotenv.parse(Buffer.from(file)));
+        const reader = new Command();
+        reader.addOption(tagSpecs().find((spec) => spec.key === 'qliksensetag').option);
+        reader.parse([], { from: 'user' });
+
+        const qrsClient = {
+            Get: async (url) => ({
+                statusCode: 200,
+                body: {
+                    value: ON_THE_SERVER.filter((tag) =>
+                        decodeURIComponent(url).includes(`name eq '${tag}'`)
+                    ).length,
+                },
+            }),
+        };
+
+        return resolveAppTags(reader.opts(), { qrsClient });
+    };
+
+    test.each([
+        ['several', ['Sales', 'Finance']],
+        ['one with a comma in its name', ['North, south']],
+    ])('%s: the next run uses the same tags', async (_case, qliksensetag) => {
+        const file = formatEnvFile(TAG_PATH, tagSpecs(), { qliksensetag });
+
+        await expect(tagsOfNextRun(file)).resolves.toEqual({ tags: qliksensetag, missing: [] });
+    });
+
+    test('one with a comma next to another is not saved, and an earlier value goes', async () => {
+        await writeFile(join(dir, ENV_FILE), `${TAG_VARIABLE}='Finance'\nOTHER='kept'\n`);
+
+        await saveEnvFile({
+            commandPath: TAG_PATH,
+            specs: tagSpecs(),
+            answers: { qliksensetag: ['North, south', 'Sales'] },
+            runtime: runtimeAnswering([true, true]),
+            theme,
+            cwd: dir,
+        });
+        const file = await readFile(join(dir, ENV_FILE), 'utf8');
+
+        expect(file).toContain(`# ${TAG_VARIABLE} could not be written`);
+        expect(dotenv.parse(Buffer.from(file))).toEqual({ OTHER: 'kept' });
+        await expect(tagsOfNextRun(file)).resolves.toEqual({ tags: [], missing: [] });
     });
 });
 
