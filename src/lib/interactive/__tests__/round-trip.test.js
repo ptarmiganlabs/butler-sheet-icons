@@ -237,6 +237,36 @@ describe('the traps this invariant exists to catch', () => {
         expect(Array.isArray(bag.excludeSheetNumber)).toBe(true);
     });
 
+    test.each([
+        ['later in the list', ['Sales', '- archive', 'Finance', '-i'], 3],
+        ['first', ['-i', 'Sales'], 1],
+        ['on its own', ['- archive'], 1],
+    ])(
+        'a tag that starts with a dash stays a tag: %s (issue #1093)',
+        async (_where, tags, flags) => {
+            // Commander takes a later word that starts with a dash for an option, so the tag would be
+            // left out of the run, and `-i` would be the flag.
+            const path = 'qseow create-sheet-thumbnails';
+            const command = everyLeafCommand().find((leaf) => leaf.path === path).command;
+            const specs = specsFromCommand(command, { env: {} });
+            const answers = { qliksensetag: tags };
+
+            expect(answersToOptions(specs, answers, { env: {} }).qliksensetag).toEqual(tags);
+
+            // The printed command line, read by the real options.
+            const line = formatCommandLine(path, specs, answers, { env: {} });
+            const reader = new Command();
+            command.options.forEach((option) => reader.addOption(option));
+            const { operands, unknown } = reader.parseOptions(tokenise(line).slice(3));
+
+            expect(reader.opts().qliksensetag).toEqual(tags);
+            expect(reader.opts().interactive).toBeUndefined();
+            expect([...operands, ...unknown]).toEqual([]);
+            // Only where it is needed: a flag before each tag would be harder to read.
+            expect(line.split('--qliksensetag')).toHaveLength(flags + 1);
+        }
+    );
+
     test('a variadic option with choices is also an array', () => {
         const specs = specsFromCommand(qseow.command);
         const bag = answersToOptions(specs, { excludeSheetStatus: ['private', 'published'] });
