@@ -89,7 +89,6 @@ const NOT_PUBLIC = Object.freeze({
     BSI_AMBIGUOUS_VIRTUAL_PROXY: 'an error code, not an environment variable',
     BSI_QPS_CALL_STOPPED: 'an error code, not an environment variable',
     BSI_SECRET_KEYS: 'the name of a constant, not an environment variable',
-    BSI_APP_VERSION: 'only fills in the crash dump, which is not part of the surface',
     BSI_SUPPRESS_DEPRECATIONS:
         'an undocumented diagnostic that shows Node deprecation warnings again (decided on #1101)',
     BSI_CLOUD_API_KEY: 'a name the log redaction recognises, not a variable BSI reads',

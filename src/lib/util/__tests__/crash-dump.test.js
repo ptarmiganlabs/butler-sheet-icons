@@ -2,6 +2,7 @@ import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globa
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 jest.unstable_mockModule('../../../globals.js', () => ({
     logger: {
@@ -12,6 +13,7 @@ jest.unstable_mockModule('../../../globals.js', () => ({
         debug: jest.fn(),
     },
     isSea: false,
+    appVersion: '9.9.9-test',
 }));
 
 const { writeCrashDump, resetCrashDumpLimit } = await import('../crash-dump.js');
@@ -242,6 +244,73 @@ describe('writeCrashDump', () => {
         });
 
         await expect(writeCrashDump(hostile, 'manual')).resolves.toBeUndefined();
+    });
+});
+
+describe('the version in a dump (issue #1278)', () => {
+    /**
+     * Reads the one dump in the temporary directory, both files of it.
+     *
+     * @returns {Promise<{json: object, text: string}>} The parsed JSON file and the text file.
+     */
+    const readDump = async () => {
+        const files = await listDumps();
+        expect(files).toHaveLength(2);
+        const read = (ending) =>
+            fs.promises.readFile(
+                path.join(
+                    tmpDir,
+                    files.find((f) => f.endsWith(ending))
+                ),
+                'utf8'
+            );
+
+        return { json: JSON.parse(await read('.json')), text: await read('.txt') };
+    };
+
+    test('both files carry the version `--version` prints', async () => {
+        await writeCrashDump(new Error('boom'), 'manual');
+
+        const { json, text } = await readDump();
+        expect(json.app).toEqual({ name: 'butler-sheet-icons', version: '9.9.9-test' });
+        expect(text).toContain('Butler Sheet Icons Version: 9.9.9-test\n');
+    });
+
+    test('a crash while globals.js is still loading writes the dump, without the version', async () => {
+        // The real modules in a child process, with one that globals.js imports made to write a
+        // dump while it loads, when nothing globals.js exports can be read yet.
+        const url = (file) => JSON.stringify(new URL(file, import.meta.url).href);
+        const early = `
+            import { writeCrashDump } from ${url('../crash-dump.js')};
+            await writeCrashDump(new Error('early'), 'uncaughtException');
+            process.exit(7);\n`;
+        const source = `
+            import { registerHooks } from 'node:module';
+            registerHooks({
+                load: (url, context, next) => {
+                    const loaded = next(url, context);
+                    return url === ${url('../interrupt.js')}
+                        ? { ...loaded, source: ${JSON.stringify(early)} + loaded.source }
+                        : loaded;
+                },
+            });
+            await import(${url('../../../globals.js')});`;
+
+        const child = spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+            encoding: 'utf8',
+            timeout: 30000,
+            // Named, as Jest's `process.env` is a copy a child does not get by itself.
+            env: { ...process.env },
+        });
+
+        // Its own exit code, so that a child that never came to the crash is not taken for one.
+        expect({ status: child.status, stderr: child.stderr }).toMatchObject({ status: 7 });
+        const { json, text } = await readDump();
+        expect(json.app.version).toBe('unknown');
+        expect(json.runtime.isSea).toBeNull();
+        expect(json.error.message).toBe('early');
+        expect(text).toContain('Butler Sheet Icons Version: unknown\n');
+        expect(text).toContain('Executable: unknown\n');
     });
 });
 

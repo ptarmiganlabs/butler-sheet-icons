@@ -30,7 +30,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isSea, logger } from '../../globals.js';
+import { appVersion, isSea, logger } from '../../globals.js';
 import { redactSensitivePatterns } from './redact-secrets.js';
 
 // ---------------------------------------------------------------------------
@@ -115,6 +115,26 @@ function parseMaxDumps(value) {
     if (!Number.isInteger(parsed) || parsed < 0) return DEFAULT_MAX_DUMPS_PER_PROCESS;
 
     return parsed;
+}
+
+/**
+ * Reads a value that `globals.js` sets while it loads.
+ *
+ * Until `globals.js` has got that far, reading one of its exports throws. A crash that early must
+ * still leave a dump, so the value is then simply missing from it.
+ *
+ * @template T
+ *
+ * @param {() => T} read - Returns the value.
+ *
+ * @returns {T|undefined} The value, or `undefined` when it has not been set yet.
+ */
+function readIfLoaded(read) {
+    try {
+        return read();
+    } catch {
+        return undefined;
+    }
 }
 
 /**
@@ -252,6 +272,9 @@ export async function writeCrashDump(error, source) {
         const appName = 'butler-sheet-icons';
         const nodeVersion = process.version.replace(/^v/, '');
         const platform = `${process.platform}/${process.arch}`;
+        // The version `--version` prints (issue #1278).
+        const version = readIfLoaded(() => appVersion) ?? 'unknown';
+        const packaged = readIfLoaded(() => isSea) ?? null;
 
         const errorType = error?.constructor?.name ?? 'Error';
         const errorMessage = redactSensitivePatterns(error?.message ?? String(error));
@@ -262,12 +285,12 @@ export async function writeCrashDump(error, source) {
             timestamp,
             app: {
                 name: appName,
-                version: process.env.BSI_APP_VERSION || 'unknown',
+                version,
             },
             runtime: {
                 nodeVersion,
                 platform,
-                isSea,
+                isSea: packaged,
             },
             error: {
                 type: errorType,
@@ -303,7 +326,10 @@ export async function writeCrashDump(error, source) {
         // ----------------------------------------------------------------
         // Build plain-text report
         // ----------------------------------------------------------------
-        const executableType = isSea ? 'SEA (packaged)' : 'Node.js';
+        let executableType = 'unknown';
+        if (packaged !== null) {
+            executableType = packaged ? 'SEA (packaged)' : 'Node.js';
+        }
         const textReport = [
             '====================================',
             'BUTLER SHEET ICONS CRASH REPORT',
@@ -311,7 +337,7 @@ export async function writeCrashDump(error, source) {
             `Generated: ${timestamp}`,
             '',
             '=== APPLICATION INFO ===',
-            `Butler Sheet Icons Version: ${process.env.BSI_APP_VERSION || 'unknown'}`,
+            `Butler Sheet Icons Version: ${version}`,
             `Node.js Version: ${nodeVersion}`,
             `Platform: ${platform}`,
             `Executable: ${executableType}`,
