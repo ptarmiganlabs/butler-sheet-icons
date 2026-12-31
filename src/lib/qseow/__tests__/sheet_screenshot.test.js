@@ -1,5 +1,7 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
+import { httpResponse } from '../../browser/test-helpers/login-page.js';
+
 const write = jest.fn().mockResolvedValue(undefined);
 const blur = jest.fn(() => ({ write }));
 const jimpRead = jest.fn().mockResolvedValue({ blur });
@@ -11,7 +13,10 @@ jest.unstable_mockModule('jimp', () => ({
 jest.unstable_mockModule('../../../globals.js', () => ({
     sleep: jest.fn().mockResolvedValue(undefined),
     logger: { debug: jest.fn(), verbose: jest.fn(), info: jest.fn(), warn: jest.fn() },
+    bsiExecutablePath: '/opt/bsi',
+    isSea: false,
 }));
+jest.unstable_mockModule('../../util/image-dir.js', () => ({ removeStaleImage: jest.fn() }));
 
 const { sleep } = await import('../../../globals.js');
 const { captureSheetImage, blurSheetImage } = await import('../sheet-screenshot.js');
@@ -28,7 +33,8 @@ const APP_URL = 'https://sense.example.com/app/aaaa-bbbb';
 const IMG_DIR = './img';
 const APP_ID = 'aaaa-bbbb';
 const SHEET = { qInfo: { qId: 'engine-sheet-1' }, qMeta: { title: 'Sales overview' } };
-const PAGE_TIMEOUT = 90000;
+const PAGE_TIMEOUT = 40000;
+const SHEET_URL = `${APP_URL}/sheet/engine-sheet-1`;
 
 const BASE_OPTIONS = { pagewait: 5, includesheetpart: '1', blurFactor: 5 };
 
@@ -402,5 +408,90 @@ describe('what is kept when a sheet cannot be captured', () => {
         await capture(page);
 
         expect(page.screenshot).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * A page that fails the way a browser does, for what is reported about it (issue #1034).
+ *
+ * @param {object} [opts] - How it fails.
+ * @param {Error} [opts.gotoError] - What the navigation rejects with.
+ * @param {object} [opts.response] - What the navigation resolves with instead.
+ * @param {string} [opts.address] - Where the browser ends up. Default: where it was sent.
+ * @param {boolean} [opts.loginForm] - Whether both fields of the login form are there.
+ *
+ * @returns {object} Page-shaped object.
+ */
+const failingPage = ({ gotoError, response = null, address, loginForm = false } = {}) => {
+    const page = createPage();
+    let sentTo = 'about:blank';
+    page.goto.mockImplementation(async (url) => {
+        sentTo = url;
+        if (gotoError) throw gotoError;
+        return response;
+    });
+    page.waitForSelector.mockImplementation(async (selector) => {
+        throw Object.assign(new Error(`Waiting for selector \`${selector}\` failed`), {
+            name: 'TimeoutError',
+        });
+    });
+    page.url = () => address ?? sentTo;
+    page.title = async () => 'A title';
+    page.screenshot = jest.fn().mockResolvedValue(undefined);
+    page.$.mockImplementation(async (selector) =>
+        loginForm && LOGIN_FIELDS.includes(selector) ? {} : null
+    );
+    return page;
+};
+const LOGIN_FIELDS = ['#username-input', '#password-input'];
+const warnings = () => mockLogger.warn.mock.calls.map(([line]) => line);
+
+describe('what is reported about a sheet that failed (issue #1034)', () => {
+    test('an HTTP error is named, and is then the whole explanation', async () => {
+        const response = httpResponse(500, SHEET_URL, 'Internal Server Error');
+
+        await expect(capture(failingPage({ response }))).rejects.toThrow(
+            /^Waiting for selector `#grid-wrap` failed$/
+        );
+
+        expect(warnings()).toEqual([
+            `QSEOW APP: When sheet 1 failed, the browser was on ${SHEET_URL} (title "A title", HTTP 500 Internal Server Error). Saved a picture of it: ./img/qseow/aaaa-bbbb/sheet-1-failed.png`,
+        ]);
+    });
+
+    test('a session that ended shows as the login form, on another page than asked for', async () => {
+        const page = failingPage({
+            address: 'https://sense.example.com/login?targetId=secret',
+            loginForm: true,
+        });
+
+        await expect(capture(page)).rejects.toThrow('#grid-wrap');
+
+        expect(warnings()).toEqual([
+            `QSEOW APP: When sheet 1 failed, the browser was on https://sense.example.com/login (title "A title"), not on ${SHEET_URL}. The login form was on the page, so the browser was not signed in there. Saved a picture of it: ./img/qseow/aaaa-bbbb/sheet-1-failed.png`,
+        ]);
+    });
+
+    test('with nothing conclusive, says what was waited for', async () => {
+        await expect(
+            capture(failingPage(), { pagewait: 5, includesheetpart: '1' })
+        ).rejects.toThrow('#grid-wrap');
+
+        expect(warnings()).toHaveLength(2);
+        expect(warnings()[1]).toContain(
+            'It waited 40 seconds (--browser-page-timeout) for #grid-wrap, the part of the sheet that --includesheetpart 1 captures, after the 5 seconds that --pagewait gives the page.'
+        );
+    });
+
+    test('a page that loads too slowly is marked as that', async () => {
+        const gotoError = Object.assign(new Error('Navigation timeout of 40000 ms exceeded'), {
+            name: 'TimeoutError',
+        });
+
+        await expect(capture(failingPage({ gotoError }))).rejects.toMatchObject({
+            message: `Navigation timeout of 40000 ms exceeded while opening ${SHEET_URL}. --browser-page-timeout sets the limit.`,
+            pageLoadTimeout: true,
+        });
+        expect(warnings()).toHaveLength(1);
     });
 });

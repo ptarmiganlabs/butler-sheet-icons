@@ -17,7 +17,8 @@ jest.unstable_mockModule('../../../globals.js', () => ({
     bsiExecutablePath: '/opt/bsi',
 }));
 
-jest.unstable_mockModule('../../util/image-dir.js', () => ({ removeStaleImage: jest.fn() }));
+const removeStaleImage = jest.fn();
+jest.unstable_mockModule('../../util/image-dir.js', () => ({ removeStaleImage }));
 
 // The session strategy (issue #1259) has its own suite, qseow_session_login.test.js. Here it is a
 // seam: what matters is when the sign-in helper starts it, checks it and ends it.
@@ -185,7 +186,7 @@ describe('describeHttpFailure', () => {
         );
 
         expect(text).toMatch(
-            /^opening https:\/\/sense\.example\.com\/sense\/app\/app-1 ended on HTTP 401 Unauthorized at https:\/\/sense\.example\.com\/internal_windows_authentication\/\?targetId=1/
+            /^opening https:\/\/sense\.example\.com\/sense\/app\/app-1 ended on HTTP 401 Unauthorized at https:\/\/sense\.example\.com\/internal_windows_authentication\/ - not the app/
         );
     });
 
@@ -201,6 +202,34 @@ describe('describeHttpFailure', () => {
 
         expect(text).toContain('--prefix');
         expect(text).toContain('--skip-login');
+    });
+
+    test.each([
+        [
+            'asks for it',
+            'https://sense.example.com/form/internal_windows_authentication/?a=1',
+            true,
+        ],
+        ['names it in a query only', `${APP_URL}?from=/internal_windows_authentication/`, false],
+    ])('a proxy that %s: Windows authentication is a fact or an if', (_label, address, proven) => {
+        const text = describeIt(httpResponse(401, address));
+
+        expect(
+            text.includes(
+                'The virtual proxy asked for Windows authentication instead of serving its login form. Use --prefix with'
+            )
+        ).toBe(proven);
+        expect(text.includes('If it uses Windows authentication, use --prefix with')).toBe(!proven);
+    });
+
+    test('the same address with its default port written out is the same address', () => {
+        const text = describeHttpFailure(httpResponse(500, APP_URL), {
+            appUrl: APP_URL.replace('.com/', '.com:443/'),
+            host: 'sense.example.com',
+            skipLogin: false,
+        });
+
+        expect(text).toContain('ended on HTTP 500 - not the app');
     });
 
     test('a 400 names the host-allow-list cause as one possibility, with the --host value', () => {
@@ -528,7 +557,7 @@ describe('openQseowAppWithSession (issue #1312)', () => {
             { ...browserFor(page), setCookie },
             { ...OPTIONS, ...options },
             'app-1',
-            { pageTimeout: 90000, cookies: COOKIES, expectedUser }
+            { ...PARAMS, cookies: COOKIES, expectedUser }
         );
         return { result, setCookie };
     };
@@ -594,10 +623,14 @@ describe('openQseowAppWithSession (issue #1312)', () => {
             { loginMethod: 'session' },
             'does not say who is signed in',
         ],
-    ])('says that the session is gone on %s', async (_name, page, more, reason) => {
-        const { result } = await openWith(page(), more);
+    ])('says that the session is gone on %s', async (_name, makePage, more, reason) => {
+        const page = makePage();
+        const { result } = await openWith(page, more);
 
         expect(result).toEqual({ goneBecause: expect.stringContaining(reason) });
+        // The run signs in and opens the app again, so this is not a failure to record.
+        expect(page.screenshot).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     test('says that the session is gone when the proxy asks for Windows authentication', async () => {
@@ -605,6 +638,8 @@ describe('openQseowAppWithSession (issue #1312)', () => {
         page.goto.mockRejectedValue(new Error(`net::ERR_INVALID_AUTH_CREDENTIALS at ${APP_URL}`));
 
         expect((await openWith(page)).result.goneBecause).toContain('Windows authentication');
+        expect(page.screenshot).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
     });
 
     test('the same user in other letter case is the same user', async () => {
@@ -867,5 +902,106 @@ describe('sign-in failures name the skipping option the operator gave (issue #12
                 expect(message).not.toContain('--skip-login');
             }
         });
+    });
+});
+
+describe('what is reported about an app that could not be opened (issue #1034)', () => {
+    const tooSlow = () =>
+        Object.assign(new Error('Navigation timeout of 90000 ms exceeded'), {
+            name: 'TimeoutError',
+        });
+    const warnings = () => logger.warn.mock.calls.map(([line]) => line);
+
+    test('a timeout says what was opened, and keeps a picture', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(tooSlow());
+
+        await expect(open(page)).rejects.toThrow(
+            `Navigation timeout of 90000 ms exceeded while opening ${APP_URL}. --browser-page-timeout sets the limit.`
+        );
+        expect(warnings()).toEqual([
+            `QSEOW APP: When the app could not be opened, the browser was on ${APP_URL} (title "Sales dashboard"). Saved a picture of it: ./img/qseow/app-1/overview-before-failed.png`,
+        ]);
+    });
+
+    test('an HTTP error is named, for a page without a login form', async () => {
+        const page = buildPage(httpResponse(500, APP_URL, 'Internal Server Error'));
+
+        await expect(open(page)).rejects.toThrow('no login form on the page');
+        expect(warnings()[0]).toContain('HTTP 500 Internal Server Error)');
+    });
+
+    test('an HTTP error that the sign-in ended on is named', async () => {
+        const page = buildPage();
+        page.$.mockResolvedValue({});
+        page.waitForNavigation.mockResolvedValue(httpResponse(500, APP_URL, 'Server Error'));
+
+        await expect(open(page)).rejects.toThrow('not authenticated');
+        expect(warnings()[0]).toContain('HTTP 500 Server Error)');
+    });
+
+    test('the login form that is still there after signing in is named', async () => {
+        const page = buildPage();
+        page.$.mockResolvedValue({});
+
+        await expect(open(page)).rejects.toThrow('not authenticated');
+        expect(warnings()[0]).toContain('The login form was on the page');
+    });
+
+    test('an app that opens leaves no picture and no line', async () => {
+        await open(withLoginForm(buildPage(), USERNAME_SELECTOR));
+
+        expect(logger.warn).not.toHaveBeenCalled();
+    });
+
+    test('the overview afterwards has a picture of its own', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(tooSlow());
+
+        await expect(
+            openQseowAppOverviewPage(browserFor(page), OPTIONS, 'app-1', {
+                ...PARAMS,
+                loginPagePrefix: 'loginpage-after',
+            })
+        ).rejects.toThrow('Navigation timeout');
+        expect(warnings()[0]).toContain('/overview-after-failed.png');
+    });
+
+    test('with --login-method session, a page that failed is recorded', async () => {
+        startQpsSessionSignIn.mockResolvedValue({
+            cookieName: 'X-Qlik-Session',
+            end: qpsSessionEnd,
+        });
+        const page = buildPage(httpResponse(500, APP_URL));
+        assertQpsSessionSignedIn.mockRejectedValue(new Error('not signed in'));
+
+        await expect(open(page, { loginMethod: 'session' })).rejects.toThrow('not signed in');
+        expect(warnings()[0]).toContain('HTTP 500)');
+        // Without its session the page is another one, so it is recorded first.
+        expect(qpsSessionEnd).toHaveBeenCalledTimes(1);
+        expect(qpsSessionEnd.mock.invocationCallOrder[0]).toBeGreaterThan(
+            logger.warn.mock.invocationCallOrder[0]
+        );
+    });
+
+    test('a session that could not be made has no page to record', async () => {
+        startQpsSessionSignIn.mockRejectedValue(new Error('no such prefix'));
+        const page = buildPage();
+
+        await expect(open(page, { loginMethod: 'session' })).rejects.toThrow('no such prefix');
+        expect(page.screenshot).not.toHaveBeenCalled();
+        expect(logger.warn).not.toHaveBeenCalled();
+        expect(removeStaleImage).toHaveBeenCalledWith(
+            './img/qseow/app-1/overview-before-failed.png'
+        );
+    });
+
+    test('a timeout on the hub says that the hub was opened', async () => {
+        const page = buildPage();
+        page.goto.mockRejectedValue(tooSlow());
+
+        await expect(signInOnQseowHub(browserFor(page), OPTIONS)).rejects.toThrow(
+            'while opening https://sense.example.com/hub. --browser-page-timeout sets the limit.'
+        );
     });
 });

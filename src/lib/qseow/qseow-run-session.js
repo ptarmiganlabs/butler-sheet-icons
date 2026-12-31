@@ -272,17 +272,22 @@ export const createQseowRunSession = (options) => {
      * Opens an app with the session the run has.
      *
      * @param {string} appId - Qlik Sense app id.
+     * @param {object} params - Where a picture goes if the app cannot be opened.
+     * @param {string} params.imgDir - Root image directory.
+     * @param {string} params.loginPagePrefix - See `openApp`.
      *
      * @returns {Promise<object|null>} The opened app, or null when the session was gone. It has been let
      *     go of by then.
      */
-    const openWithCurrentSession = async (appId) => {
+    const openWithCurrentSession = async (appId, { imgDir, loginPagePrefix }) => {
         const browser = await launch(appId);
         activeLiveView()?.appPhase('opening');
 
         let opened;
         try {
             opened = await openQseowAppWithSession(browser, options, appId, {
+                imgDir,
+                loginPagePrefix,
                 pageTimeout,
                 cookies: current.cookies,
                 expectedUser: current.user,
@@ -451,7 +456,8 @@ export const createQseowRunSession = (options) => {
      * @param {object} params - How to open it.
      * @param {string} params.imgDir - Root image directory.
      * @param {string} params.loginPagePrefix - Basename stem for the login screenshots, which are only
-     *     taken where a sign-in happens.
+     *     taken where a sign-in happens. It also tells whether the app is opened for its sheets or for
+     *     the overview afterwards, which have a picture each when that fails.
      * @param {boolean} [params.waitForSession] - Whether the app is worth waiting for a free session.
      *
      * @returns {Promise<{browser: object, page: object, appUrl: string, hubUrl: string, qpsUserPath: string, refused: boolean}>}
@@ -467,7 +473,7 @@ export const createQseowRunSession = (options) => {
 
         for (;;) {
             const opened =
-                (current && (await openWithCurrentSession(appId))) ??
+                (current && (await openWithCurrentSession(appId, { imgDir, loginPagePrefix }))) ??
                 (await signIn(appId, { imgDir, loginPagePrefix }));
 
             opened.refused = await isRefusedForTooManySessions(opened.page, logger);

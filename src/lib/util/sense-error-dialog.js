@@ -15,6 +15,8 @@
  * see {@link watchForTooManySessions}.
  */
 
+import { isPuppeteerError } from './sheet-failure-evidence.js';
+
 /**
  * The body of the Qlik Sense client's alert dialog.
  *
@@ -215,24 +217,38 @@ export const assertNoSenseErrorDialog = async (page, { insteadOf, ErrorClass, lo
  *
  * @returns {Promise<void>} Resolves once the sheet part exists and no dialog covers it.
  *
- * @throws {Error} When the dialog is showing, or when neither appears within the page timeout.
+ * @throws {Error} When the dialog is showing, or when neither appears within the page timeout. The
+ *     error of a timeout carries the selector as `missingSheetPart`.
  */
 export const waitForSheetPart = async (page, selector, ctx) => {
     const sheetOrDialog = `${selector}, ${SENSE_ERROR_DIALOG_SELECTOR}`;
 
-    try {
-        await page.waitForSelector(sheetOrDialog);
-    } catch (err) {
-        // What is missing is the sheet. Operators search for that message, and the
-        // troubleshooting page quotes it, so it keeps naming the sheet part alone.
-        if (typeof err?.message === 'string') {
-            err.message = err.message.replace(sheetOrDialog, selector);
+    /**
+     * Waits for one of them, and notes on a timeout which sheet part was missing.
+     *
+     * @param {string} wanted - Selector to wait for.
+     *
+     * @returns {Promise<void>} Resolves when it is on the page.
+     */
+    const waitFor = async (wanted) => {
+        try {
+            await page.waitForSelector(wanted);
+        } catch (err) {
+            // What is missing is the sheet. Operators search for that message, and the
+            // troubleshooting page quotes it, so it keeps naming the sheet part alone.
+            if (typeof err?.message === 'string') {
+                err.message = err.message.replace(sheetOrDialog, selector);
+            }
+            if (isPuppeteerError(err, 'TimeoutError')) {
+                err.missingSheetPart = selector;
+            }
+            throw err;
         }
-        throw err;
-    }
+    };
 
+    await waitFor(sheetOrDialog);
     await assertNoSenseErrorDialog(page, ctx);
 
     // Already there, unless it was a dialog on its way in or out that ended the first wait.
-    await page.waitForSelector(selector);
+    await waitFor(selector);
 };

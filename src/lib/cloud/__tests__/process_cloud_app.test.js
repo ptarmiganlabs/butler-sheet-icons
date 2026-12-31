@@ -1066,6 +1066,20 @@ describe('process-cloud-app.js — a sheet with no metadata does not abort the a
         expect(logged).not.toContain("reading 'rank'");
     });
 
+    test.each([
+        ['--browser-page-timeout', 3, 3000],
+        ['90 seconds when it is not set', undefined, 90000],
+    ])('opens a sheet with the limit of %s (issue #1034)', async (_label, seconds, limit) => {
+        const saasInstance = setup([goodSheet('sheet-a', 1)]);
+
+        await processCloudApp('test-app-id', saasInstance, {
+            ...options,
+            browserPageTimeout: seconds,
+        });
+
+        expect(takeSheetScreenshot.mock.calls[0][8]).toBe(limit);
+    });
+
     test('finishes the app, uploading the thumbnails it managed to create', async () => {
         // Getting past the sort is not enough on its own: the show-condition read a few
         // lines further down was unguarded too, so the app still died before the upload

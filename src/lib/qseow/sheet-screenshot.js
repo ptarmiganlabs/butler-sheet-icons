@@ -4,9 +4,10 @@ import { sleep } from '../../globals.js';
 import { QSEOW_SHEET_PART_SELECTORS, QSEOW_SHEET_PART_STARTS_BELOW } from './sheet-parts.js';
 import { sheetWasStillLoading, stillLoadingWarning } from '../util/sheet-loading.js';
 import { fitSheetPartToThumbnailAspect } from '../util/thumbnail-aspect-fit.js';
-import { keepEvidenceOfFailure } from '../util/sheet-failure-evidence.js';
+import { keepEvidenceOfFailure, openPage } from '../util/sheet-failure-evidence.js';
 import { assertNoSenseErrorDialog, waitForSheetPart } from '../util/sense-error-dialog.js';
 import { QseowError } from '../util/errors.js';
+import { QSEOW_LOGIN_FORM } from './qseow-app-session.js';
 
 /**
  * Navigates to a sheet and captures it to disk.
@@ -25,7 +26,7 @@ import { QseowError } from '../util/errors.js';
  * @param {number} iSheetNum - Sheet number.
  * @param {object} options - Options object.
  * @param {object} logger - Logger instance.
- * @param {number} pageTimeout - Navigation timeout in milliseconds.
+ * @param {number} pageTimeout - Page operation timeout in milliseconds.
  *
  * @returns {Promise<{ fileName: string, fileNameShort: string }>} The captured file, full path and
  *     basename. The basename is what the upload and update steps carry.
@@ -52,19 +53,18 @@ export async function captureSheetImage(
 
     const evidence = {
         imagePath: `${imgDir}/qseow/${appId}/sheet-${iSheetNum}-failed.png`,
-        iSheetNum,
+        failure: `sheet ${iSheetNum} failed`,
+        askedFor: sheetUrl,
+        loginSelectors: QSEOW_LOGIN_FORM,
         logPrefix: 'QSEOW APP',
         logger,
+        options,
+        pageTimeout,
     };
 
-    await keepEvidenceOfFailure(page, evidence, async () => {
+    await keepEvidenceOfFailure(page, evidence, async (seen) => {
         // Open sheet in browser, then take screen shot
-        await Promise.all([
-            page.goto(sheetUrl, {
-                waitUntil: 'networkidle2',
-                timeout: pageTimeout,
-            }),
-        ]);
+        seen.response = await openPage(page, sheetUrl, pageTimeout);
 
         await sleep(options.pagewait * 1000);
 

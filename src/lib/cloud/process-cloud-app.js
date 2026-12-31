@@ -260,7 +260,8 @@ export const processCloudApp = async (appId, saasInstance, options, report = nul
                                     sheet,
                                     iSheetNum,
                                     options,
-                                    logger
+                                    logger,
+                                    pageTimeout
                                 );
 
                                 // The extension point's image transform, if the build has one

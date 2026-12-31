@@ -20,6 +20,7 @@ import { activeLiveView } from '../util/run-live.js';
 import { markReported } from '../util/reported-error.js';
 import { logError } from '../util/log-error.js';
 import { registerInterruptAction, interruptAbortSignal } from '../util/interrupt.js';
+import { isPuppeteerError } from '../util/sheet-failure-evidence.js';
 
 /**
  * The flag that keeps the browser off the GPU, and the one `--browser-gpu` takes out (issue #1235).
@@ -613,7 +614,7 @@ export const launchBrowserForApp = async (
         // A launch timeout reads like any other launch failure in the log, but the remedy is
         // completely different - nothing is wrong with the arguments or the certificate setup,
         // the browser simply never reported itself ready. Say so where the distinction is known.
-        const timedOut = err?.name === 'TimeoutError';
+        const timedOut = isPuppeteerError(err, 'TimeoutError');
         if (timedOut) {
             logger.error(
                 `${logPrefix}: The browser did not become ready within ${BROWSER_LAUNCH_TIMEOUT_MS / 1000}s. It was started but never reported a debugging endpoint - usually a browser build that cannot run on this machine, or security software holding it at startup.`

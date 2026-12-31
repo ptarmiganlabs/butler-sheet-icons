@@ -3,6 +3,11 @@ import { launchBrowserForApp, closeBrowserQuietly } from '../browser/browser-lau
 import { CloudError } from '../util/errors.js';
 import { formLogin, assertAuthenticated } from '../browser/form-login.js';
 import { removeStaleImage } from '../util/image-dir.js';
+import {
+    keepEvidenceOfFailure,
+    openPage,
+    prepareOpeningEvidence,
+} from '../util/sheet-failure-evidence.js';
 import { CAPTURE_VIEWPORT } from '../util/thumbnail-aspect.js';
 
 // Selector paths to elements on login page
@@ -10,8 +15,8 @@ const selectorLoginPageUserName = '[id="\u0031-email"]';
 const selectorLoginPageUserPwd = '[id="\u0031-password"]';
 const selectorLoginPageLoginButton = '[id="\u0031-submit"]';
 
-/** The login form, as one set, so the skip-login assertion and the form login cannot disagree. */
-const loginSelectors = {
+/** The login form, as one set, so everything that looks for it looks for the same thing. */
+export const CLOUD_LOGIN_FORM = {
     username: selectorLoginPageUserName,
     password: selectorLoginPageUserPwd,
     submit: selectorLoginPageLoginButton,
@@ -74,54 +79,66 @@ export const openCloudAppOverviewPage = async (
     const appUrl = buildCloudAppUrl(options, appId);
     logger.debug(`App URL: ${appUrl}`);
 
-    await Promise.all([page.goto(appUrl, { waitUntil: 'networkidle2', timeout: pageTimeout })]);
+    const evidence = prepareOpeningEvidence({
+        appImageDir: `${imgDir}/cloud/${appId}`,
+        loginPagePrefix,
+        askedFor: appUrl,
+        loginSelectors: CLOUD_LOGIN_FORM,
+        logPrefix: 'CLOUD APP',
+        logger,
+    });
 
-    await sleep(options.pagewait * 1000);
-    await page.screenshot({ path: `${imgDir}/cloud/${appId}/${loginPagePrefix}-1.png` });
+    return keepEvidenceOfFailure(page, evidence, async (seen) => {
+        seen.response = await openPage(page, appUrl, pageTimeout);
 
-    // Should login be skipped?
-    //
-    // `skipLogin`, not `skiplogin`: Commander camel-cases a hyphenated long
-    // flag, so `--skip-login` lands on `options.skipLogin`. Reading the
-    // run-together spelling gave `undefined`, so this branch was unreachable
-    // and login was always attempted - see issue #890.
-    // Reported by the caller, not here: this helper opens both the main session and the
-    // after-capture session, so logging it here announced a skipped login twice per app.
-    if (options.skipLogin === true) {
-        // Skipped, not proven. If the session the caller was relying on has expired, the browser
-        // is sitting on the login form right now - and without this check BSI would screenshot
-        // that form once per sheet and report the run as successful. Nothing on this path typed a
-        // credential, so a login form here can only mean there was no session to skip to.
-        await assertAuthenticated(page, {
-            selectors: loginSelectors,
+        await sleep(options.pagewait * 1000);
+        await page.screenshot({ path: `${imgDir}/cloud/${appId}/${loginPagePrefix}-1.png` });
+
+        // Should login be skipped?
+        //
+        // `skipLogin`, not `skiplogin`: Commander camel-cases a hyphenated long
+        // flag, so `--skip-login` lands on `options.skipLogin`. Reading the
+        // run-together spelling gave `undefined`, so this branch was unreachable
+        // and login was always attempted - see issue #890.
+        // Reported by the caller, not here: this helper opens both the main session and the
+        // after-capture session, so logging it here announced a skipped login twice per app.
+        if (options.skipLogin === true) {
+            // Skipped, not proven. If the session the caller was relying on has expired, the browser
+            // is sitting on the login form right now - and without this check BSI would screenshot
+            // that form once per sheet and report the run as successful. Nothing on this path typed a
+            // credential, so a login form here can only mean there was no session to skip to.
+            await assertAuthenticated(page, {
+                selectors: CLOUD_LOGIN_FORM,
+                logPrefix: 'CLOUD APP',
+                ErrorClass: CloudError,
+                logger,
+                situation: 'opening the app with --skip-login',
+                remedy:
+                    'The session --skip-login relies on is not signed in. Sign in to Qlik Sense Cloud ' +
+                    'in the browser profile BSI uses, or drop --skip-login and supply credentials.',
+            });
+
+            return { page, appUrl, loginSkipped: true };
+        }
+
+        await formLogin(page, {
+            selectors: CLOUD_LOGIN_FORM,
+            username: `${options.logonuserid}`,
+            password: options.logonpwd,
+            pagewait: options.pagewait,
+            pageTimeout,
+            screenshotPath: `${imgDir}/cloud/${appId}/${loginPagePrefix}-2.png`,
             logPrefix: 'CLOUD APP',
             ErrorClass: CloudError,
             logger,
-            situation: 'opening the app with --skip-login',
-            remedy:
-                'The session --skip-login relies on is not signed in. Sign in to Qlik Sense Cloud ' +
-                'in the browser profile BSI uses, or drop --skip-login and supply credentials.',
+            seen,
+            noFormRemedy:
+                'If that page is the app itself, the browser profile is already signed in to Qlik ' +
+                'Sense Cloud, and --skip-login is how to run against it.',
         });
 
-        return { page, appUrl, loginSkipped: true };
-    }
-
-    await formLogin(page, {
-        selectors: loginSelectors,
-        username: `${options.logonuserid}`,
-        password: options.logonpwd,
-        pagewait: options.pagewait,
-        pageTimeout,
-        screenshotPath: `${imgDir}/cloud/${appId}/${loginPagePrefix}-2.png`,
-        logPrefix: 'CLOUD APP',
-        ErrorClass: CloudError,
-        logger,
-        noFormRemedy:
-            'If that page is the app itself, the browser profile is already signed in to Qlik ' +
-            'Sense Cloud, and --skip-login is how to run against it.',
+        return { page, appUrl, loginSkipped: false };
     });
-
-    return { page, appUrl, loginSkipped: false };
 };
 
 /**

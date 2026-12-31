@@ -7,6 +7,7 @@ import errorCodes from 'enigma.js/error-codes.js';
 
 import { logger } from '../../globals.js';
 import { getErrorCategory } from './error-categorizer.js';
+import { isPuppeteerError } from './sheet-failure-evidence.js';
 import { isInterrupted, interruptAbortSignal } from './interrupt.js';
 import { markSheetFailure } from './run-outcome.js';
 
@@ -252,6 +253,42 @@ export const isSessionLevelFailure = (err) => {
     );
 };
 
+/** Puppeteer's errors for a browser that does not answer any more, or is gone. */
+const BROWSER_CONTACT_ERRORS = ['ProtocolError', 'TargetCloseError', 'ConnectionClosedError'];
+
+/**
+ * Names what a session-level failure lost contact with.
+ *
+ * The same loop talks to the engine and to the browser, and a browser that crashed or hangs ends the
+ * app just as a dropped engine session does. Which of the two it was is in the error.
+ *
+ * @param {Error|unknown} err - A failure {@link isSessionLevelFailure} says yes to.
+ *
+ * @returns {string} How the log line starts.
+ */
+const whatWasLost = (err) =>
+    isPuppeteerError(err, ...BROWSER_CONTACT_ERRORS)
+        ? 'Lost contact with the browser'
+        : 'Lost the engine session';
+
+/** Stands for a page that took too long to load, where Qlik Sense's own words stand for a refusal. */
+const PAGE_LOAD_TIMEOUT = Symbol('page load timeout');
+
+/**
+ * What a sheet failed of, when the next sheet failing of the same means that it is not the sheet.
+ *
+ * Two things are like that: Qlik Sense's error dialog, by its words, and a page that took too long to
+ * load. The second is recognised by the mark `explainPageLoadTimeout` puts on the error, not by its
+ * class: a sheet part that did not appear is a `TimeoutError` too, and that is one sheet's failure
+ * however often it happens.
+ *
+ * @param {Error|unknown} err - Error thrown by a per-sheet worker.
+ *
+ * @returns {string|symbol|undefined} Something to compare, or undefined for any other failure.
+ */
+const repeatableReason = (err) =>
+    err?.senseErrorDialog ?? (err?.pageLoadTimeout === true ? PAGE_LOAD_TIMEOUT : undefined);
+
 /**
  * Renders the WebSocket close event enigma.js attaches to a socket-level rejection.
  *
@@ -331,7 +368,7 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
     let skipped = 0;
     let iSheetNum = 1;
     let sessionFailure;
-    let previousDialog;
+    let previousReason;
     let interrupted = false;
 
     for (const sheet of sheets) {
@@ -356,7 +393,7 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
             } else {
                 attempted += 1;
                 changed += 1;
-                previousDialog = undefined;
+                previousReason = undefined;
             }
         } catch (err) {
             // A sheet that threw was attempted, whatever it was about to return.
@@ -376,13 +413,14 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
                 break;
             }
 
-            // Qlik Sense showed its error dialog instead of the sheet. Once can be about that
-            // sheet; the same words for two sheets running is Qlik Sense refusing the app, and
-            // every sheet after them would cost another page load to hear it again (issue
-            // #1165). Compared rather than interpreted, so it holds in any language. Asked
-            // before `isSessionLevelFailure`, which reads messages, and this one quotes a page.
-            const dialog = err?.senseErrorDialog;
-            if (dialog !== undefined && dialog === previousDialog) {
+            // Qlik Sense showed its error dialog instead of the sheet, or the page took too long to
+            // load. Once can be about that sheet; the same for two sheets running is about the app
+            // or the server, and every sheet after them would cost another page load to hear it
+            // again (issues #1165 and #1034). The dialog is compared rather than interpreted, so it
+            // holds in any language. Asked before `isSessionLevelFailure`, which reads messages: one
+            // of these quotes a page, and the other says "timeout".
+            const reason = repeatableReason(err);
+            if (reason !== undefined && reason === previousReason) {
                 failed += 1;
                 sessionFailure = err;
                 logger.error(
@@ -390,13 +428,13 @@ export const runOverSheets = async (sheets, ctx, processSheet) => {
                 );
                 break;
             }
-            previousDialog = dialog;
+            previousReason = reason;
 
-            if (dialog === undefined && isSessionLevelFailure(err)) {
+            if (reason === undefined && isSessionLevelFailure(err)) {
                 // Not this sheet's fault, and every sheet after it would fail identically.
                 sessionFailure = err;
                 logger.error(
-                    `${logPrefix}: Lost the engine session while processing app ${appId} at sheet ${iSheetNum}, abandoning the remaining sheets: ${err?.message ?? err}${describeCloseEvent(err)}`
+                    `${logPrefix}: ${whatWasLost(err)} while processing app ${appId} at sheet ${iSheetNum}, abandoning the remaining sheets: ${err?.message ?? err}${describeCloseEvent(err)}`
                 );
                 break;
             }
