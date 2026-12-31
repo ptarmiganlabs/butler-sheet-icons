@@ -82,8 +82,11 @@ export const NAME_WIDTH = 20;
 const STRIP_WIDTH = 12;
 
 /**
- * Width of the per-app summary column ("10/11 up", "12/12 cleared"): sized
- * for the removal vocabulary, which is the wider of the two.
+ * Width of the per-app summary column ("10/11 up", "8/9 cleared"). A longer
+ * summary moves only the elapsed time of its own row: "12/12 cleared" by one
+ * column, and "12/12 captured" by two, which only an interrupted app has. Both
+ * still fit 72 columns; an app with 100 sheets or more can overflow its row
+ * here too, as it does in the strip column.
  */
 const SUMMARY_WIDTH = 12;
 
@@ -688,6 +691,24 @@ export const renderSheetStrip = (appEntry, ctx, limit = Infinity) =>
     paintCells(stripForApp(appEntry, ctx.symbols).slice(0, limit), ctx.palette);
 
 /**
+ * The summary of an app's row on a thumbnail run, e.g. `10/11 up`.
+ *
+ * An app that was interrupted before the run wrote to it has captured sheets and no updated ones,
+ * so its row says `captured`, as the verdict does (issue #1225). When the interrupt came during
+ * the writing, `sheetsUpdated` was recorded, and the row says how many sheets that was.
+ *
+ * @param {object} appEntry - A per-app entry from the report.
+ * @param {number} captured - How many of its sheets were captured.
+ * @param {number} sheetCount - How many sheets it has.
+ *
+ * @returns {string} The summary, plain and unpadded.
+ */
+const thumbnailSummary = (appEntry, captured, sheetCount) =>
+    appEntry.interrupted && typeof appEntry.sheetsUpdated !== 'number'
+        ? `${captured}/${sheetCount} captured`
+        : `${appEntry.sheetsUpdated ?? captured}/${sheetCount} up`;
+
+/**
  * One per-app strip row, appended to the board as the app finishes.
  *
  * Append-only by design (issue #1074's open question, resolved): one line per
@@ -743,7 +764,7 @@ export const renderBoardAppRow = (appEntry, { n, total, removal }, ctx) => {
     // different numbers for one app; no-icon sheets show in the strip.
     const summary = removal
         ? `${counts.cleared}/${sheetCount} cleared`
-        : `${appEntry.sheetsUpdated ?? counts.captured}/${sheetCount} up`;
+        : thumbnailSummary(appEntry, counts.captured, sheetCount);
     let summaryPart = padTo(summary, SUMMARY_WIDTH);
     if (appEntry.failed) {
         summaryPart = palette.red(padTo('failed', SUMMARY_WIDTH));

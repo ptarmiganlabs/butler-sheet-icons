@@ -904,6 +904,83 @@ describe('the board on an interrupted run (issue #1107)', () => {
         expect(ascii).toContain(ASCII_SYMBOLS.warning);
     });
 
+    test('the abandoned app row says captured, as the verdict beneath it does (issue #1225)', () => {
+        const report = interruptedReport();
+        const [done, abandoned] = report.apps;
+
+        const doneRow = renderBoardAppRow(done, { n: 1, total: 4, removal: false }, uniCtx());
+        const row = renderBoardAppRow(abandoned, { n: 2, total: 4, removal: false }, uniCtx());
+
+        // It was never written to, so none of its sheets is `up`.
+        expect(row).toContain('1/3 captured');
+        expect(row).not.toMatch(/\bup\b/);
+        expect(doneRow).toContain('2/2 up');
+        // Two sheets of the first app and one of this one.
+        expect(renderBoardVerdict(report, uniCtx())).toContain('3 captured');
+    });
+
+    test.each([0, 1])(
+        'an app interrupted while it was written to says how many are up: %i',
+        (sheetsUpdated) => {
+            const [, abandoned] = interruptedReport().apps;
+
+            const row = renderBoardAppRow(
+                { ...abandoned, sheetsUpdated },
+                { n: 2, total: 4, removal: false },
+                uniCtx()
+            );
+
+            expect(row).toContain(`${sheetsUpdated}/3 up`);
+        }
+    );
+
+    test('an interrupted removal still says how many icons were cleared', () => {
+        const [, abandoned] = interruptedReport().apps;
+
+        const row = renderBoardAppRow(
+            { ...abandoned, sheets: [{ n: 1, title: 'One', action: 'clear', reason: null }] },
+            { n: 2, total: 4, removal: true },
+            uniCtx()
+        );
+
+        expect(row).toContain('1/3 cleared');
+    });
+
+    test('a failed app still says failed, however many sheets were captured', () => {
+        const [, abandoned] = interruptedReport().apps;
+
+        const row = renderBoardAppRow(
+            { ...abandoned, interrupted: false, failed: true },
+            { n: 2, total: 4, removal: false },
+            uniCtx()
+        );
+
+        expect(row).toContain('failed');
+        expect(row).not.toContain('captured');
+    });
+
+    test('its row fits the 72-column gate with two-digit counts', () => {
+        const app = {
+            id: 'app-w',
+            name: 'A name at twenty chars',
+            sheetCount: 12,
+            sheets: Array.from({ length: 12 }, (_, i) => ({
+                n: i + 1,
+                title: `S${i}`,
+                action: 'update',
+                reason: null,
+            })),
+            interrupted: true,
+            durationMs: 372000,
+        };
+
+        for (const ctx of [asciiCtx(), uniCtx()]) {
+            const row = renderBoardAppRow(app, { n: 12, total: 12, removal: false }, ctx);
+            expect(row).toContain('12/12 captured  6m 12s');
+            expect([...row.replace('\n', '')].length).toBeLessThanOrEqual(72);
+        }
+    });
+
     test('a completed app row still gets its tick', () => {
         const [done] = interruptedReport().apps;
 

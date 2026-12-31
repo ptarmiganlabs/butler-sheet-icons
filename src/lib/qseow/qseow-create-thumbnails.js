@@ -188,7 +188,16 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         if (useTag) {
             // Get all apps matching the tag in --qliksensetag. listAppsByTag returns
             // { id, name } so a picker can label them; only the ids matter here.
-            const taggedApps = await listAppsByTag(options);
+            let taggedApps;
+            try {
+                taggedApps = await listAppsByTag(options);
+            } catch (err) {
+                // Resolved before the error is passed on, or the row would vanish with the
+                // animation and nothing would say which step failed (issue #1287). Same in the
+                // Cloud twin.
+                live?.stepFailed('app list');
+                throw err;
+            }
             taggedAppIds = taggedApps.map((app) => app.id);
             appIdsToProcess.push(...taggedAppIds);
         }
