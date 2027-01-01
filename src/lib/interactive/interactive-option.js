@@ -1,5 +1,7 @@
 import { Option } from 'commander';
 
+import { pointToOwnWizard } from './help-pointer.js';
+
 /**
  * The flags the interactive option is declared with.
  *
@@ -40,14 +42,19 @@ export const isInteractiveOption = (option) => option?.long === INTERACTIVE_OPTI
  * the two lists agree, so a command cannot advertise `-i` and then fail to find
  * a wizard for itself at run time.
  *
+ * The command's help ends with how to use it (issue #1104). Added here, so that no command can have
+ * one without the other.
+ *
  * @param {import('commander').Command} command - The command to extend.
  *
  * @returns {import('commander').Command} The same command, for chaining.
  */
 export const addInteractiveOption = (command) =>
-    command.addOption(
-        new Option(
-            INTERACTIVE_OPTION_FLAGS,
-            'Answer questions instead of assembling a command line.\nOptions already supplied - here or through their BSI_* environment variables - are kept and not asked about again.'
+    pointToOwnWizard(
+        command.addOption(
+            new Option(
+                INTERACTIVE_OPTION_FLAGS,
+                'Answer questions instead of assembling a command line.\nOptions already supplied - here or through their BSI_* environment variables - are kept and not asked about again.'
+            )
         )
     );

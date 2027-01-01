@@ -95,6 +95,21 @@ describe('butler-sheet-icons CLI', () => {
         expect(result.status).toBe(0);
     });
 
+    // Issue #1104. Spawned, because the root command is put together in the entry point. Without a
+    // command the help goes to stderr and nothing is asked, also for somebody new.
+    test.each([
+        ['--help', ['--help'], 'stdout', 0],
+        ['no command at all', [], 'stderr', 1],
+    ])('%s ends with how to start the interactive mode', (_name, args, stream, status) => {
+        const result = execCLI(args, { input: '', timeout: 30000 });
+
+        expect(result.status).toBe(status);
+        expect(result[stream].trimEnd()).toMatch(
+            /\n\nNew to Butler Sheet Icons\? [^]+\n {2}butler-sheet-icons interactive$/
+        );
+        expect(result[stream].match(/New to Butler Sheet Icons/g)).toHaveLength(1);
+    });
+
     // Issue #1207. A run Commander refuses never reaches a command's header, so the version has to
     // arrive with the error. Spawned, because the wiring lives in the entry point; not on a
     // terminal, so no blank line ahead of it.

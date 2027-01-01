@@ -2,6 +2,8 @@ import { describe, test, expect } from '@jest/globals';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Command } from 'commander';
+import { buildQseowCommand } from '../../commands/qseow/index.js';
 import { everyLeafCommand } from '../command-tree.js';
 import { specsFromCommand } from '../option-introspect.js';
 import { INTERACTIVE_COMMANDS, NOT_INTERACTIVE, loadWizard } from '../registry.js';
@@ -65,6 +67,57 @@ describe('-i is offered exactly where a wizard exists', () => {
 
         expect(flag.short).toBe('-i');
         expect(flag.attributeName()).toBe(INTERACTIVE_OPTION_ATTRIBUTE);
+    });
+});
+
+/**
+ * A command's help as the user sees it. `helpInformation()` leaves out what `addHelpText()` adds.
+ *
+ * @param {import('commander').Command} command - The command.
+ *
+ * @returns {string} The help output.
+ */
+const helpOf = (command) => {
+    let out = '';
+    command.configureOutput({ writeOut: (chunk) => (out += chunk) });
+    command.outputHelp();
+
+    return out;
+};
+
+describe('the help output ends with how to be asked instead (issue #1104)', () => {
+    test.each(everyLeafCommand().map(({ path, command }) => [path, command]))(
+        '%s says it only if it has a wizard',
+        (path, command) => {
+            const lastLine = helpOf(command).trimEnd().split('\n').at(-1).trim();
+
+            expect(`${path}: ${lastLine === `${path} -i`}`).toBe(
+                `${path}: ${path in INTERACTIVE_COMMANDS}`
+            );
+            expect(helpOf(command).includes('To be asked')).toBe(path in INTERACTIVE_COMMANDS);
+        }
+    );
+
+    test('the command line is the whole one, with the program name, and fits 80 columns', () => {
+        const program = new Command('butler-sheet-icons');
+        program.addCommand(buildQseowCommand());
+        const leaf = program.commands[0].commands.find(
+            ({ options }) => options.some(isInteractiveOption) // the one with a wizard
+        );
+        const added = helpOf(leaf).split('To be asked')[1];
+
+        expect(added).toContain('\n  butler-sheet-icons qseow create-sheet-thumbnails -i\n');
+        expect(`To be asked${added}`.split('\n').every((line) => line.length <= 80)).toBe(true);
+    });
+
+    // A build can add options to a command that has a wizard, before the help is shown.
+    test('an option added later comes before it', () => {
+        const [{ command }] = everyLeafCommand().filter(({ path }) => path in INTERACTIVE_COMMANDS);
+        command.option('--added-later', 'Added by a build.');
+        const help = helpOf(command);
+
+        expect(help).toContain('--added-later');
+        expect(help.indexOf('--added-later')).toBeLessThan(help.indexOf('To be asked'));
     });
 });
 
