@@ -286,4 +286,21 @@ describe('a contributed value that was already supplied', () => {
         expect(runtime.output()).toContain('not asked about again');
         expect(qseowCreateThumbnails.mock.calls[0][0].tileColour).toBe('#abc');
     });
+
+    test('a refused one is asked about after a "no" to its gate too', async () => {
+        const command = registered([tileColour({ section: SECTION })]);
+        const runtime = scriptedRuntime(answers({ [GATE]: false, tileColour: '#def' }));
+
+        await runInteractive({
+            path: PATH,
+            command,
+            runtime,
+            rejectedOptions: {
+                tileColour: { value: 'x', message: 'Not a colour.', source: 'env' },
+            },
+        });
+
+        expect(askedKeys(runtime)).toContain('tileColour');
+        expect(qseowCreateThumbnails.mock.calls[0][0].tileColour).toBe('#def');
+    });
 });

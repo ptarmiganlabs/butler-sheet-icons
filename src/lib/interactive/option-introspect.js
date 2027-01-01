@@ -23,6 +23,10 @@ const SECRET_KEYS = new Set(BSI_SECRET_KEYS.map((key) => key.toLowerCase()));
  * @property {string} [group] - Section heading this question belongs under.
  * @property {string[]} [needs] - Keys that must be answered before this one.
  * @property {QuestionSpec} [fallback] - Used when an async `choices` throws.
+ * @property {Function} [split] - `(text) => string[]`. How the text typed for a `list` question becomes
+ *     entries. Spaces and commas both separate without it.
+ * @property {Function} [join] - `(values) => string`. The text a `list` question opens on for the
+ *     values supplied. Goes with `split`, so that editing the text keeps the values left alone.
  * @property {string[]} [replaces] - Real option keys a synthetic question collects between them, so
  *     the wizard knows a value supplied for one of them is asked about rather than skipped.
  * @property {boolean} [checkOnly] - Set by the driver on a question whose answer was already
@@ -147,6 +151,28 @@ const defaultForOption = (option, env) => {
     }
 
     return option.defaultValue;
+};
+
+/**
+ * What an option makes of the text in its environment variable, as Commander reads it.
+ *
+ * Commander hands the whole text to the option's parser, or, where there is none, stores it as the
+ * one value of an option that takes several. So whether a variable can hold several values is up to
+ * each option.
+ *
+ * @param {import('commander').Option} option - The option.
+ * @param {string} text - The text in the variable.
+ *
+ * @returns {unknown} The value the option would hold.
+ *
+ * @throws {Error} When the option's parser refuses the text.
+ */
+export const valueFromVariable = (option, text) => {
+    if (option.parseArg) {
+        return option.parseArg(text, option.defaultValue);
+    }
+
+    return option.variadic ? [text] : text;
 };
 
 /**

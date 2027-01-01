@@ -17,6 +17,7 @@ import {
     askedUnlessSkipLogin,
     askedOnlyWithChangeAppOwner,
     askedAsGpuQuestion,
+    askedAsSheetNames,
     isSupplied,
     appSourceQuestion,
     appPickerQuestion,
@@ -221,10 +222,12 @@ export default {
      * @param {object} [context] - What the command line and environment already supplied.
      * @param {object} [context.answers] - Those values, keyed by option name. Used as the starting
      *     point for the app and tag questions, which are asked again rather than skipped.
+     * @param {object} [context.refused] - Supplied values that could not be used, keyed the same way.
+     *     A question with one is asked whatever its gate says.
      *
      * @returns {Array} The questions to actually ask.
      */
-    refine(specs, { answers = {} } = {}) {
+    refine(specs, { answers = {}, refused = {} } = {}) {
         const byKey = Object.fromEntries(specs.map((spec) => [spec.key, spec]));
 
         const connection = CONNECTION_KEYS.map((key) => byKey[key])
@@ -443,8 +446,9 @@ export default {
             // asked about and never asked - the exact defect this wizard was
             // rewritten to remove, re-armed by nothing more than moving a key
             // into PER_RUN_KEYS.
-            .map(gatedBy(ADVANCED, ADVANCED_KEYS, answers))
-            .map(gatedBy(FILTERING, SHEET_FILTER_KEYS, answers))
+            .map(gatedBy(ADVANCED, ADVANCED_KEYS, { ...answers, ...refused }))
+            .map(gatedBy(FILTERING, SHEET_FILTER_KEYS, { ...answers, ...refused }))
+            .map(askedAsSheetNames)
             .map(askedAsGpuQuestion)
             // After the gates, never before: gatedBy replaces a question's `when`.
             .map(askedOnlyWithChangeAppOwner);

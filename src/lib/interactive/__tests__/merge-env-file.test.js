@@ -246,3 +246,104 @@ describe('locateAssignments', () => {
         expect([...spanning]).toEqual(['A']);
     });
 });
+
+describe('a setting that gets no value (issue #1355)', () => {
+    const NAME = 'BSI_T';
+    const COMMENT = `# ${NAME} could not be written: why. Give it on the command line, with --t.`;
+    const OLD_COMMENT = [
+        `# ${NAME} could not be written: one of its values has a comma in it,`,
+        "# so they can't be told apart in one variable. Give them on the command line instead.",
+    ];
+    const OLDER_COMMENT = [
+        `# ${NAME} could not be written: the value contains a newline, a single quote and a double quote,`,
+        '# which dotenv cannot represent. Set it yourself before running.',
+    ];
+    const unsaved = { name: NAME, line: COMMENT, unsaved: 'why' };
+    const emptied = { name: NAME };
+    const valued = { name: NAME, line: `${NAME}='new'` };
+
+    test.each([
+        ['once', `A=1\n${NAME}='x'\nB=2\n`, `A=1\n${COMMENT}\nB=2\n`, 'A=1\nB=2\n'],
+        ['twice', `${NAME}=x\nA=1\nexport ${NAME}=y\n`, `A=1\n${COMMENT}\n`, 'A=1\n'],
+        ['over two lines', `${NAME}="x\ny"\nA=1\n`, `${COMMENT}\nA=1\n`, 'A=1\n'],
+        ['in backticks over two lines', `${NAME}=\`x\ny\`\nA=1\n`, `${COMMENT}\nA=1\n`, 'A=1\n'],
+        ['last, with no line ending', `A=1\n${NAME}=x`, `A=1\n${COMMENT}\n`, 'A=1\n'],
+        [
+            'in a CRLF file',
+            `A=1\r\n${NAME}=x\r\nB=2\r\n`,
+            `A=1\r\n${COMMENT}\r\nB=2\r\n`,
+            'A=1\r\nB=2\r\n',
+        ],
+        ['with a quote never closed', `${NAME}='x\nA=1\n`, `${COMMENT}\nA=1\n`, 'A=1\n'],
+    ])('in the file %s', (_where, before, withComment, without) => {
+        expect(mergeEnvContents(before, [unsaved])).toMatchObject({
+            contents: withComment,
+            removed: [NAME],
+        });
+        expect(mergeEnvContents(before, [emptied])).toMatchObject({
+            contents: without,
+            removed: [NAME],
+        });
+    });
+
+    test('a comment about it is replaced, whichever version wrote it', () => {
+        for (const earlier of [[COMMENT], OLD_COMMENT, OLDER_COMMENT, [COMMENT, ...OLD_COMMENT]]) {
+            const before = `A=1\n${earlier.join('\n')}\nB=2\n`;
+
+            expect(mergeEnvContents(before, [unsaved]).contents).toBe(`A=1\n${COMMENT}\nB=2\n`);
+            expect(mergeEnvContents(before, [emptied]).contents).toBe('A=1\nB=2\n');
+            expect(mergeEnvContents(before, [valued]).contents).toBe(`A=1\n${NAME}='new'\nB=2\n`);
+            expect(mergeEnvContents(before, [emptied]).removed).toEqual([]);
+        }
+    });
+
+    test.each([
+        ['above', `${COMMENT}\nA=1\n${NAME}=x\nB=2\n`],
+        ['below', `A=1\n${NAME}=x\nB=2\n${COMMENT}\n`],
+    ])('the new comment goes where the value was, with an older comment %s', (_where, before) => {
+        expect(mergeEnvContents(before, [unsaved]).contents).toBe(`A=1\n${COMMENT}\nB=2\n`);
+    });
+
+    test('with a value below it, only the comment goes', () => {
+        expect(mergeEnvContents(`${COMMENT}\nA=1\n${NAME}=x\n`, [valued]).contents).toBe(
+            `A=1\n${NAME}='new'\n`
+        );
+    });
+
+    test('half of a comment in two lines is left alone', () => {
+        const before = `${OLD_COMMENT[0]}\n# my own note\n`;
+
+        expect(mergeEnvContents(before, [emptied]).contents).toBe(before);
+    });
+
+    test('a comment about another setting stays, and so does one inside a value', () => {
+        const before = `# BSI_TT could not be written: why.\nA="x\n${COMMENT}\ny"\n`;
+
+        expect(mergeEnvContents(before, [emptied]).contents).toBe(before);
+    });
+
+    test('saving twice changes nothing more', () => {
+        const once = mergeEnvContents('A=1\n', [unsaved]).contents;
+
+        expect(mergeEnvContents(once, [unsaved]).contents).toBe(once);
+        expect(once.match(/could not be written/g)).toHaveLength(1);
+    });
+
+    test.each([
+        ['it is still there', `${NAME}: x\n`, 'the old value of BSI_T could not be taken out'],
+        // dotenv ends the value at `c"`, this module at the line after it.
+        ['another one would change', `${NAME}="a\nB="b\nc" d\ne"\n`, ''],
+    ])('refuses when %s', (_why, before, message) => {
+        let contents;
+        try {
+            ({ contents } = mergeEnvContents(before, [emptied]));
+        } catch (err) {
+            expect(err.message).toContain(message);
+            return;
+        }
+
+        const { [NAME]: _gone, ...others } = dotenv.parse(Buffer.from(before));
+        expect(message).toBe('');
+        expect(dotenv.parse(Buffer.from(contents))).toEqual(others);
+    });
+});

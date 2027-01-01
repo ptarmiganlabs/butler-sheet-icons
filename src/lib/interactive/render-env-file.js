@@ -1,4 +1,8 @@
+import dotenv from 'dotenv';
 import { BSI_SECRET_KEYS } from '../util/redact-secrets.js';
+import { toOptionValueList } from '../util/option-values.js';
+import { collectNames } from '../commands/helpers.js';
+import { valueFromVariable } from './option-introspect.js';
 import { emissionsFor } from './to-cli-options.js';
 
 const SECRET_KEYS = new Set(BSI_SECRET_KEYS.map((key) => key.toLowerCase()));
@@ -67,46 +71,125 @@ const savable = (spec) => Boolean(spec.option?.envVar);
  */
 const isSecret = (spec) => spec.secret || SECRET_KEYS.has(spec.key.toLowerCase());
 
+/** Why an answer could not be saved, as the end of a sentence about its option or variable. */
+const REASONS = Object.freeze({
+    severalValues: 'it has several values, and the variable can hold only one',
+    commaInValue: 'one of its values has a comma in it, and the variable separates them by commas',
+    characters: 'its value has characters that a .env file cannot hold',
+});
+
 /**
- * Render one `NAME=value` line, or a commented explanation when it cannot be one.
+ * Render a `NAME=value` line that `dotenv` reads back as exactly this value.
+ *
+ * Read back rather than trusted: in double quotes, which a value with a single quote in it needs,
+ * the two characters `\n` come back as a line break.
  *
  * @param {string} name - The environment variable.
  * @param {unknown} value - The value to write.
  *
- * @returns {string} The line to write.
+ * @returns {string|undefined} The line, or undefined when there is no way to write the value.
  */
-const assign = (name, value) => {
-    const quoted = quoteEnvValue(value);
+const lineFor = (name, value) => {
+    const line = `${name}=${quoteEnvValue(value)}`;
 
-    return quoted === undefined
-        ? `# ${name} could not be written: the value contains a newline, a single quote and a double quote,\n# which dotenv cannot represent. Set it yourself before running.`
-        : `${name}=${quoted}`;
+    return dotenv.parse(Buffer.from(line))[name] === String(value) ? line : undefined;
 };
 
 /**
- * Render the line for an answer that may be a list, joined with commas.
+ * Whether the next run reads these values from one variable that holds them with commas between.
  *
- * Several values cannot be joined when one of them has a comma in it: read back, `North, south` next
- * to `Sales` would be three tags (issue #1093). The comment says so instead of saving other tags
- * than the ones that were picked.
+ * Asked of the option itself, so that an option can't be forgotten here: some split their variable,
+ * some take the whole text as one value, and some refuse it (issue #1355). An app tag is the
+ * exception. Its option keeps the text whole, and the run splits it after asking the server.
  *
- * @param {string} name - The environment variable.
- * @param {unknown} answer - The answer, a list or a single value.
+ * @param {import('commander').Option} option - The option.
+ * @param {string[]} values - The values.
  *
- * @returns {string} The line to write.
+ * @returns {boolean} True when they come back as they are.
  */
-const assignAnswer = (name, answer) => {
-    if (!Array.isArray(answer)) {
-        return assign(name, answer);
+const readsBack = (option, values) => {
+    if (option.parseArg === collectNames) {
+        return values.every((value) => !value.includes(',') && value === value.trim());
     }
 
-    return answer.length > 1 && answer.some((value) => String(value).includes(','))
-        ? `# ${name} could not be written: one of its values has a comma in it,\n# so they can't be told apart in one variable. Give them on the command line instead.`
-        : assign(name, answer.join(','));
+    let read;
+    try {
+        read = toOptionValueList(valueFromVariable(option, values.join(','))).map(String);
+    } catch {
+        return false;
+    }
+
+    return read.length === values.length && read.every((value, index) => value === values[index]);
 };
 
 /**
- * The `NAME=value` lines a set of answers produces, without the file around them.
+ * @typedef {object} EnvEntry
+ * @property {string} name - The environment variable.
+ * @property {string} flag - The option it belongs to, such as `--blur-sheet-title`.
+ * @property {boolean} secret - Whether the value is a credential.
+ * @property {boolean} blurs - Whether the option says which sheets to blur.
+ * @property {string} [line] - The line to write: the assignment, or a comment when there is none.
+ *     Absent for an answer that was emptied: the variable then goes from the file.
+ * @property {string} [unsaved] - Why the value could not be written.
+ * @property {boolean} [placeholder] - Set when the line only says that a credential is to be filled
+ *     in. It must not replace a credential that a file has already.
+ */
+
+/**
+ * What an entry says about its setting, whatever happens to the value.
+ *
+ * @param {import('./option-introspect.js').QuestionSpec} spec - The question.
+ *
+ * @returns {EnvEntry} The entry, with no line in it yet.
+ */
+const settingOf = (spec) => ({
+    name: spec.option.envVar,
+    flag: spec.option.long,
+    secret: isSecret(spec),
+    blurs: /^blurSheet/.test(spec.key),
+});
+
+/**
+ * Work out the entry for one answer.
+ *
+ * A comment is one line, as `merge-env-file.js` has to find it again.
+ *
+ * @param {import('./option-introspect.js').QuestionSpec} spec - The question.
+ * @param {unknown} answer - The answer, a list or a single value.
+ *
+ * @returns {EnvEntry} The entry.
+ */
+const entryFor = (spec, answer) => {
+    const setting = settingOf(spec);
+    const { name, flag } = setting;
+    const values = Array.isArray(answer) ? answer.map(String) : [String(answer)];
+
+    let reason;
+    if (values.length > 1 && !readsBack(spec.option, values)) {
+        reason = spec.option.parseArg === collectNames ? 'commaInValue' : 'severalValues';
+    }
+
+    const line = reason ? undefined : lineFor(name, values.join(','));
+
+    if (line) {
+        return { ...setting, line };
+    }
+
+    const unsaved = REASONS[reason ?? 'characters'];
+    // A password on the command line ends up in the shell's history.
+    const instead = setting.secret
+        ? 'Set the variable in another way'
+        : `Give it on the command line, with ${flag}`;
+
+    return {
+        ...setting,
+        unsaved,
+        line: `# ${name} could not be written: ${unsaved}. ${instead}.`,
+    };
+};
+
+/**
+ * What a set of answers does to a `.env` file, one entry per setting.
  *
  * Shared by the whole-file renderer and the merger, so both decide what to write
  * and how to quote it in exactly one place.
@@ -115,11 +198,17 @@ const assignAnswer = (name, answer) => {
  * @param {object} answers - Answers, keyed by spec key.
  * @param {object} [options] - Rendering options.
  * @param {boolean} [options.includeSecrets] - Write credential values rather than a placeholder.
+ * @param {Set<string>} [options.asked] - The questions that were really put to the user. Only one of
+ *     these can have been emptied on purpose; without it, no setting is taken out of the file.
  * @param {object} [options.env] - Environment, as for {@link emissionsFor}.
  *
- * @returns {Array<{name: string, line: string, secret: boolean}>} One entry per setting.
+ * @returns {EnvEntry[]} One entry per setting.
  */
-export const envAssignments = (specs, answers, { includeSecrets = false, env } = {}) => {
+export const envAssignments = (
+    specs,
+    answers,
+    { includeSecrets = false, asked = new Set(), env } = {}
+) => {
     const out = [];
 
     for (const { spec, emitted } of emissionsFor(specs, answers, { env })) {
@@ -127,34 +216,26 @@ export const envAssignments = (specs, answers, { includeSecrets = false, env } =
             continue;
         }
 
-        if (isSecret(spec)) {
-            const answered = answers[spec.key] !== undefined && answers[spec.key] !== '';
+        const answer = answers[spec.key];
 
-            if (!answered) {
+        if (isSecret(spec)) {
+            if (answer === undefined || answer === '') {
                 continue;
             }
 
-            out.push({
-                name: spec.option.envVar,
-                secret: true,
-                line: includeSecrets
-                    ? assign(spec.option.envVar, answers[spec.key])
-                    : `${spec.option.envVar}=${quoteEnvValue(SECRET_PLACEHOLDER)}`,
-            });
+            out.push(
+                includeSecrets
+                    ? entryFor(spec, answer)
+                    : { ...entryFor(spec, SECRET_PLACEHOLDER), placeholder: true }
+            );
             continue;
         }
 
-        if (!emitted) {
-            continue;
+        if (emitted) {
+            out.push(entryFor(spec, answer));
+        } else if (spec.option.variadic && asked.has(spec.key) && answer?.length === 0) {
+            out.push(settingOf(spec));
         }
-
-        const answer = answers[spec.key];
-
-        out.push({
-            name: spec.option.envVar,
-            secret: false,
-            line: assignAnswer(spec.option.envVar, answer),
-        });
     }
 
     return out;
@@ -175,10 +256,9 @@ export const envAssignments = (specs, answers, { includeSecrets = false, env } =
  * consumers: a saved file therefore reproduces exactly the run the wizard
  * described, rather than approximately.
  *
- * Variadic values are joined with commas rather than spaces. Commander wraps an
- * environment variable in a one-element array **without splitting it**, so a
- * space-separated list would come back as a single value - the trap #895 fixed
- * by giving `--appid` a comma-splitting parser.
+ * Several values are joined with commas, for the options that read them back that
+ * way. Commander wraps an environment variable in a one-element array **without
+ * splitting it**, so for the others the file says in a comment what is missing.
  *
  * @param {string} commandPath - Command the answers belong to, named in the header.
  * @param {import('./option-introspect.js').QuestionSpec[]} specs - The questions asked.
@@ -195,17 +275,19 @@ export const formatEnvFile = (
     answers,
     { includeSecrets = false, env } = {}
 ) => {
+    const assignments = envAssignments(specs, answers, { includeSecrets, env });
+    const unsaved = assignments.some((entry) => entry.unsaved);
     const lines = [
         '# Butler Sheet Icons',
         `# Settings for: butler-sheet-icons ${commandPath}`,
         '#',
         '# Written by the interactive wizard. Values here are picked up automatically',
         '# on the next run from this directory, so the command can be repeated with no',
-        '# options at all.',
+        unsaved
+            ? '# other options than those that a comment below says could not be written.'
+            : '# options at all.',
         '',
     ];
-
-    const assignments = envAssignments(specs, answers, { includeSecrets, env });
 
     for (const entry of assignments) {
         lines.push(entry.line);

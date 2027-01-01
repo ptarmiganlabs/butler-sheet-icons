@@ -14,6 +14,8 @@ import {
     openingOn,
     askedUnlessSkipLogin,
     askedAsGpuQuestion,
+    askedAsSheetNames,
+    idsIn,
     isSupplied,
     appSourceQuestion,
     appPickerQuestion,
@@ -25,7 +27,6 @@ import {
     APP_SOURCES,
     SHEET_FILTER_KEYS,
 } from '../../interactive/spec-ops.js';
-import { toOptionValueList } from '../../util/option-values.js';
 import { labelForApp, labelForCollection } from '../../interactive/labels.js';
 
 // Re-exported so a reader following this wizard finds the labels and the route
@@ -140,10 +141,12 @@ export default {
      * @param {object} [context] - What the command line and environment already supplied.
      * @param {object} [context.answers] - Those values, keyed by option name. Used as the starting
      *     point for the app and collection questions, which are asked again rather than skipped.
+     * @param {object} [context.refused] - Supplied values that could not be used, keyed the same way.
+     *     A question with one is asked whatever its gate says.
      *
      * @returns {Array} The questions to actually ask.
      */
-    refine(specs, { answers = {} } = {}) {
+    refine(specs, { answers = {}, refused = {} } = {}) {
         const byKey = Object.fromEntries(specs.map((spec) => [spec.key, spec]));
 
         const connection = CONNECTION_KEYS.map((key) => byKey[key])
@@ -216,7 +219,7 @@ export default {
                         name: labelForCollection(entry),
                         value: entry.id,
                     })),
-                    supplied: toOptionValueList(answers.collectionid),
+                    supplied: idsIn(answers.collectionid),
                     whenNotListed: () => 'supplied, but no longer on the tenant',
                     write: ctx.write,
                 });
@@ -263,8 +266,9 @@ export default {
             // asked about and never asked - the exact defect this wizard was
             // rewritten to remove, re-armed by nothing more than moving a key
             // into PER_RUN_KEYS.
-            .map(gatedBy(ADVANCED, ADVANCED_KEYS, answers))
-            .map(gatedBy(FILTERING, SHEET_FILTER_KEYS, answers))
+            .map(gatedBy(ADVANCED, ADVANCED_KEYS, { ...answers, ...refused }))
+            .map(gatedBy(FILTERING, SHEET_FILTER_KEYS, { ...answers, ...refused }))
+            .map(askedAsSheetNames)
             .map(askedAsGpuQuestion);
 
         // markPerRun last, over everything: PER_RUN_KEYS in spec-ops.js is the

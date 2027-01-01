@@ -96,7 +96,7 @@ const opensQuote = (fragment) => {
     const text = fragment.trimStart();
     const quote = text[0];
 
-    if (quote !== '"' && quote !== "'") {
+    if (!['"', "'", '`'].includes(quote)) {
         return false;
     }
 
@@ -211,20 +211,231 @@ export const locateAssignments = (lines, keys) => {
     return { found, spanning };
 };
 
+/**
+ * How the comment starts that stands in the file for a value that could not be written.
+ *
+ * @param {string} name - The environment variable.
+ *
+ * @returns {string} The start of the comment.
+ */
+const commentPrefix = (name) => `# ${name} could not be written: `;
+
+/**
+ * The comments of earlier versions, which went on over a second line: how the first line ends, and
+ * the whole second line.
+ */
+const TWO_LINE_COMMENTS = [
+    [
+        'the value contains a newline, a single quote and a double quote,',
+        '# which dotenv cannot represent. Set it yourself before running.',
+    ],
+    [
+        'one of its values has a comma in it,',
+        "# so they can't be told apart in one variable. Give them on the command line instead.",
+    ],
+];
+
+/**
+ * How many lines the wizard's comment about a setting takes up, if one starts here.
+ *
+ * @param {{text: string}[]} lines - The file's lines.
+ * @param {number} index - Where to look.
+ * @param {string} name - The environment variable.
+ *
+ * @returns {number} 1 or 2, or 0 when there is no such comment here.
+ */
+const commentLength = (lines, index, name) => {
+    const { text } = lines[index];
+
+    if (!text.startsWith(commentPrefix(name))) {
+        return 0;
+    }
+
+    const older = TWO_LINE_COMMENTS.find(([ending]) => text === `${commentPrefix(name)}${ending}`);
+
+    if (older) {
+        // Both lines or neither: half a comment left behind would say nothing.
+        return lines[index + 1]?.text === older[1] ? 2 : 0;
+    }
+
+    return 1;
+};
+
+/**
+ * Take settings that get no value, and the wizard's own comments about any setting, out of a file.
+ *
+ * A value that could not be written must not leave an older one in force: the next run would use
+ * it (issue #1355). So every assignment of it goes, earlier duplicates and values that span lines
+ * included, and the comment takes the place of the last one. A comment from an earlier save goes as
+ * well, whatever happens to the setting now.
+ *
+ * @param {{text: string, eol: string, terminated: boolean}[]} lines - The file's lines.
+ * @param {Map<string, {name: string, line?: string, unsaved?: string}>} byName - The entries.
+ *
+ * @returns {{lines: object[], placed: Set<string>, removed: Set<string>}} The lines left, the
+ *     entries that have their line in them already, and the settings whose old value is gone.
+ */
+const takeOut = (lines, byName) => {
+    const gone = new Set();
+    const slots = new Map();
+    const removed = new Set();
+    const assigned = new Set();
+
+    const drop = (name, from, to) => {
+        for (let at = from; at <= to; at += 1) gone.add(at);
+        slots.set(name, from);
+    };
+
+    for (let index = 0; index < lines.length; index += 1) {
+        const [, , key, valueFragment] = ASSIGNMENT.exec(lines[index].text) ?? [];
+
+        if (key) {
+            const quote = opensQuote(valueFragment);
+            const end = (quote && findClosingLine(lines, index, quote)) || index;
+            const entry = byName.get(key);
+
+            if (entry && hasValue(entry)) {
+                assigned.add(key);
+            } else if (entry) {
+                drop(key, index, end);
+                removed.add(key);
+            }
+
+            index = end;
+            continue;
+        }
+
+        for (const name of byName.keys()) {
+            const length = commentLength(lines, index, name);
+
+            if (length > 0) {
+                const taken = slots.get(name);
+                drop(name, index, index + length - 1);
+                // An assignment is the better place for the new line than a comment.
+                if (removed.has(name)) slots.set(name, taken);
+            }
+        }
+    }
+
+    const placed = new Set();
+    const placedAt = new Map();
+
+    for (const [name, at] of slots) {
+        // With an assignment in the file, that line is rewritten instead.
+        if (byName.get(name).line && !assigned.has(name)) {
+            placedAt.set(at, name);
+            placed.add(name);
+        }
+    }
+
+    return {
+        lines: lines.flatMap((line, index) => {
+            if (placedAt.has(index)) {
+                return [{ ...line, text: byName.get(placedAt.get(index)).line }];
+            }
+
+            return gone.has(index) ? [] : [line];
+        }),
+        placed,
+        removed,
+    };
+};
+
+/**
+ * Whether an entry gives its setting a value, rather than a comment or nothing.
+ *
+ * @param {{line?: string, unsaved?: string}} entry - The entry.
+ *
+ * @returns {boolean} True when it is an assignment.
+ */
+const hasValue = (entry) => Boolean(entry.line) && !entry.unsaved;
+
+/**
+ * Check that a file without some settings reads as it did before, apart from our own settings.
+ *
+ * Nothing is saved when it does not. `dotenv` reads some files in ways this module does not
+ * follow, such as `NAME: value`, and an old value that stays in force unseen is what this prevents.
+ *
+ * @param {string} before - The file as it was.
+ * @param {string} after - The file to be written.
+ * @param {Map<string, object>} byName - The entries.
+ *
+ * @returns {void}
+ *
+ * @throws {Error} When an old value is still there, or another setting has changed.
+ */
+const assertTakenOut = (before, after, byName) => {
+    const was = dotenv.parse(Buffer.from(before));
+    const is = dotenv.parse(Buffer.from(after));
+    const keys = new Set([...Object.keys(was), ...Object.keys(is)]);
+
+    for (const key of keys) {
+        const entry = byName.get(key);
+
+        if (entry && !hasValue(entry) && key in is) {
+            throw new Error(
+                `the old value of ${key} could not be taken out of the file, and the next run would use it. Remove it from the file yourself, and save again.`
+            );
+        }
+
+        if (!entry && was[key] !== is[key]) {
+            throw new Error(
+                `${key}, which does not belong to this command, would change. Check the quotes in the file, and save again.`
+            );
+        }
+    }
+};
+
+/**
+ * The credentials in a file that a placeholder would replace.
+ *
+ * "No" to writing the credentials must not cost the operator the ones that the file has already
+ * (issue #1359). Asked of `dotenv`, so that it is about the value that the next run uses, however
+ * it is written.
+ *
+ * @param {string} current - The file as it is.
+ * @param {import('./render-env-file.js').EnvEntry[]} entries - What is going to be applied.
+ *
+ * @returns {Set<string>} The variables to leave alone.
+ */
+const credentialsToKeep = (current, entries) => {
+    const has = dotenv.parse(Buffer.from(current));
+
+    return new Set(
+        entries
+            .filter(
+                ({ name, line, placeholder }) =>
+                    // The placeholder of an earlier save is not a credential.
+                    placeholder && has[name] && has[name] !== dotenv.parse(Buffer.from(line))[name]
+            )
+            .map(({ name }) => name)
+    );
+};
+
 /** Header written above settings appended to a file that did not have them. */
 export const ADDED_HEADER = '# Added by the Butler Sheet Icons wizard';
 
 /**
  * Merge a set of `NAME=value` assignments into an existing file's contents.
  *
- * @param {string} current - The existing file contents.
- * @param {Array<{name: string, line: string}>} assignments - Lines to apply, already quoted.
+ * An entry may also have a comment instead of a value, or no line at all. Then the setting has no
+ * value in the file afterwards. And one with a placeholder is left out when the file has a real value.
  *
- * @returns {{contents: string, updated: string[], added: string[], superseded: string[]}}
- *     The new contents and what changed.
+ * @param {string} current - The existing file contents.
+ * @param {import('./render-env-file.js').EnvEntry[]} allEntries - What to apply, already quoted.
+ *
+ * @returns {{contents: string, updated: string[], added: string[], superseded: string[],
+ *     removed: string[], kept: string[]}} The new contents and what changed. `removed` has the
+ *     settings that had a value and have none now, `kept` the credentials that were left alone.
+ *
+ * @throws {Error} When a setting that gets no value can't be taken out safely.
  */
-export const mergeEnvContents = (current, assignments) => {
-    const lines = toLines(current);
+export const mergeEnvContents = (current, allEntries) => {
+    const kept = credentialsToKeep(current, allEntries);
+    const entries = allEntries.filter((entry) => !kept.has(entry.name));
+    const entriesByName = new Map(entries.map((entry) => [entry.name, entry]));
+    const { lines, placed, removed } = takeOut(toLines(current), entriesByName);
+    const assignments = entries.filter((entry) => entry.line && !placed.has(entry.name));
     const eol = dominantEol(lines);
     const byName = new Map(assignments.map((entry) => [entry.name, entry]));
     const { found, spanning } = locateAssignments(lines, new Set(byName.keys()));
@@ -331,10 +542,16 @@ export const mergeEnvContents = (current, assignments) => {
         }
     }
 
+    if (!entries.every(hasValue)) {
+        assertTakenOut(current, contents, entriesByName);
+    }
+
     return {
         contents,
         updated,
         added,
+        removed: [...removed],
+        kept: [...kept],
         // Left in place because their existing value spans several lines. The
         // new value is in the file and takes effect; the old block is stale and
         // worth telling the operator about.

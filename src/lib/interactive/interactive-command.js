@@ -6,9 +6,12 @@ import { isPromptCancellation } from './prompt-runtime.js';
 import { runSelfTest } from './self-test.js';
 import { runMenu } from './menu.js';
 import { runInteractive } from './index.js';
-import { leafCommandIn } from './command-tree.js';
+import { leafCommandAt, leafCommandIn } from './command-tree.js';
+import { valueFromVariable } from './option-introspect.js';
+import { PER_RUN_KEYS } from './spec-ops.js';
 import { withQuietLogging } from './quiet.js';
 import { noteVersionShown } from '../util/early-stop.js';
+import { isSupplied } from '../util/option-values.js';
 
 /**
  * Run the self-test, treating a cancelled prompt as a normal way to leave.
@@ -32,6 +35,53 @@ const runSelfTestUnlessCancelled = async () => {
 
         throw err;
     }
+};
+
+/**
+ * The environment's values for the questions that describe one run: which apps, which sheets.
+ *
+ * With `-i`, the wizard gets every supplied value from the parsed command line. The menu parses
+ * none, and without these a "no" to `Exclude or blur any sheets?` would drop a sheet to blur that
+ * is named in `.env`, without a word (issue #1354).
+ *
+ * Only these, as they are asked about again whatever was supplied. Any other value handed over
+ * would no longer be asked about here (issue #1358).
+ *
+ * @param {import('commander').Command} command - The command that was chosen.
+ * @param {object} [env] - Environment to read.
+ *
+ * @returns {{presetOptions: object, presetSources: object, rejectedOptions: object}} What
+ *     {@link runInteractive} takes, as `launchInteractive` gives it for `-i`.
+ */
+export const perRunValuesFrom = (command, env = process.env) => {
+    const presetOptions = {};
+    const presetSources = {};
+    const rejectedOptions = {};
+
+    for (const option of command.options) {
+        const key = option.attributeName();
+
+        const value = env[option.envVar];
+
+        // A variable with nothing in it supplies nothing, and there would be nothing to ask about.
+        if (!PER_RUN_KEYS.includes(key) || !isSupplied(value)) {
+            continue;
+        }
+
+        try {
+            presetOptions[key] = valueFromVariable(option, value);
+            presetSources[key] = 'env';
+        } catch (err) {
+            // Only the refusal that Commander itself would act on, as in mandatory-relaxation.js.
+            if (err?.code !== 'commander.invalidArgument') {
+                throw err;
+            }
+
+            rejectedOptions[key] = { value, message: err.message, source: 'env' };
+        }
+    }
+
+    return { presetOptions, presetSources, rejectedOptions };
 };
 
 /**
@@ -61,10 +111,9 @@ const runWizardUnlessCancelled = async (root) => {
             return true;
         }
 
-        return await runInteractive({
-            path,
-            command: root ? leafCommandIn(root, path) : undefined,
-        });
+        const command = root ? leafCommandIn(root, path) : leafCommandAt(path);
+
+        return await runInteractive({ path, command, ...perRunValuesFrom(command) });
     } catch (err) {
         if (isPromptCancellation(err)) {
             logger.info('Cancelled. Nothing was changed.');
