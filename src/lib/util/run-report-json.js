@@ -389,7 +389,14 @@ const selectionDocument = (selection) => {
         named: selection.named,
         fromSelector: selection.fromSelector,
         total: selection.total,
-        selector: selector ? { option: selector.option, value: selector.value } : null,
+        selector: selector
+            ? {
+                  option: selector.option,
+                  // A string whatever the number of values, as it was before there could be several.
+                  value: selector.value,
+                  values: selector.values.map(({ value, apps }) => ({ value, apps })),
+              }
+            : null,
     };
 };
 

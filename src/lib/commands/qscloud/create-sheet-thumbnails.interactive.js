@@ -1,6 +1,6 @@
 import QlikSaas from '../../cloud/cloud-repo.js';
 import { qscloudTestConnection } from '../../cloud/cloud-test-connection.js';
-import { listCollections, listApps, listAppsByCollection } from '../../cloud/cloud-apps.js';
+import { listCollections, listApps, listAppsByCollections } from '../../cloud/cloud-apps.js';
 import { qscloudCreateThumbnails } from '../../cloud/cloud-create-thumbnails.js';
 import {
     CLOUD_LOGON_CREDENTIALS,
@@ -18,12 +18,14 @@ import {
     appSourceQuestion,
     appPickerQuestion,
     typedAppQuestion,
+    groupingRows,
     resolvesToApps,
     markPerRun,
     APP_SOURCE,
     APP_SOURCES,
     SHEET_FILTER_KEYS,
 } from '../../interactive/spec-ops.js';
+import { toOptionValueList } from '../../util/option-values.js';
 import { labelForApp, labelForCollection } from '../../interactive/labels.js';
 
 // Re-exported so a reader following this wizard finds the labels and the route
@@ -193,9 +195,9 @@ export default {
             ...openingOn(
                 {
                     ...byKey.collectionid,
-                    type: 'select',
-                    message: 'Which collection?',
-                    hint: 'Every app in it is updated, on top of any apps named below.',
+                    type: 'checkbox',
+                    message: 'Which collections?',
+                    hint: 'Every app in them is updated, on top of any apps named below. Tick none to use no collection.',
                 },
                 answers.collectionid
             ),
@@ -208,30 +210,28 @@ export default {
                 ctx.answers[APP_SOURCE] === APP_SOURCES.GROUPED || isSupplied(answers.collectionid),
             choices: async (ctx) => {
                 const collections = await listCollections(ctx.clients.tenant);
-                const picked = collections.map((entry) => ({
-                    name: labelForCollection(entry),
-                    value: entry.id,
-                }));
 
-                // Off the collection route this question exists only because a
-                // collection was already supplied, so "I do not want it after
-                // all" has to be expressible. A select with no such choice would
-                // make a supplied collection impossible to drop. On the
-                // collection route it is how apps are being chosen, so there is
-                // nothing for "none" to mean.
-                return ctx.answers[APP_SOURCE] === APP_SOURCES.GROUPED
-                    ? picked
-                    : [{ name: 'None - do not add a collection', value: '' }, ...picked];
+                return groupingRows({
+                    rows: collections.map((entry) => ({
+                        name: labelForCollection(entry),
+                        value: entry.id,
+                    })),
+                    supplied: toOptionValueList(answers.collectionid),
+                    whenNotListed: () => 'supplied, but no longer on the tenant',
+                    write: ctx.write,
+                });
             },
             probe: resolvesToApps({
                 groupingKey: 'collectionid',
-                resolve: (ctx) =>
-                    listAppsByCollection(ctx.clients.tenant, ctx.answers.collectionid),
+                resolve: async (ctx, values) =>
+                    (await listAppsByCollections(ctx.clients.tenant, values)).map(
+                        ({ id, apps }) => ({ value: id, apps })
+                    ),
                 whenEmpty: (value) => `Collection '${value}' holds no apps.`,
                 whenFound: (count, value) =>
                     `${count} app(s) are in collection '${value}' and will be updated.`,
             }),
-            fallback: { type: 'input', message: 'Collection id (could not fetch the list)' },
+            fallback: { type: 'list', message: 'Collection id(s) (could not fetch the list)' },
         };
 
         const app = appPickerQuestion({

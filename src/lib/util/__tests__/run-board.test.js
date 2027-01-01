@@ -51,7 +51,11 @@ const makeReport = () => ({
     selection: {
         named: 1,
         fromSelector: 3,
-        selector: { option: 'qliksensetag', value: 'updateSheetThumbnails' },
+        selector: {
+            option: 'qliksensetag',
+            value: 'updateSheetThumbnails',
+            values: [{ value: 'updateSheetThumbnails', apps: 3 }],
+        },
         total: 3,
     },
     plan: {
@@ -767,6 +771,16 @@ describe('sheet numbers and titles that match nothing, on the board (issue #1280
 
     test('nothing when one of the apps has the sheet', () => {
         expect(renderBoardVerdict(reportWith([]), uniCtx())).not.toContain('NO MATCH');
+    });
+
+    test('a tag that no app carries has the same line (issue #1093)', () => {
+        const report = reportWith([]);
+        report.selection.selector.values.push({ value: 'Finance', apps: 0 });
+        const text = 'NO MATCH: --qliksensetag "Finance" matched no app';
+
+        expect(renderBoardVerdict(report, uniCtx(true))).toContain(
+            `    ${createPalette(true).yellow(text)}`
+        );
     });
 });
 

@@ -13,11 +13,9 @@ import {
 import { qseowProcessApp } from './qseow-process-app.js';
 import { createQseowRunSession } from './qseow-run-session.js';
 import { qseowPlanApp } from './qseow-plan-app.js';
-import { listAppsByTag } from './qseow-app-lookup.js';
+import { resolveQseowAppSelection } from './qseow-app-selection.js';
 import { readQseowPlanFacts } from './qseow-tagged-sheets.js';
 import { runQseowAppTagPreflight, runQseowSheetTagPreflight } from './qseow-preflight.js';
-import { isSupplied } from '../util/option-values.js';
-import { toAppIdList } from '../util/app-ids.js';
 import { QSEOW_SHEET_PARTS, QSEOW_SHEET_PART_LABELS } from './sheet-parts.js';
 import { logError } from '../util/log-error.js';
 import { noteJsonRunError } from '../util/run-report-json.js';
@@ -49,7 +47,7 @@ import { qseowAppOwners, resolveQseowOwnerTarget } from './qseow-app-owner.js';
  * @param {string} givenOptions.contentlibrary - Name of content library where thumbnails will be stored.
  * @param {string[]} givenOptions.appid - IDs of apps for which thumbnails will be created. Added to
  *     whatever `qliksensetag` matches rather than replacing it.
- * @param {string} givenOptions.qliksensetag - Tag for which apps will be processed.
+ * @param {string[]} givenOptions.qliksensetag - Tags for which apps will be processed. An app needs one of them.
  * @param {string} givenOptions.includesheetpart - Optional parameter to include sheet parts in the thumbnails. Values: 1, 2, 3, 4. Normalised to a string on entry, so a number is also accepted.
  * @param {string} givenOptions.certfile - Path to certificate file.
  * @param {string} givenOptions.certkeyfile - Path to certificate key file.
@@ -95,8 +93,6 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         logger.verbose(`Running as standalone app: ${isSea}`);
         logger.debug(`BSI executable path: ${bsiExecutablePath}`);
         logger.debug(`Options: ${JSON.stringify(redactOptions(options), null, 2)}`);
-
-        const appIdsToProcess = [];
 
         // Commander always yields a string here (.default('1') and .env() both produce
         // strings), but programmatic and test callers may pass a number. Normalise once so the
@@ -167,45 +163,30 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         // too: a dry run that passes and a real run that then refuses would be worse than none.
         await runQseowSheetTagPreflight(options, live);
 
-        // The tag --qliksensetag selects apps by must exist as well (issue #1286). One that does
+        // Every tag --qliksensetag selects apps by must exist as well (issue #1286). One that does
         // not selects no apps: without --appid the run would stop with "No apps to process", which
         // reads like a tag nobody has put on an app yet, and with --appid it would quietly process
         // only the named apps. Checked before the app list is read, on dry runs too.
-        await runQseowAppTagPreflight(options, live);
+        const appTags = await runQseowAppTagPreflight(options, live);
 
-        // Apps named directly. --appid is variadic, so this is a list.
-        const namedAppIds = toAppIdList(options.appid);
-        appIdsToProcess.push(...namedAppIds);
-
-        // --appid and --qliksensetag are additive, not alternatives: apps named either
-        // way are all processed. runOverApps() dedupes, so an app that is both named by
-        // --appid and carries the tag is still processed once.
+        // The apps named by --appid and those carrying one of the tags. By the tags the check above
+        // found, not by options.qliksensetag, which may hold several of them as one value.
         live?.beginStep('app list');
-        let taggedAppIds = [];
-        // The same rule the pre-flight applied: a blank --qliksensetag is no tag at all, neither
-        // looked up nor refused.
-        const useTag = isSupplied(options.qliksensetag);
-        if (useTag) {
-            // Get all apps matching the tag in --qliksensetag. listAppsByTag returns
-            // { id, name } so a picker can label them; only the ids matter here.
-            let taggedApps;
-            try {
-                taggedApps = await listAppsByTag(options);
-            } catch (err) {
-                // Resolved before the error is passed on, or the row would vanish with the
-                // animation and nothing would say which step failed (issue #1287). Same in the
-                // Cloud twin.
-                live?.stepFailed('app list');
-                throw err;
-            }
-            taggedAppIds = taggedApps.map((app) => app.id);
-            appIdsToProcess.push(...taggedAppIds);
+        let selection;
+        try {
+            selection = await resolveQseowAppSelection(options, appTags);
+        } catch (err) {
+            // Resolved before the error is passed on, or the row would vanish with the
+            // animation and nothing would say which step failed (issue #1287). Same in the
+            // Cloud twin.
+            live?.stepFailed('app list');
+            throw err;
         }
 
         // Plan-time facts for the run card: published-app count and the tag
         // rules' match counts across the selected apps. Read-only, and
         // degrades to nulls rather than failing the run.
-        const planFacts = await readQseowPlanFacts(options, appIdsToProcess);
+        const planFacts = await readQseowPlanFacts(options, selection.appIds);
 
         // Resolved only now, after every pre-run read: the row states what
         // the loop will actually iterate. Counts come from the same
@@ -214,11 +195,11 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         // resolves the row as FAILED, because the very next thing the run
         // does is abort with "No apps to process" (issue #1110).
         if (live) {
-            const counts = selectionCounts({ namedAppIds, selectorAppIds: taggedAppIds });
+            const counts = selectionCounts(selection);
             const detail = [
                 `${counts.total} apps`,
                 `${counts.named} named`,
-                ...(useTag ? [`${counts.fromSelector} tagged`] : []),
+                ...(selection.selector ? [`${counts.fromSelector} tagged`] : []),
             ].join(live.sep);
             if (counts.total === 0) {
                 live.stepFailed('app list', detail);
@@ -232,7 +213,7 @@ export const qseowCreateThumbnails = async (givenOptions) => {
         // nothing. Skipped for an empty selection: the run is about to stop with "No apps to
         // process", and with --skip-login finding out takes a browser sign-in.
         let ownerTarget = null;
-        if (options.changeAppOwner === true && appIdsToProcess.length > 0) {
+        if (options.changeAppOwner === true && selection.appIds.length > 0) {
             live?.beginStep('app owner');
             try {
                 ownerTarget = await resolveQseowOwnerTarget(options, { dryRun, runSession });
@@ -263,10 +244,7 @@ export const qseowCreateThumbnails = async (givenOptions) => {
             dryRun,
             options,
             rung,
-            appIds: appIdsToProcess,
-            namedAppIds,
-            selectorAppIds: taggedAppIds,
-            selector: useTag ? { option: 'qliksensetag', value: options.qliksensetag } : null,
+            ...selection,
             plan: {
                 target: {
                     platform: 'qseow',

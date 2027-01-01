@@ -220,6 +220,11 @@ const describeFailedCheck = (spec, failure, ctx) => {
     return `${lines.join('\n')}\n`;
 };
 
+// The entries in the text typed for a `list` question. A question whose values may hold spaces or
+// commas, such as the names of tags, brings its own `split`: cut at spaces, "Nightly thumbnails"
+// would be two tags.
+const entriesIn = (spec, text) => (spec.split ?? splitEntries)(text);
+
 // The text shown for a choice, which may be a bare value or a {name, value}.
 const labelOf = (choice) =>
     typeof choice === 'object' && choice !== null ? choice.name : String(choice);
@@ -271,10 +276,12 @@ export const CONFIG_BUILDERS = Object.freeze({
         );
         const check = (value) => chosen.has(String(value).toLowerCase());
 
+        // A choice may say itself whether it is ticked, for a question whose supplied values are
+        // not simply values of choices: one value can stand for several tags (issue #1093).
         return {
             choices: (choices ?? []).map((choice) =>
                 typeof choice === 'object' && choice !== null
-                    ? { ...choice, checked: check(choice.value) }
+                    ? { ...choice, checked: choice.checked ?? check(choice.value) }
                     : { value: choice, name: String(choice), checked: check(choice) }
             ),
             // The prompt hands its validator the *selected choices* - whole
@@ -372,7 +379,7 @@ export const textConfig = (spec) => {
 
     if (spec.validate) {
         const validate =
-            spec.type === 'list' ? (value) => spec.validate(splitEntries(value)) : spec.validate;
+            spec.type === 'list' ? (value) => spec.validate(entriesIn(spec, value)) : spec.validate;
 
         // An optional option has to be leaveable. `--port` on qseow is the case
         // that showed this up: it takes no default, so the CLI is happy without
@@ -529,7 +536,8 @@ export const askQuestions = async (specs, ctx = {}, { runtime = defaultRuntime }
 
             // Answers are written back as we go, so a later question's `when` or
             // `choices` sees everything said so far.
-            answers[spec.key] = asked.type === 'list' ? splitEntries(raw) : normalized(spec, raw);
+            answers[spec.key] =
+                asked.type === 'list' ? entriesIn(asked, raw) : normalized(spec, raw);
 
             if (!spec.probe) {
                 break;

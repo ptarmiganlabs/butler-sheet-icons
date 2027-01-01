@@ -82,9 +82,10 @@ const buildCloudRemoveSheetIconsCommand = () => {
         )
         .addOption(
             new Option(
-                '--collectionid <id>',
-                'Used to control which Sense apps should have their sheets updated with new icons. All apps in this collection will be updated'
+                '--collectionid <id...>',
+                'Used to control which Sense apps should have their sheets updated with new icons. All apps in these collections will be updated, each one once. Several ids can be given, separated by spaces or commas.'
             )
+                .argParser(collectAppIds)
                 .default('')
                 .env('BSI_QSCLOUD_RSI_COLLECTIONID')
         );

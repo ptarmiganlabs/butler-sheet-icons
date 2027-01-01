@@ -20,6 +20,7 @@ import {
 } from '../run-report-json.js';
 import {
     createRunReport,
+    buildAppSelector,
     recordSelection,
     addAppToReport,
     recordAppOwner,
@@ -29,6 +30,11 @@ import { INTERRUPT_SOURCES, markInterrupted, resetInterruptState } from '../inte
 
 const T0 = Date.parse('2026-12-15T10:00:00.000Z');
 const T1 = Date.parse('2026-12-15T10:05:00.000Z');
+
+/** The tag that both apps of {@link twoAppReport} carry. */
+const SELECTOR = buildAppSelector('qliksensetag', [
+    { value: 'nightly', appIds: ['app-1', 'app-2'] },
+]);
 
 /**
  * Captures what the emitter writes, instead of stdout.
@@ -57,7 +63,7 @@ const twoAppReport = () => {
     recordSelection(report, {
         namedAppIds: ['app-1'],
         selectorAppIds: ['app-1', 'app-2'],
-        selector: { option: 'qliksensetag', value: 'nightly' },
+        selector: SELECTOR,
     });
 
     const ok = addAppToReport(report, { id: 'app-1', name: 'Sales', sheetCount: 2 });
@@ -451,7 +457,32 @@ describe('the document', () => {
             named: 1,
             fromSelector: 2,
             total: 2,
-            selector: { option: 'qliksensetag', value: 'nightly' },
+            selector: {
+                option: 'qliksensetag',
+                value: 'nightly',
+                values: [{ value: 'nightly', apps: 2 }],
+            },
+        });
+    });
+
+    test('several tags: `value` stays a string, and `values` has them one by one', () => {
+        const report = twoAppReport();
+        report.selection.selector = buildAppSelector('qliksensetag', [
+            { value: 'nightly', appIds: ['app-1', 'app-2'] },
+            { value: 'Monthly, first', appIds: ['app-1'] },
+            { value: 'unused', appIds: [] },
+        ]);
+
+        // The same version: a program that reads `value` finds what it always did.
+        expect(build({ report }).schemaVersion).toBe(1);
+        expect(build({ report }).selection.selector).toEqual({
+            option: 'qliksensetag',
+            value: 'nightly,Monthly, first,unused',
+            values: [
+                { value: 'nightly', apps: 2 },
+                { value: 'Monthly, first', apps: 1 },
+                { value: 'unused', apps: 0 },
+            ],
         });
     });
 

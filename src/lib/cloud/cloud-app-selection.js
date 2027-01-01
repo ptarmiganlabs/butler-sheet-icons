@@ -1,11 +1,12 @@
 import { logger } from '../../globals.js';
-import { listAppsByCollection } from './cloud-apps.js';
+import { listAppsByCollections } from './cloud-apps.js';
 import { toAppIdList } from '../util/app-ids.js';
 import { CloudError } from '../util/errors.js';
-import { isSupplied } from '../util/option-values.js';
+import { isSupplied, toOptionValueList } from '../util/option-values.js';
+import { buildAppSelector } from '../util/run-report.js';
 
 /**
- * The apps in the collection `--collectionid` names.
+ * The apps in the collections `--collectionid` names.
  *
  * Only a missing collection is reworded, to name the option the value came from (issue #1291): the
  * operator may have set it in the environment or a `.env` file, and the id alone does not say
@@ -13,16 +14,17 @@ import { isSupplied } from '../util/option-values.js';
  * through unchanged.
  *
  * @param {object} saasInstance - QlikSaas object.
- * @param {string} collectionId - The value of `--collectionid`.
+ * @param {string[]} collectionIds - The values of `--collectionid`.
  *
- * @returns {Promise<Array<{id: string, name: string}>>} The apps in the collection.
+ * @returns {Promise<Array<{id: string, apps: Array<{id: string, name: string}>}>>} The collections,
+ *     each with its apps.
  *
- * @throws {CloudError} If the collection does not exist on the tenant.
- * @throws {Error} If the tenant failed to answer, exactly as `listAppsByCollection` threw it.
+ * @throws {CloudError} If a collection does not exist on the tenant.
+ * @throws {Error} If the tenant failed to answer, exactly as `listAppsByCollections` threw it.
  */
-const appsFromCollectionOption = async (saasInstance, collectionId) => {
+const appsFromCollectionOption = async (saasInstance, collectionIds) => {
     try {
-        return await listAppsByCollection(saasInstance, collectionId);
+        return await listAppsByCollections(saasInstance, collectionIds);
     } catch (err) {
         if (err?.code !== 'COLLECTION_NOT_FOUND') {
             throw err;
@@ -42,9 +44,9 @@ const appsFromCollectionOption = async (saasInstance, collectionId) => {
  *
  * `--appid` and `--collectionid` are additive, not alternatives: apps named
  * either way are all processed, and `runOverApps()` dedupes, so an app that is
- * both named and in the collection is still processed once. Shared by
- * create-sheet-thumbnails and remove-sheet-icons, which carried identical
- * copies of this block.
+ * both named and in a collection, or in two of them, is still processed once.
+ * Shared by create-sheet-thumbnails and remove-sheet-icons, which carried
+ * identical copies of this block. The QSEoW twin is `resolveQseowAppSelection`.
  *
  * A blank `--collectionid` is no collection, as everywhere else a value is tested for having been
  * given - see `isSupplied`. It used to be looked up on the tenant, and refused as a collection
@@ -53,31 +55,36 @@ const appsFromCollectionOption = async (saasInstance, collectionId) => {
  * @param {object} saasInstance - QlikSaas object.
  * @param {object} options - The command's options bag.
  * @param {string[]} [options.appid] - Apps named directly.
- * @param {string} [options.collectionid] - Collection whose apps are added.
+ * @param {string|string[]} [options.collectionid] - Collections whose apps are added.
  *
- * @returns {Promise<{appIds: string[], namedAppIds: string[], selectorAppIds: string[], selector: {option: string, value: string}|null}>}
- *     The selection, shaped for `runOverAppsWithReport`.
+ * @returns {Promise<{appIds: string[], namedAppIds: string[], selectorAppIds: string[], selector: object|null}>}
+ *     The selection, shaped for `runOverAppsWithReport`. `selector` is from `buildAppSelector`.
  *
  * @throws {CloudError} If `--collectionid` names a collection that is not on the tenant.
- * @throws {Error} If the tenant failed to answer when the collection was looked up.
+ * @throws {Error} If the tenant failed to answer when the collections were looked up.
  */
 export const resolveCloudAppSelection = async (saasInstance, options) => {
     const namedAppIds = toAppIdList(options.appid);
-    const appIds = [...namedAppIds];
+    const collectionIds = [
+        ...new Set(toOptionValueList(options.collectionid).filter((id) => isSupplied(id))),
+    ];
 
-    let selectorAppIds = [];
-    const useCollection = isSupplied(options.collectionid);
-    if (useCollection) {
-        const apps = await appsFromCollectionOption(saasInstance, options.collectionid);
-        logger.verbose(`Collection '${options.collectionid}' exists`);
-        selectorAppIds = apps.map((app) => app.id);
-        appIds.push(...selectorAppIds);
+    const collections =
+        collectionIds.length > 0 ? await appsFromCollectionOption(saasInstance, collectionIds) : [];
+    for (const { id } of collections) {
+        logger.verbose(`Collection '${id}' exists`);
     }
 
+    const matches = collections.map(({ id, apps }) => ({
+        value: id,
+        appIds: apps.map((app) => app.id),
+    }));
+    const selectorAppIds = matches.flatMap(({ appIds }) => appIds);
+
     return {
-        appIds,
+        appIds: [...namedAppIds, ...selectorAppIds],
         namedAppIds,
         selectorAppIds,
-        selector: useCollection ? { option: 'collectionid', value: options.collectionid } : null,
+        selector: buildAppSelector('collectionid', matches),
     };
 };

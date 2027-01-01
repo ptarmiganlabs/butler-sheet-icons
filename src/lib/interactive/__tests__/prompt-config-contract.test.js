@@ -63,7 +63,7 @@ const CHOICES = [
  * branch on, not a value forwarded anywhere, and every builder is entitled to
  * read it.
  */
-const GOVERNED_FIELDS = ['default', 'validate', 'required'];
+const GOVERNED_FIELDS = ['default', 'validate', 'required', 'split'];
 
 /** Read by every builder without needing a decision, being what selects one. */
 const DISCRIMINATOR_FIELDS = new Set(['type', 'key', 'message']);
@@ -94,6 +94,7 @@ const DECISIONS = {
             verdict: 'honours',
             why: 'folded into validate: an optional question has to be leaveable, a required one not',
         },
+        split: { verdict: 'ignores', why: 'the text is the answer, so there is nothing to cut up' },
     },
 
     list: {
@@ -103,12 +104,17 @@ const DECISIONS = {
         },
         validate: { verdict: 'emits', why: 'wrapped to split the text into entries first' },
         required: { verdict: 'honours', why: 'folded into validate, as for input' },
+        split: {
+            verdict: 'honours',
+            why: 'how the typed text becomes entries, for names that may hold spaces or commas',
+        },
     },
 
     number: {
         default: { verdict: 'emits', why: 'as for input' },
         validate: { verdict: 'emits', why: 'as for input' },
         required: { verdict: 'honours', why: 'folded into validate, as for input' },
+        split: { verdict: 'ignores', why: 'a number is one value' },
     },
 
     password: {
@@ -124,6 +130,7 @@ const DECISIONS = {
             why: 'the one thing a masked prompt can still do with a spec is judge what was typed',
         },
         required: { verdict: 'honours', why: 'folded into validate, as for input' },
+        split: { verdict: 'ignores', why: 'the text is the answer, as for input' },
     },
 
     confirm: {
@@ -139,6 +146,7 @@ const DECISIONS = {
             verdict: 'ignores',
             why: 'a confirm always produces an answer, so there is nothing to require',
         },
+        split: { verdict: 'ignores', why: 'yes or no is one value' },
     },
 
     select: {
@@ -157,6 +165,7 @@ const DECISIONS = {
             verdict: 'ignores',
             why: 'a select always returns one of its choices; no select question is required today',
         },
+        split: { verdict: 'ignores', why: 'a select returns one of its choices' },
     },
 
     checkbox: {
@@ -175,6 +184,7 @@ const DECISIONS = {
             // this is the row to change and that option is what to set.
             why: 'no checkbox question is required today; the prompt declares its own required option if one ever is',
         },
+        split: { verdict: 'ignores', why: 'the ticked rows are the entries already' },
     },
 
     search: {
@@ -187,6 +197,7 @@ const DECISIONS = {
             verdict: 'ignores',
             why: 'a search always returns one of the entries its source produced',
         },
+        split: { verdict: 'ignores', why: 'a search returns one of its entries' },
     },
 };
 

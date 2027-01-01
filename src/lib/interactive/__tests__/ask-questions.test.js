@@ -122,6 +122,53 @@ describe('askQuestions', () => {
         expect(runtime.asked.filter((a) => a.key === 'port')).toHaveLength(2);
     });
 
+    test('a list question that brings its own split is cut by it alone', async () => {
+        // Names may hold spaces and commas. Its own validator sees the same entries.
+        const validate = jest.fn(() => true);
+        const runtime = scriptedRuntime({ tags: 'Nightly thumbnails; Sales, north' });
+        const answers = await askQuestions(
+            [
+                spec({
+                    key: 'tags',
+                    type: 'list',
+                    validate,
+                    split: (text) => text.split(';').map((entry) => entry.trim()),
+                }),
+            ],
+            ctx(),
+            { runtime }
+        );
+
+        expect(answers.tags).toEqual(['Nightly thumbnails', 'Sales, north']);
+        expect(validate).toHaveBeenCalledWith(['Nightly thumbnails', 'Sales, north']);
+    });
+
+    test('a checkbox row may say itself whether it is ticked', async () => {
+        const runtime = scriptedRuntime({ tags: [] });
+        await askQuestions(
+            [
+                spec({
+                    key: 'tags',
+                    type: 'checkbox',
+                    default: 'a,b',
+                    choices: [
+                        { name: 'a', value: 'a', checked: true },
+                        { name: 'a,b', value: 'a,b', checked: false },
+                        { name: 'c', value: 'c' },
+                    ],
+                }),
+            ],
+            ctx(),
+            { runtime }
+        );
+
+        expect(runtime.asked[0].choices.map((choice) => choice.checked)).toEqual([
+            true,
+            false,
+            false,
+        ]);
+    });
+
     test('splits a list answer into entries', async () => {
         const runtime = scriptedRuntime({ tags: 'alpha, beta gamma' });
         const answers = await askQuestions([spec({ key: 'tags', type: 'list' })], ctx(), {

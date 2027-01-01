@@ -14,7 +14,7 @@
  */
 
 import { splitEntries } from './validators.js';
-import { isSupplied } from '../util/option-values.js';
+import { isSupplied, toOptionValueList } from '../util/option-values.js';
 
 /**
  * The sheet exclude and blur options, which are identical on both platforms.
@@ -257,7 +257,53 @@ export const appSourceQuestion = ({ needs, groupingKey, groupingChoice }) => ({
 });
 
 /**
- * Turn a tag or collection into the apps it actually names.
+ * The values of an answer that may hold several, blank ones left out.
+ *
+ * @param {unknown} answer - The answer, a list or a single value.
+ *
+ * @returns {string[]} The values, each once.
+ */
+const valuesIn = (answer) => [
+    ...new Set(toOptionValueList(answer).filter((value) => isSupplied(value))),
+];
+
+/**
+ * The rows of the question asking which tags or collections to update, with the supplied ones
+ * ticked and first.
+ *
+ * First for the reason {@link appPickerQuestion} gives: a ticked row below the fold is the same as
+ * no choice at all. A supplied value with no row is said out loud rather than dropped, also as
+ * there.
+ *
+ * @param {object} args - Arguments.
+ * @param {Array<{name: string, value: string}>} args.rows - Every tag or collection there is.
+ * @param {string[]} args.supplied - The supplied ones, as single values.
+ * @param {(value: string) => string} args.whenNotListed - Why a supplied value has no row.
+ * @param {(text: string) => void} args.write - Where to say so.
+ *
+ * @returns {Array<{name: string, value: string, checked: boolean}>} The rows.
+ */
+export const groupingRows = ({ rows, supplied, whenNotListed, write }) => {
+    // The exact row where there is one, and otherwise one that differs in case only, which the
+    // server may treat as the same.
+    const rowFor = (value) =>
+        rows.find((row) => row.value === value) ??
+        rows.find((row) => row.value.toLowerCase() === value.toLowerCase());
+
+    const ticked = new Set(supplied.map(rowFor).filter(Boolean));
+
+    for (const value of new Set(supplied.filter((entry) => !rowFor(entry)))) {
+        write(`  ${value} - ${whenNotListed(value)}, so not listed below.\n`);
+    }
+
+    return [...ticked, ...rows.filter((row) => !ticked.has(row))].map((row) => ({
+        ...row,
+        checked: ticked.has(row),
+    }));
+};
+
+/**
+ * Turn tags or collections into the apps they actually name.
  *
  * Two jobs, both of which need the lookup, which is why they are one probe.
  *
@@ -265,14 +311,17 @@ export const appSourceQuestion = ({ needs, groupingKey, groupingChoice }) => ({
  * app checkbox. That checkbox listed the tagged apps and invited a selection it
  * could not honour: the tag reaches the worker as well, and the two are additive,
  * so unticking an app there never removed it from the run. Saying "7 apps carry
- * this tag" is the honest version of what that list was for.
+ * this tag" is the honest version of what that list was for. With several values
+ * each gets its own line, and one that matched nothing is named among them.
  *
- * It also **rejects a value that matches nothing**, at the prompt where it was
- * typed rather than after every other question has been answered.
+ * It also **rejects an answer that matches nothing**, at the prompt where it was
+ * given rather than after every other question has been answered.
  *
  * @param {object} args - Arguments.
  * @param {string} args.groupingKey - `qliksensetag` or `collectionid`.
- * @param {(ctx: object) => Promise<Array<{id: string, name: string}>>} args.resolve - The lookup.
+ * @param {(ctx: object, values: string[]) => Promise<Array<{value: string, apps: Array<{id: string}>}>>} args.resolve -
+ *     The lookup: what each value matched. It may answer with other values than it was given, when
+ *     one of them stands for several.
  * @param {(value: string) => string} args.whenEmpty - Message for a value that matched nothing.
  * @param {(count: number, value: string) => string} args.whenFound - Line shown for a value that matched.
  *
@@ -281,9 +330,9 @@ export const appSourceQuestion = ({ needs, groupingKey, groupingChoice }) => ({
 export const resolvesToApps =
     ({ groupingKey, resolve, whenEmpty, whenFound }) =>
     async (ctx) => {
-        const value = String(ctx.answers[groupingKey] ?? '').trim();
+        const values = valuesIn(ctx.answers[groupingKey]);
 
-        if (!isSupplied(value)) {
+        if (values.length === 0) {
             if (ctx.answers[APP_SOURCE] === APP_SOURCES.GROUPED) {
                 throw new Error('This is how apps are being chosen, so it cannot be empty.');
             }
@@ -293,13 +342,23 @@ export const resolvesToApps =
             return;
         }
 
-        const apps = await resolve(ctx);
+        const matches = await resolve(ctx, values);
+        const found = matches.filter(({ apps }) => apps.length > 0);
 
-        if (apps.length === 0) {
-            throw new Error(whenEmpty(value));
+        if (found.length === 0) {
+            throw new Error(matches.map(({ value }) => whenEmpty(value)).join(' '));
         }
 
-        ctx.write(`  ${whenFound(apps.length, value)}\n`);
+        for (const { value, apps } of matches) {
+            ctx.write(`  ${apps.length > 0 ? whenFound(apps.length, value) : whenEmpty(value)}\n`);
+        }
+
+        // Only when the counts above do not add up to what the run will do.
+        const ids = found.flatMap(({ apps }) => apps.map((app) => app.id));
+        const different = new Set(ids).size;
+        if (different < ids.length) {
+            ctx.write(`  ${different} app(s) in all, each updated once.\n`);
+        }
     };
 
 /**

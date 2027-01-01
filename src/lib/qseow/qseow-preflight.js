@@ -42,13 +42,11 @@ const SHEET_TAG_OPTIONS = [
 ];
 
 /**
- * The tags `--qliksensetag` names, as the run selects apps by them.
+ * The values given to `--qliksensetag`, before the repository has said which tags they are: a value
+ * with a comma in it can be one tag or several (see {@link resolveAppTags}).
  *
- * Whether a tag was named at all is `isSupplied`'s call, the one the workers make too before they
- * look apps up by tag, and the one the wizard makes when it passes a blank answer through as
- * "none" ("Leave empty for none"). So a blank or whitespace-only `--qliksensetag` is no tag: it is
- * neither looked up nor checked. When a tag was named, the values are those the app lookup
- * (`listAppsByTag`) queries, so a value it would query is a value checked here.
+ * Whether a value is one at all is `isSupplied`'s call, as in the option's own parser. So a blank
+ * or whitespace-only `--qliksensetag` is no tag: it is neither looked up nor checked.
  *
  * This differs from the sheet tags on purpose, and the two must not be made to match. A blank
  * `--blur-sheet-tag` is kept, checked and refused (see {@link SHEET_TAGS}): blurring is a
@@ -60,10 +58,11 @@ const SHEET_TAG_OPTIONS = [
  * @param {object} options - The run's options bag.
  * @param {string|string[]} [options.qliksensetag] - The tag(s) apps are selected by.
  *
- * @returns {string[]} The tags, each once, in the order given. Empty when none was named.
+ * @returns {string[]} The values, each once, in the order given. Empty when none was named.
  */
-export const appSelectionTags = (options) =>
-    isSupplied(options.qliksensetag) ? [...new Set(toFilterValueList(options.qliksensetag))] : [];
+export const appSelectionTags = (options) => [
+    ...new Set(toFilterValueList(options.qliksensetag).filter((value) => isSupplied(value))),
+];
 
 /**
  * The two kinds of tag a run names, and how a check of each is worded and shown.
@@ -72,6 +71,7 @@ export const appSelectionTags = (options) =>
  * - `values`: the tags one option names, as the lookup they feed will query them.
  * - `noun`: what the refusal calls a tag of this kind.
  * - `carriers`: where in the QMC a tag of this kind is put on something.
+ * - `commaLists`: whether a value that is no tag, but has a comma in it, is read as several tags.
  * - `step`: the label of the check's row in the live view.
  * - `nothingToCheck`: the debug line when no option of this kind names a tag.
  */
@@ -85,6 +85,7 @@ const SHEET_TAGS = {
     values: (value) => [...new Set(toFilterValueList(value))],
     noun: 'Sheet tag',
     carriers: 'the sheets (App objects)',
+    commaLists: false,
     step: 'sheet tags',
     nothingToCheck: 'No --blur-sheet-tag or --exclude-sheet-tag supplied, no sheet tags to check',
 };
@@ -100,6 +101,7 @@ const APP_TAGS = {
     values: (value) => appSelectionTags({ qliksensetag: value }),
     noun: 'App tag',
     carriers: 'the apps (Apps)',
+    commaLists: true,
     step: 'app tag',
     nothingToCheck: 'No --qliksensetag supplied, no app tag to check',
 };
@@ -186,6 +188,123 @@ const namedTags = (kind, options) =>
 export const namedSheetTags = (options) => namedTags(SHEET_TAGS, options);
 
 /**
+ * The tags in a value that is read as a comma-separated list.
+ *
+ * @param {string} value - A value that is not the name of a tag.
+ *
+ * @returns {string[]} The entries, trimmed, blank ones left out. Empty when the value has no comma,
+ *     or nothing but commas.
+ */
+const commaListEntries = (value) =>
+    value.includes(',')
+        ? value
+              .split(',')
+              .map((entry) => entry.trim())
+              .filter((entry) => entry.length > 0)
+        : [];
+
+/**
+ * Makes the lookup that says whether a tag exists, remembering its answers so that a tag is asked
+ * about once however often it is named.
+ *
+ * @param {object} qrs - The client for the repository service.
+ * @param {string} option - The option the tags come from, for the error.
+ *
+ * @returns {(tag: string) => Promise<boolean>} The lookup. It throws a `QseowError` when QRS could
+ *     not answer.
+ */
+const tagExistenceLookup = (qrs, option) => {
+    const answers = new Map();
+
+    return async (tag) => {
+        if (!answers.has(tag)) {
+            try {
+                const count = await qrsGetCount(
+                    qrs,
+                    qrsPathWithFilter('tag/count', qrsFilterAnyOf('name', tag))
+                );
+                answers.set(tag, count > 0);
+            } catch (err) {
+                throw new QseowError(
+                    `Could not check that the tag ${JSON.stringify(tag)} named by ${option} exists in the Qlik Sense repository, so the run was not started: ${err?.message ?? err}`,
+                    { cause: err }
+                );
+            }
+        }
+
+        return answers.get(tag);
+    };
+};
+
+/**
+ * Finds out which tags the values of one option are, and which of them do not exist.
+ *
+ * Where the kind allows it, a value that is not the name of a tag but has a comma in it is read as
+ * a list of tags (issue #1093). The whole value comes first because a tag may have a comma in its
+ * name, and such a tag could always be given as it is.
+ *
+ * @param {object} check - One entry of {@link namedTags}.
+ * @param {boolean} commaLists - Whether values may be read as lists.
+ * @param {object} qrs - The client for the repository service.
+ *
+ * @returns {Promise<{tags: string[], missing: string[], lists: Array<{value: string, entries: string[]}>}>}
+ *     The tags that exist and those that do not, each once and in the order given, and the values
+ *     that were read as lists.
+ *
+ * @throws {QseowError} When QRS could not answer.
+ */
+const resolveTagValues = async (check, commaLists, qrs) => {
+    const exists = tagExistenceLookup(qrs, check.option);
+    const tags = new Set();
+    const missing = new Set();
+    const lists = [];
+
+    for (const value of check.tags) {
+        const entries = commaLists && !(await exists(value)) ? commaListEntries(value) : [];
+        if (entries.length > 0) {
+            lists.push({ value, entries });
+        }
+
+        for (const tag of entries.length > 0 ? entries : [value]) {
+            ((await exists(tag)) ? tags : missing).add(tag);
+        }
+    }
+
+    return { tags: [...tags], missing: [...missing], lists };
+};
+
+/**
+ * Finds out which tags `--qliksensetag` names, by the rule that decides it for a run: a value is
+ * the name of one tag if there is such a tag, and otherwise a comma-separated list.
+ *
+ * The run's own check uses the same rule and refuses what is missing. This is for the wizard, which
+ * asks again instead.
+ *
+ * @param {object} options - The run's options bag.
+ * @param {string|string[]} [options.qliksensetag] - The value(s) given.
+ * @param {object} [deps] - Injection seam for tests.
+ * @param {object} [deps.qrsClient] - The client for the repository service. Built from
+ *     the options when not given.
+ *
+ * @returns {Promise<{tags: string[], missing: string[]}>} The tags that exist, and those that do
+ *     not. Both empty when no tag was named, in which case QRS is not asked anything.
+ *
+ * @throws {QseowError} When QRS could not answer.
+ */
+export const resolveAppTags = async (options, { qrsClient } = {}) => {
+    const [check] = namedTags(APP_TAGS, options);
+
+    if (!check) {
+        return { tags: [], missing: [] };
+    }
+
+    const qrs = qrsClient ?? new QrsClient(setupQseowQrsConnection(options));
+    const { tags, missing } = await resolveTagValues(check, APP_TAGS.commaLists, qrs);
+
+    return { tags, missing };
+};
+
+/**
  * Checks that every tag the options of one kind name exists in the Qlik Sense repository, and
  * refuses the run when one does not.
  *
@@ -209,8 +328,9 @@ export const namedSheetTags = (options) => namedTags(SHEET_TAGS, options);
  *     the options when not given.
  *
  * @returns {Promise<Array<{option: string, tags: string[]}>>} The options that named tags, with
- *     their tags, all of which exist. Empty when no option of the kind named one, in which case
- *     QRS is not asked anything.
+ *     their tags, all of which exist: what the lookups that follow must use, since a value read as
+ *     a list is not a tag itself. Empty when no option of the kind named one, in which case QRS is
+ *     not asked anything.
  *
  * @throws {QseowError} When a tag does not exist, or QRS could not answer.
  */
@@ -224,40 +344,42 @@ const verifyTagsExist = async (kind, options, { qrsClient } = {}) => {
 
     const qrs = qrsClient ?? new QrsClient(setupQseowQrsConnection(options));
     const missing = [];
+    const lists = [];
+    const resolved = [];
 
     for (const check of checks) {
-        for (const tag of check.tags) {
-            let count;
-            try {
-                count = await qrsGetCount(
-                    qrs,
-                    qrsPathWithFilter('tag/count', qrsFilterAnyOf('name', tag))
-                );
-            } catch (err) {
-                throw new QseowError(
-                    `Could not check that the tag ${JSON.stringify(tag)} named by ${check.option} exists in the Qlik Sense repository, so the run was not started: ${err?.message ?? err}`,
-                    { cause: err }
-                );
-            }
+        const result = await resolveTagValues(check, kind.commaLists, qrs);
 
-            if (count > 0) {
-                logger.info(
-                    `${check.option}: tag ${JSON.stringify(tag)} exists in the Qlik Sense repository`
-                );
-            } else {
-                missing.push({ ...check, tag });
-            }
+        for (const tag of result.tags) {
+            logger.info(
+                `${check.option}: tag ${JSON.stringify(tag)} exists in the Qlik Sense repository`
+            );
         }
+
+        resolved.push({ option: check.option, tags: result.tags });
+        missing.push(...result.missing.map((tag) => ({ ...check, tag })));
+        lists.push(...result.lists.map((list) => ({ ...list, option: check.option })));
     }
 
     if (missing.length === 0) {
-        return checks.map(({ option, tags }) => ({ option, tags }));
+        return resolved;
     }
 
     for (const { option, tag, consequence } of missing) {
         logger.error(
             `${option} names a tag that does not exist in the Qlik Sense repository: ${JSON.stringify(tag)}. Without it ${consequence}, so the run was not started.`
         );
+    }
+
+    // Only for a list with a missing tag in it: the operator may have meant one tag with a comma in
+    // its name, and the errors above name only parts of what was given.
+    const isMissing = new Set(missing.map(({ tag }) => tag));
+    for (const { option, value, entries } of lists) {
+        if (entries.some((entry) => isMissing.has(entry))) {
+            logger.error(
+                `${option} ${JSON.stringify(value)} was read as a list of ${entries.length} tag(s), because no tag has that whole name.`
+            );
+        }
     }
 
     const existing = describeExistingTags(await readTagNames(qrs));
@@ -312,7 +434,8 @@ export const verifyQseowSheetTagsExist = (options, deps) =>
  *     the options when not given.
  *
  * @returns {Promise<Array<{option: string, tags: string[]}>>} `--qliksensetag` with its tags, all
- *     of which exist. Empty when it named none, in which case QRS is not asked anything.
+ *     of which exist, as {@link resolveAppTags} reads the values. Empty when it named none, in
+ *     which case QRS is not asked anything.
  *
  * @throws {QseowError} When a tag does not exist, or QRS could not answer.
  */
@@ -330,13 +453,14 @@ export const verifyQseowAppTagsExist = (options, deps) => verifyTagsExist(APP_TA
  * @param {object|null} live - The run's live view, or null on every other rung and on dry runs.
  * @param {object} [deps] - Injection seam for tests, passed to {@link verifyTagsExist}.
  *
- * @returns {Promise<void>}
+ * @returns {Promise<Array<{option: string, tags: string[]}>>} The options that named tags, with
+ *     their tags, from {@link verifyTagsExist}.
  *
  * @throws {QseowError} When a tag does not exist, or QRS could not answer.
  */
 const runTagPreflight = async (kind, options, live, deps = {}) => {
     if (namedTags(kind, options).length === 0) {
-        return;
+        return [];
     }
 
     live?.beginStep(kind.step);
@@ -354,6 +478,8 @@ const runTagPreflight = async (kind, options, live, deps = {}) => {
         );
         live.stepDone(kind.step, detail.join(live.sep));
     }
+
+    return checked;
 };
 
 /**
@@ -368,8 +494,9 @@ const runTagPreflight = async (kind, options, live, deps = {}) => {
  *
  * @throws {QseowError} When a tag does not exist, or QRS could not answer.
  */
-export const runQseowSheetTagPreflight = (options, live, deps) =>
-    runTagPreflight(SHEET_TAGS, options, live, deps);
+export const runQseowSheetTagPreflight = async (options, live, deps) => {
+    await runTagPreflight(SHEET_TAGS, options, live, deps);
+};
 
 /**
  * Runs the app-tag check (`--qliksensetag`) as a step of a run's pre-flight, with its row,
@@ -379,9 +506,10 @@ export const runQseowSheetTagPreflight = (options, live, deps) =>
  * @param {object|null} live - The run's live view, or null when the run has none.
  * @param {object} [deps] - Injection seam for tests, passed to {@link verifyQseowAppTagsExist}.
  *
- * @returns {Promise<void>}
+ * @returns {Promise<string[]>} The tags to select apps by, all of which exist. Empty when none was
+ *     named. Use these and not `options.qliksensetag`, which may hold a list as one value.
  *
  * @throws {QseowError} When a tag does not exist, or QRS could not answer.
  */
-export const runQseowAppTagPreflight = (options, live, deps) =>
-    runTagPreflight(APP_TAGS, options, live, deps);
+export const runQseowAppTagPreflight = async (options, live, deps) =>
+    (await runTagPreflight(APP_TAGS, options, live, deps)).flatMap(({ tags }) => tags);

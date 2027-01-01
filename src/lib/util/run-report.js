@@ -11,7 +11,7 @@ import {
     logRunHeader,
     dryRunOwnerLine,
     appUnmatchedLine,
-    unmatchedSheetLines,
+    unmatchedLines,
     renderUnmatchedRows,
     sectionAccessLines,
     sectionAccessNote,
@@ -692,7 +692,7 @@ const clearAppInFlight = (report, appId) => {
  * not numbers they computed by their own rules - and each list is deduplicated
  * first, so a repeated `--appid` is not misreported as selector overlap.
  *
- * The selector is stored structurally (`option` + `value`), not as rendered
+ * The selector is stored structurally ({@link buildAppSelector}), not as rendered
  * text: a future renderer on the #1071 ladder - a JSON report especially -
  * must not have to un-bake CLI quoting from a display string.
  *
@@ -700,8 +700,7 @@ const clearAppInFlight = (report, appId) => {
  * @param {object} selection - Selection facts.
  * @param {string[]} selection.namedAppIds - Apps named directly by `--appid`, raw.
  * @param {string[]} selection.selectorAppIds - Apps contributed by the tag/collection selector, raw.
- * @param {{option: string, value: string}|null} selection.selector - The selector
- *     option (long-flag name without dashes) and its value, or null when not used.
+ * @param {object|null} selection.selector - From {@link buildAppSelector}, null when not used.
  *
  * @returns {void}
  */
@@ -711,6 +710,34 @@ export const recordSelection = (report, { namedAppIds, selectorAppIds, selector 
         selector,
     };
 };
+
+/**
+ * Describe the tags or collections that a run selected its apps by.
+ *
+ * One builder for both platforms, because the result is in the JSON run report, a contract other
+ * programs read. `value` is a string there, and stays one: with several values it holds all of
+ * them, separated by commas, as an environment variable would. `values` has them one by one, each
+ * with how many apps it selected on its own, so a value that selected nothing can be told from the
+ * rest (issue #1093).
+ *
+ * @param {string} option - The option's long name without dashes.
+ * @param {Array<{value: string, appIds: string[]}>} matches - What each value selected, in the
+ *     order given.
+ *
+ * @returns {{option: string, value: string, values: Array<{value: string, apps: number}>}|null}
+ *     The selector, or null when the option named nothing.
+ */
+export const buildAppSelector = (option, matches) =>
+    matches.length === 0
+        ? null
+        : {
+              option,
+              value: matches.map(({ value }) => value).join(','),
+              values: matches.map(({ value, appIds }) => ({
+                  value,
+                  apps: new Set(appIds).size,
+              })),
+          };
 
 /**
  * Deduplicated selection counts from the raw id lists.
@@ -1092,7 +1119,7 @@ export const renderDryRunReport = (report, log = logger) => {
             );
         }
 
-        for (const line of unmatchedSheetLines(report)) {
+        for (const line of unmatchedLines(report)) {
             log.info(`NO MATCH: ${line}.`);
         }
 
@@ -1265,7 +1292,7 @@ export const emitRunVerdictOnce = () => {
         plainEmit: () => {
             // The one part of the block that is a warning (issue #1280), so that a scheduled run at
             // `--loglevel warn`, which prints nothing else here, still says that a sheet it was
-            // told to blur does not exist.
+            // told to blur does not exist, or that a tag it was given selected no app.
             const warnings = new Set(renderUnmatchedRows(report));
 
             for (const line of renderRunVerdictLines(report)) {
@@ -1278,7 +1305,7 @@ export const emitRunVerdictOnce = () => {
     // `BSI_OUTPUT=off` is for log collectors that cannot read framed blocks. It leaves out the
     // block, but not what the operator has to act on: this is an ordinary one-line warning.
     if (rung === RUNG.OFF) {
-        for (const line of unmatchedSheetLines(report)) {
+        for (const line of unmatchedLines(report)) {
             logger.warn(`NO MATCH: ${line}.`);
         }
     }
@@ -1402,7 +1429,7 @@ const planAppOnReport = (report, planApp) => async (appId, position) => {
  * @param {string[]} run.appIds - All selected app ids, in selection order.
  * @param {string[]} run.namedAppIds - The `--appid` subset.
  * @param {string[]} run.selectorAppIds - The tag/collection subset.
- * @param {{option: string, value: string}|null} run.selector - The selector used, if any.
+ * @param {object|null} run.selector - The selector used, if any, from {@link buildAppSelector}.
  * @param {object} [run.plan] - Structural plan sections (target, auth, appOwner,
  *     sheetPart, rules, browser, output, writes), assembled by the worker. This
  *     function adds one more, `extensionRows`: the rows the build's extensions

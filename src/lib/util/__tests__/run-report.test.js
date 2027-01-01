@@ -1,6 +1,7 @@
 import { describe, test, expect, jest } from '@jest/globals';
 import {
     createRunReport,
+    buildAppSelector,
     recordSelection,
     addAppToReport,
     recordSheetDecision,
@@ -20,6 +21,30 @@ const fakeLogger = () => {
     };
 };
 
+describe('buildAppSelector (issue #1093)', () => {
+    test('nothing named is no selector', () => {
+        expect(buildAppSelector('qliksensetag', [])).toBeNull();
+    });
+
+    test('counts what each value selected on its own, each app once', () => {
+        expect(
+            buildAppSelector('collectionid', [
+                { value: 'col-1', appIds: ['a', 'b', 'a'] },
+                { value: 'col-2', appIds: ['b'] },
+                { value: 'col-3', appIds: [] },
+            ])
+        ).toEqual({
+            option: 'collectionid',
+            value: 'col-1,col-2,col-3',
+            values: [
+                { value: 'col-1', apps: 2 },
+                { value: 'col-2', apps: 1 },
+                { value: 'col-3', apps: 0 },
+            ],
+        });
+    });
+});
+
 /**
  * A report with one app and one of every decision kind.
  *
@@ -30,7 +55,11 @@ const sampleReport = () => {
     recordSelection(report, {
         namedAppIds: ['app-1', 'app-7'],
         selectorAppIds: ['app-1', 'app-2', 'app-3', 'app-4', 'app-5', 'app-6'],
-        selector: { option: 'qliksensetag', value: 'sheet-thumbnails' },
+        selector: {
+            option: 'qliksensetag',
+            value: 'sheet-thumbnails',
+            values: [{ value: 'sheet-thumbnails', apps: 6 }],
+        },
     });
 
     const app = addAppToReport(report, { id: 'app-1', name: 'Finance operations', sheetCount: 4 });

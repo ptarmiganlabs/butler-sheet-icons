@@ -67,9 +67,14 @@ const tokensFor = (spec, answer) => {
     }
 
     if (spec.option.variadic) {
-        const entries = splitEntries(answer);
-
-        return entries.length > 0 ? [flag, ...entries.map(String)] : [];
+        // Commander takes the word right after a flag as its value, whatever it looks like, but a
+        // later one that starts with a dash as an option of its own. So such a value gets the flag
+        // again: without it, a tag named `- archive` would be dropped from the run (issue #1093).
+        return splitEntries(answer)
+            .map(String)
+            .flatMap((entry, index) =>
+                index === 0 || entry.startsWith('-') ? [flag, entry] : [entry]
+            );
     }
 
     return [flag, String(answer)];

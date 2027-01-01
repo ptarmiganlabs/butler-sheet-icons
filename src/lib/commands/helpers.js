@@ -83,7 +83,8 @@ const collectPositiveIntegers =
     (value, previous = []) => [...previous, parsePositiveInteger(value, parseOptions)];
 
 /**
- * Commander `argParser` for a **variadic** app-id option (`<id...>`).
+ * Commander `argParser` for a **variadic** option whose values are ids (`<id...>`): `--appid`, and
+ * `--collectionid` on Qlik Cloud.
  *
  * Accumulates for the reason spelled out above `collectPositiveIntegers`: a variadic
  * option paired with a non-accumulating parser keeps only the last value, so
@@ -94,16 +95,17 @@ const collectPositiveIntegers =
  * `BSI_QSEOW_CST_APP_ID=a,b,c` would otherwise become a single app whose id contains
  * commas. Every option in this codebase has an `.env()` binding, so the environment is a
  * first-class way to drive it and cannot be left broken. Commas are accepted on the
- * command line too, so the separator does not depend on where the value came from - app
- * ids are GUIDs, so a comma is never part of one.
+ * command line too, so the separator does not depend on where the value came from - neither
+ * an app id nor a collection id ever has a comma in it. A tag name can, so `--qliksensetag`
+ * uses {@link collectNames} instead.
  *
  * Empty entries are dropped, which makes a set-but-empty variable mean "none supplied"
  * rather than one app with a blank id.
  *
  * @param {string} value - One raw value supplied by Commander.
- * @param {string[]} [previous] - App ids accumulated so far.
+ * @param {string[]} [previous] - Ids accumulated so far.
  *
- * @returns {string[]} Every app id collected so far, including this value's.
+ * @returns {string[]} Every id collected so far, including this value's.
  *
  * @example
  * new Option('--appid <id...>', '...').argParser(collectAppIds)
@@ -117,6 +119,30 @@ const collectAppIds = (value, previous = []) => [
 ];
 
 /**
+ * Commander `argParser` for a **variadic** option whose values are names that may contain commas:
+ * `--qliksensetag`.
+ *
+ * Accumulates, for the reason spelled out above `collectPositiveIntegers`, and drops blank values.
+ * Without that, a set-but-empty variable or `--qliksensetag ""` would arrive as `['']`: a list with
+ * something in it, which reads as a tag that was named.
+ *
+ * It does not split at commas, because here that takes the server: `a,b` is one tag where a tag has
+ * that name, and otherwise a list. `resolveAppTags` in `qseow-preflight.js` decides it.
+ *
+ * @param {string} value - One raw value supplied by Commander.
+ * @param {string[]} [previous] - Names accumulated so far.
+ *
+ * @returns {string[]} Every name collected so far, as given, including this one unless it is blank.
+ *
+ * @example
+ * new Option('--qliksensetag <value...>', '...').argParser(collectNames)
+ */
+const collectNames = (value, previous = []) => [
+    ...previous,
+    ...(`${value}`.trim().length > 0 ? [value] : []),
+];
+
+/**
  * Builds a Commander `argParser` for a **variadic** option limited to a fixed set of values.
  *
  * `.choices()` would do the validation on its own, and for a scalar option it should be used
@@ -124,8 +150,8 @@ const collectAppIds = (value, previous = []) => [
  *
  * - **Commas.** Commander wraps an environment variable's value in a one-element array without
  *   splitting it, so `BSI_DOCTOR_C_AREA=browser,environment` would be one value named
- *   `browser,environment`, matching no choice and failing the command outright. `collectAppIds`
- *   solves the same problem for `--appid`.
+ *   `browser,environment`, matching no choice and failing the command outright.
+ *   `collectAppIds` solves the same problem for `--appid`.
  * - **Set-but-empty.** Commander runs `parseArg` on environment values too, so a bare
  *   `BSI_DOCTOR_C_AREA=` line in a unit file reaches this as `''`. Everywhere else in the CLI that
  *   means "unset"; under `.choices()` alone it is a hard error before any handler runs.
@@ -396,6 +422,7 @@ export {
     parsePositiveInteger,
     collectPositiveIntegers,
     collectAppIds,
+    collectNames,
     collectChoices,
     buildTenantUrlOption,
     buildBrowserCacheDirOption,

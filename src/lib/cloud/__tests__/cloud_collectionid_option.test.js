@@ -152,6 +152,8 @@ describe.each(EACH_RUN)('%s, %s', (command, _mode, dryRun) => {
         ['empty', ''],
         ['a space', ' '],
         ['several spaces', '   '],
+        ['an empty list', []],
+        ['a list of blanks', ['', ' ']],
         ['a tab', '\t'],
         ['not given', undefined],
     ])('with a --collectionid that is %s', (_shape, collectionid) => {
@@ -198,6 +200,74 @@ describe.each(EACH_RUN)('%s, %s', (command, _mode, dryRun) => {
         // Logged once: the original error is the cause, and is not repeated after the message.
         expect(errors.endsWith(`: ${message}`)).toBe(true);
         expect(errors).not.toContain('caused by');
+    });
+
+    describe('with several collections (issue #1093)', () => {
+        /** The apps of each collection. `app-b` is in two of them. */
+        const COLLECTIONS = { 'col-1': ['app-a', 'app-b'], 'col-2': ['app-b', 'app-c'], empty: [] };
+
+        beforeEach(() => {
+            Get.mockImplementation(async (path) =>
+                path === 'collections'
+                    ? Object.keys(COLLECTIONS).map((id) => ({ id }))
+                    : (COLLECTIONS[path.split('/')[1]] ?? []).map((id) => ({
+                          resourceType: 'app',
+                          resourceAttributes: { id, name: id },
+                      }))
+            );
+        });
+
+        test('an app in two of them, or also named by --appid, is processed once', async () => {
+            const { exitCode, selected, report } = await run(command, {
+                dryRun,
+                collectionid: ['col-1', 'col-2', 'col-1'],
+                appid: ['app-c', 'app-d'],
+            });
+
+            expect(exitCode).toBe(0);
+            expect(selected).toEqual(['app-c', 'app-d', 'app-a', 'app-b']);
+            expect(report.selection).toEqual({
+                named: 2,
+                fromSelector: 3,
+                total: 4,
+                selector: {
+                    option: 'collectionid',
+                    value: 'col-1,col-2',
+                    values: [
+                        { value: 'col-1', apps: 2 },
+                        { value: 'col-2', apps: 2 },
+                    ],
+                },
+            });
+        });
+
+        test('one without apps does not stop the run, and the report says which', async () => {
+            const { exitCode, selected, report } = await run(command, {
+                dryRun,
+                collectionid: ['empty', 'col-1'],
+            });
+
+            expect(exitCode).toBe(0);
+            expect(selected).toEqual(['app-a', 'app-b']);
+            expect(report.selection.selector.values).toEqual([
+                { value: 'empty', apps: 0 },
+                { value: 'col-1', apps: 2 },
+            ]);
+        });
+
+        test('every one that is not on the tenant is named, before any app is opened', async () => {
+            const { exitCode, report } = await run(command, {
+                dryRun,
+                collectionid: ['col-8', 'col-1', 'col-9'],
+            });
+
+            expect(exitCode).toBe(1);
+            expect(report.outcome).toBe('not-started');
+            expect(report.apps).toEqual([]);
+            expect(report.error.message).toBe(
+                "Collections 'col-8', 'col-9' do not exist on the Qlik Sense Cloud tenant. Check the --collectionid option."
+            );
+        });
     });
 
     // These say nothing about the option, so pointing at it would send the operator the wrong way.

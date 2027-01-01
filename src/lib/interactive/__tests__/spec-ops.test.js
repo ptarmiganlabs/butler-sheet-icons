@@ -8,6 +8,9 @@ import {
     assertAppSelectionNotEmpty,
     appSourceQuestion,
     askedAsGpuQuestion,
+    groupingRows,
+    resolvesToApps,
+    APP_SOURCE,
     APP_SOURCES,
     SHEET_FILTER_KEYS,
 } from '../spec-ops.js';
@@ -291,6 +294,126 @@ describe('appSourceQuestion', () => {
             APP_SOURCES.GROUPED,
             APP_SOURCES.TYPED,
         ]);
+    });
+});
+
+describe('groupingRows (issue #1093)', () => {
+    const rows = [
+        { name: 'Monthly', value: 'Monthly' },
+        { name: 'Sales', value: 'Sales' },
+        { name: 'sales', value: 'sales' },
+    ];
+
+    /**
+     * The rows for these supplied values, and what was said about them.
+     *
+     * @param {string[]} supplied - The values.
+     *
+     * @returns {{ticked: string[], order: string[], said: string}} What came out.
+     */
+    const rowsFor = (supplied) => {
+        const written = [];
+        const result = groupingRows({
+            rows,
+            supplied,
+            whenNotListed: () => 'supplied, but gone',
+            write: (text) => written.push(text),
+        });
+
+        return {
+            ticked: result.filter((row) => row.checked).map((row) => row.value),
+            order: result.map((row) => row.value),
+            said: written.join(''),
+        };
+    };
+
+    test('nothing supplied: every row in its place, none ticked', () => {
+        expect(rowsFor([])).toEqual({
+            ticked: [],
+            order: ['Monthly', 'Sales', 'sales'],
+            said: '',
+        });
+    });
+
+    test('a supplied one is ticked and moved to the top', () => {
+        expect(rowsFor(['sales'])).toEqual({
+            ticked: ['sales'],
+            order: ['sales', 'Monthly', 'Sales'],
+            said: '',
+        });
+    });
+
+    test('one that differs in case only ticks the row there is', () => {
+        expect(rowsFor(['MONTHLY']).ticked).toEqual(['Monthly']);
+    });
+
+    test('one with no row is said out loud', () => {
+        expect(rowsFor(['Old', 'Sales'])).toEqual({
+            ticked: ['Sales'],
+            order: ['Sales', 'Monthly', 'sales'],
+            said: '  Old - supplied, but gone, so not listed below.\n',
+        });
+    });
+});
+
+describe('resolvesToApps (issue #1093)', () => {
+    /**
+     * Runs the check over an answer.
+     *
+     * @param {unknown} answer - The answer.
+     * @param {object} apps - App ids by value.
+     * @param {string} [source] - How apps are being chosen.
+     *
+     * @returns {Promise<string>} What it said.
+     */
+    const check = async (answer, apps, source = APP_SOURCES.GROUPED) => {
+        const written = [];
+        const probe = resolvesToApps({
+            groupingKey: 'tag',
+            resolve: async (_ctx, values) =>
+                values.map((value) => ({ value, apps: apps[value].map((id) => ({ id })) })),
+            whenEmpty: (value) => `none in ${value}.`,
+            whenFound: (count, value) => `${count} in ${value}.`,
+        });
+        await probe({
+            answers: { tag: answer, [APP_SOURCE]: source },
+            write: (text) => written.push(text),
+        });
+
+        return written.join('');
+    };
+
+    test('one value has one line, whether it is a string or a list', async () => {
+        await expect(check('a', { a: ['1', '2'] })).resolves.toBe('  2 in a.\n');
+        await expect(check(['a'], { a: ['1', '2'] })).resolves.toBe('  2 in a.\n');
+    });
+
+    test('several values have a line each, and a total only where they overlap', async () => {
+        await expect(check(['a', 'b'], { a: ['1'], b: ['2'] })).resolves.toBe(
+            '  1 in a.\n  1 in b.\n'
+        );
+        await expect(check(['a', 'b'], { a: ['1', '2'], b: ['2'] })).resolves.toBe(
+            '  2 in a.\n  1 in b.\n  2 app(s) in all, each updated once.\n'
+        );
+    });
+
+    test('one that matched nothing is named next to one that did', async () => {
+        await expect(check(['a', 'b'], { a: [], b: ['2'] })).resolves.toBe(
+            '  none in a.\n  1 in b.\n'
+        );
+    });
+
+    test('an answer where nothing matched is refused, naming each value', async () => {
+        await expect(check(['a', 'b'], { a: [], b: [] })).rejects.toThrow('none in a. none in b.');
+    });
+
+    test.each([
+        ['an empty list', []],
+        ['a blank', ' '],
+        ['a list of blanks', ['', ' ']],
+    ])('%s is refused only where it is how apps are chosen', async (_case, answer) => {
+        await expect(check(answer, {})).rejects.toThrow('cannot be empty');
+        await expect(check(answer, {}, APP_SOURCES.ALL)).resolves.toBe('');
     });
 });
 

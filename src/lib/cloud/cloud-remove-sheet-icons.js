@@ -316,7 +316,7 @@ const planRemoveSheetIconsCloudApp = async (appId, saasInstance, options, report
  * @param {string} options.apikey - API key used to access the Sense APIs.
  * @param {string[]} options.appid - IDs of the Qlik Sense Cloud applications to process. Added to
  *     whatever `collectionid` matches rather than replacing it.
- * @param {string} options.collectionid - The ID of the collection containing apps to process.
+ * @param {string[]} options.collectionid - The IDs of the collections containing apps to process.
  * @param {string} options.loglevel - The level of logging to output. Valid values are 'error', 'warn', 'info', 'verbose', 'debug', 'silly'.
  *
  * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,

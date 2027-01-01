@@ -10,11 +10,9 @@ import {
     SHEET_LIST_FIELDS_EXTENDED,
 } from '../util/sheet-list.js';
 import { clearSheetIcons, planSheetIconRemoval } from '../util/sheet-icon-removal.js';
-import { listAppsByTag } from './qseow-app-lookup.js';
+import { resolveQseowAppSelection } from './qseow-app-selection.js';
 import { runQseowAppTagPreflight } from './qseow-preflight.js';
-import { isSupplied } from '../util/option-values.js';
 import { readQseowPlanFacts } from './qseow-tagged-sheets.js';
-import { toAppIdList } from '../util/app-ids.js';
 import { withEngineSession } from '../util/engine-session.js';
 import {
     runOverAppsWithReport,
@@ -247,7 +245,7 @@ const planRemoveSheetIconsQSEoWApp = async (appId, options, report) => {
  * @param {string} options.qrsport - Qlik Sense Repository Service (QRS) port of the Qlik server.
  * @param {string[]} options.appid - IDs of the Qlik Sense Enterprise on Windows (QSEoW) applications
  *     to process. Added to whatever `qliksensetag` matches rather than replacing it.
- * @param {string} options.qliksensetag - The tag for which apps will be processed. If specified, all apps with this tag will be processed.
+ * @param {string[]} options.qliksensetag - Tags for which apps will be processed. If specified, all apps with at least one of them will be processed.
  * @param {string} options.loglevel - The level of logging to output. Valid values are 'error', 'warn', 'info', 'verbose', 'debug', 'silly'.
  *
  * @returns {Promise<object|false>} The run outcome (`run-outcome.js`): how many apps were selected,
@@ -280,8 +278,6 @@ export const qseowRemoveSheetIcons = async (options) => {
         logger.debug(`BSI executable path: ${bsiExecutablePath}`);
         logger.debug(`Options: ${JSON.stringify(redactOptions(options), null, 2)}`);
 
-        const appIdsToProcess = [];
-
         // Verify QSEoW certificates exist
         const certsExist = await qseowVerifyCertificatesExist(options);
         if (certsExist === false) {
@@ -291,30 +287,15 @@ export const qseowRemoveSheetIcons = async (options) => {
             logger.verbose(`Certificate files found`);
         }
 
-        // The tag --qliksensetag selects apps by must exist (issue #1286). One that does not
+        // Every tag --qliksensetag selects apps by must exist (issue #1286). One that does not
         // selects no apps: without --appid the run would stop with "No apps to process", and with
         // --appid it would quietly clear the icons of the named apps only. Checked before the app
         // list is read, on dry runs too. This command has no live view.
-        await runQseowAppTagPreflight(options, null);
+        const appTags = await runQseowAppTagPreflight(options, null);
 
-        // Apps named directly. --appid is variadic, so this is a list.
-        const namedAppIds = toAppIdList(options.appid);
-        appIdsToProcess.push(...namedAppIds);
-
-        // --appid and --qliksensetag are additive, not alternatives: apps named either
-        // way are all processed. The app loop dedupes, so an app that is both named by
-        // --appid and carries the tag is still processed once.
-        let taggedAppIds = [];
-        // The same rule the pre-flight applied: a blank --qliksensetag is no tag at all, neither
-        // looked up nor refused.
-        const useTag = isSupplied(options.qliksensetag);
-        if (useTag) {
-            // Get all apps matching the tag in --qliksensetag. listAppsByTag returns
-            // { id, name } so a picker can label them; only the ids matter here.
-            const taggedApps = await listAppsByTag(options);
-            taggedAppIds = taggedApps.map((app) => app.id);
-            appIdsToProcess.push(...taggedAppIds);
-        }
+        // The apps named by --appid and those carrying one of the tags. By the tags the check above
+        // found, not by options.qliksensetag, which may hold several of them as one value.
+        const selection = await resolveQseowAppSelection(options, appTags);
 
         // How many of the selected apps are published. On QSEoW that is the
         // number that matters most for a removal: clearing the icons happens
@@ -323,17 +304,14 @@ export const qseowRemoveSheetIcons = async (options) => {
         // work, and the plan is the only place to say so beforehand. Same
         // read-only helper the thumbnail command uses, which degrades to
         // nulls rather than failing the run.
-        const planFacts = await readQseowPlanFacts(options, appIdsToProcess);
+        const planFacts = await readQseowPlanFacts(options, selection.appIds);
 
         return await runOverAppsWithReport({
             command: 'qseow remove-sheet-icons',
             dryRun,
             options,
             rung,
-            appIds: appIdsToProcess,
-            namedAppIds,
-            selectorAppIds: taggedAppIds,
-            selector: useTag ? { option: 'qliksensetag', value: options.qliksensetag } : null,
+            ...selection,
             plan: {
                 target: {
                     platform: 'qseow',

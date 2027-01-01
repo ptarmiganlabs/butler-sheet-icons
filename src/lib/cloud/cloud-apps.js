@@ -117,40 +117,47 @@ export const listApps = async (saasInstance) => {
 };
 
 /**
- * Returns the apps in a Qlik Sense Cloud collection.
+ * Returns the apps in one or more Qlik Sense Cloud collections.
  *
- * The two commands that accept `--collectionid` previously held byte-identical copies of this
- * block — fetch collections, check the requested one exists, fetch its items, keep only apps.
- * Fixing a bug in one copy without the other was the repo's dominant defect pattern; a single
- * helper is the fix.
+ * The one lookup behind `--collectionid`, for both commands that take it and for the wizard. Every
+ * id is checked against the tenant's collections before any collection is read, so a wrong one is
+ * reported on its own terms, together with every other wrong one, and the list of collections is
+ * fetched once however many ids there are.
  *
  * @param {object} saasInstance - Configured QlikSaas client.
- * @param {string} collectionId - ID of the collection to query.
+ * @param {string[]} collectionIds - IDs of the collections to query.
  *
- * @returns {Promise<Array<{id: string, name: string}>>} Apps in the collection. Each object
- *     carries at least `{ id, name }` so callers can display something more useful than a
- *     GUID. `name` falls back to `id` when the API does not supply one.
+ * @returns {Promise<Array<{id: string, apps: Array<{id: string, name: string}>}>>} One entry per
+ *     id, in the order given. `apps` is empty for a collection without apps. Each app carries at
+ *     least `{ id, name }` so callers can display something more useful than a GUID. `name` falls
+ *     back to `id` when the API does not supply one.
  *
- * @throws {Error} If the collection does not exist on the tenant. The message includes the
- *     requested collection ID so the caller can report it without re-extracting it, and `code` is
+ * @throws {Error} If a collection does not exist on the tenant. The message names every id that
+ *     does not, so the caller can report them without re-extracting them, and `code` is
  *     `'COLLECTION_NOT_FOUND'`, so a caller that words this case for its own option can recognise
  *     it without reading the message.
- * @throws {import('../util/errors.js').CloudError} If the tenant did not answer either request with a list. Distinct from
- *     the above on purpose: "this collection is not here" and "the tenant is not answering
- *     usefully" send the operator to different places.
+ * @throws {import('../util/errors.js').CloudError} If the tenant did not answer a request with a
+ *     list. Distinct from the above on purpose: "this collection is not here" and "the tenant is
+ *     not answering usefully" send the operator to different places.
  */
-export const listAppsByCollection = async (saasInstance, collectionId) => {
-    const allCollections = await listCollections(saasInstance);
+export const listAppsByCollections = async (saasInstance, collectionIds) => {
+    const known = new Set((await listCollections(saasInstance)).map((e) => e.id));
+    const missing = collectionIds.filter((id) => !known.has(id));
 
-    const index = allCollections.map((e) => e.id).indexOf(collectionId);
-
-    if (index === -1) {
-        throw Object.assign(new Error(`Collection '${collectionId}' does not exist`), {
-            code: 'COLLECTION_NOT_FOUND',
-        });
+    if (missing.length > 0) {
+        const named = missing.map((id) => `'${id}'`).join(', ');
+        const message =
+            missing.length === 1
+                ? `Collection ${named} does not exist`
+                : `Collections ${named} do not exist`;
+        throw Object.assign(new Error(message), { code: 'COLLECTION_NOT_FOUND' });
     }
 
-    const collectionItems = await saasGetList(saasInstance, `collections/${collectionId}/items`);
+    const collections = [];
+    for (const id of collectionIds) {
+        const items = await saasGetList(saasInstance, `collections/${id}/items`);
+        collections.push({ id, apps: appsFromItems(items, 'collection') });
+    }
 
-    return appsFromItems(collectionItems, 'collection');
+    return collections;
 };

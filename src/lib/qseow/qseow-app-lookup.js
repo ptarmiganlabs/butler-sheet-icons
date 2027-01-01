@@ -25,7 +25,7 @@ const asApp = (app) => ({ id: app.id, name: app.name ?? app.id });
  * copies of this block, which is the drift this repo keeps paying for - and duplication the
  * quality gate counts.
  *
- * Returns `{ id, name }` rather than bare ids, matching `listAppsByCollection()` on the Cloud
+ * Returns `{ id, name }` rather than bare ids, matching `listAppsByCollections()` on the Cloud
  * side. The QRS reply already carries the name and this used to discard it, which would have
  * left an app picker showing GUIDs on QSEoW and names on Cloud.
  *
@@ -34,12 +34,13 @@ const asApp = (app) => ({ id: app.id, name: app.name ?? app.id });
  * falls back to `id` if the reply ever omits it.
  *
  * @param {object} options - QSEoW options, as passed to the command.
- * @param {string|string[]} options.qliksensetag - Tag(s) an app must carry to be included.
- *     Callers are expected to have checked this is non-empty; an empty list throws rather than
- *     quietly selecting nothing or everything. The two workers also check first that each tag
- *     exists (`runQseowAppTagPreflight`, issue #1286), so for them an empty result means the tag
- *     is on no app the API user can see. The wizard calls this without that check and reports an
- *     empty result as a tag no app carries, which covers a tag that does not exist.
+ * @param {string|string[]} options.qliksensetag - Tag(s) an app must carry to be included, each
+ *     exactly the name of one tag. Not the option as the operator gave it: a value there may be a
+ *     comma-separated list, which `resolveAppTags` (`qseow-preflight.js`) turns into tags. A run
+ *     and the wizard ask about one tag at a time, to know what each of them selected. Callers are
+ *     expected to have checked this is non-empty; an empty list throws rather than quietly
+ *     selecting nothing or everything. They have also checked that each tag exists (issue #1286),
+ *     so an empty result means the tag is on no app the API user can see.
  * @param {string} options.host - Qlik Sense server hostname.
  * @param {number} options.qrsport - QRS port number.
  * @param {string} options.certfile - Path to the certificate file.
@@ -82,18 +83,21 @@ export const listAppsByTag = async (options) => {
  *
  * **App names are not unique** - only ids are. See {@link listAppsByTag}.
  *
+ * Each app comes with the names of its tags, so a picker can offer the tags that are on apps without
+ * a request of its own.
+ *
  * @param {object} options - QSEoW options, as passed to the command.
  * @param {string} options.host - Qlik Sense server hostname.
  * @param {number} options.qrsport - QRS port number.
  * @param {string} options.certfile - Path to the certificate file.
  * @param {string} options.certkeyfile - Path to the certificate key file.
  *
- * @returns {Promise<Array<{id: string, name: string}>>} Every readable app.
+ * @returns {Promise<Array<{id: string, name: string, tags: string[]}>>} Every readable app.
  */
 export const listAllApps = async (options) => {
     const qrsClient = new QrsClient(setupQseowQrsConnection(options));
 
     const apps = await qrsGetList(qrsClient, 'app/full');
 
-    return apps.map(asApp);
+    return apps.map((app) => ({ ...asApp(app), tags: (app.tags ?? []).map((tag) => tag.name) }));
 };
