@@ -1,11 +1,12 @@
 import { describe, test, expect, beforeEach, afterEach } from '@jest/globals';
-import { Option } from 'commander';
+import { Command, Option } from 'commander';
 import { everyLeafCommand, leafCommandAt } from '../command-tree.js';
 import {
     specsFromCommand,
     specFromOption,
     splitDescription,
     isTrueFalseOption,
+    valueFromVariable,
 } from '../option-introspect.js';
 import { isInteractiveOption, INTERACTIVE_OPTION_ATTRIBUTE } from '../interactive-option.js';
 import { isDryRunOption } from '../../commands/dry-run-option.js';
@@ -406,5 +407,46 @@ describe('duplicate keys', () => {
         const doubled = { options: [...command.options, command.options[0]], name: () => 'x' };
 
         expect(() => specsFromCommand(doubled)).toThrow(/two options storing under/);
+    });
+});
+
+describe('valueFromVariable', () => {
+    const options = everyLeafCommand().flatMap(({ path, command }) =>
+        command.options
+            .filter((option) => option.envVar && (option.required || option.optional))
+            .map((option) => [`${path} ${option.long}`, option])
+    );
+
+    test('there are options to check', () => {
+        expect(options.length).toBeGreaterThan(50);
+    });
+
+    test.each(options)('%s: the same as Commander makes of it', (_name, option) => {
+        const before = process.env[option.envVar];
+
+        try {
+            for (const text of ['a', 'a,b', 'a b, c', '3', '1,2', 'public', 'true', '', ' ']) {
+                process.env[option.envVar] = text;
+                const reader = new Command().exitOverride().configureOutput({ writeErr() {} });
+                reader.addOption(option);
+                const outcome = (read) => {
+                    try {
+                        return read();
+                    } catch {
+                        return 'refused';
+                    }
+                };
+
+                expect([text, outcome(() => valueFromVariable(option, text))]).toEqual([
+                    text,
+                    outcome(
+                        () => reader.parse([], { from: 'user' }).opts()[option.attributeName()]
+                    ),
+                ]);
+            }
+        } finally {
+            delete process.env[option.envVar];
+            if (before !== undefined) process.env[option.envVar] = before;
+        }
     });
 });

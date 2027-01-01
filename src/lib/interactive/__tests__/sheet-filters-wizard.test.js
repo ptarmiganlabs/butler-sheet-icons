@@ -241,7 +241,7 @@ afterEach(() => {
 });
 
 const ROUTES = ['qseow', 'qscloud'].flatMap((platform) =>
-    ['-i'].map((route) => ({ platform, route }))
+    ['-i', 'menu'].map((route) => ({ platform, route }))
 );
 
 const NAME_QUESTIONS = ['excludeSheetTitle', 'blurSheetTitle', 'excludeSheetTag', 'blurSheetTag'];
@@ -317,6 +317,97 @@ describe.each(ROUTES)('$platform, started with $route', (start) => {
         expect(asked.blurSheetNumber.default).toBe('1, 2');
         expect(options.blurSheetNumber).toEqual(['1', '2']);
     });
+
+    test.each(['typed', 'all'])(
+        'app ids with a space between them in the variable are two apps (%s)',
+        async (_appSource) => {
+            const { options, written } = await wizard({
+                ...start,
+                env: { APP_ID: 'app-a APP-B' },
+                typed: { _appSource },
+            });
+
+            expect(options.appid.map((id) => id.toLowerCase())).toEqual(['app-a', 'app-b']);
+            expect(written).not.toContain('not listed below');
+        }
+    );
+
+    test('variables with nothing in them do not stop anything', async () => {
+        const { options, asked, written } = await wizard({
+            ...start,
+            env: { BLUR_SHEET_NUMBER: '', BLUR_SHEET_STATUS: '', QLIKSENSE_TAG: '' },
+            typed: { _filtering: false },
+        });
+
+        expect(asked).not.toHaveProperty('blurSheetNumber');
+        expect(options.blurSheetNumber ?? []).toEqual([]);
+        // With -i they are refused by the command line itself, as before.
+        expect(written.includes('not usable as given')).toBe(start.route === '-i');
+    });
+
+    test('other settings in the environment are not taken over by the menu', async () => {
+        const { asked } = await wizard({ ...start, env: { PAGE_WAIT: '9' } });
+
+        // With -i it is announced as supplied; from the menu that is issue #1358.
+        expect(asked).not.toHaveProperty('pagewait');
+        expect(runtime.written.includes('--pagewait')).toBe(start.route === '-i');
+    });
+});
+
+describe.each(['-i', 'menu'])('which apps, from the environment, started with %s', (route) => {
+    test('client-managed: a supplied tag is ticked', async () => {
+        const { options, asked } = await wizard({
+            platform: 'qseow',
+            route,
+            env: { QLIKSENSE_TAG: 'North, south' },
+        });
+
+        expect(asked.qliksensetag.choices[0]).toMatchObject({
+            value: 'North, south',
+            checked: true,
+        });
+        expect(options.qliksensetag).toEqual(['North, south']);
+    });
+
+    test('client-managed: with no list of tags to pick from, the supplied one is kept', async () => {
+        listAllApps.mockRejectedValue(new Error('no answer'));
+        const { options, asked } = await wizard({
+            platform: 'qseow',
+            route,
+            env: { QLIKSENSE_TAG: 'North, south' },
+        });
+
+        expect(asked.qliksensetag.type).toBe('list');
+        expect(options.qliksensetag).toEqual(['North, south']);
+    });
+
+    test('client-managed: with no list to pick from, several supplied ones stay apart', async () => {
+        listAllApps.mockRejectedValue(new Error('no answer'));
+
+        const { options } = await wizard({
+            platform: 'qseow',
+            route: '-i',
+            argv: ['--qliksensetag', 'Monthly', 'North, south'],
+        });
+
+        expect(options.qliksensetag).toEqual(['Monthly', 'North, south']);
+    });
+
+    test.each(['coll-2', 'coll-2,coll-1', 'coll-2 coll-1'])(
+        'Cloud: supplied collections are ticked (%s)',
+        async (COLLECTION_ID) => {
+            const { options, asked, written } = await wizard({
+                platform: 'qscloud',
+                route,
+                env: { COLLECTION_ID },
+            });
+            const ids = COLLECTION_ID.split(/[ ,]/);
+
+            expect(asked.collectionid.choices[0]).toMatchObject({ value: 'coll-2', checked: true });
+            expect(options.collectionid).toEqual(ids);
+            expect(written).not.toContain('not listed below');
+        }
+    );
 });
 
 describe('values on the command line', () => {

@@ -211,6 +211,18 @@ export const askedAsSheetNames = (spec) => {
 };
 
 /**
+ * The ids in a supplied value, one by one.
+ *
+ * An id never has a space or a comma in it, so either separates two of them.
+ *
+ * @param {unknown} supplied - What was supplied, a list or a single value.
+ *
+ * @returns {string[]} The ids.
+ */
+export const idsIn = (supplied) =>
+    toOptionValueList(supplied).flatMap((value) => splitEntries(String(value)));
+
+/**
  * Refuse to go on when the run would have no apps to process.
  *
  * `runOverApps` already treats an empty selection as a failure rather than a
@@ -444,7 +456,7 @@ export const appPickerQuestion = ({
         // upper case, and Qlik's own APIs match them either way, so treating
         // 'DED8...' and 'ded8...' as different ids would report an app that is
         // plainly there as missing and then drop it from the run.
-        const alreadyChosen = new Set(splitEntries(supplied).map((id) => String(id).toLowerCase()));
+        const alreadyChosen = new Set(idsIn(supplied).map((id) => id.toLowerCase()));
         const wasSupplied = (entry) => alreadyChosen.has(String(entry.id).toLowerCase());
 
         // Supplied ids first, because a ticked row the operator cannot see is
@@ -457,9 +469,8 @@ export const appPickerQuestion = ({
         // A supplied id the server no longer has cannot be shown, ticked or
         // otherwise, so it would just vanish from the selection. Saying so is
         // the whole reason this question is asked again rather than skipped.
-        const missing = splitEntries(supplied).filter(
-            (id) =>
-                !apps.some((entry) => String(entry.id).toLowerCase() === String(id).toLowerCase())
+        const missing = idsIn(supplied).filter(
+            (id) => !apps.some((entry) => String(entry.id).toLowerCase() === id.toLowerCase())
         );
 
         if (missing.length > 0) {
@@ -468,7 +479,11 @@ export const appPickerQuestion = ({
             );
         }
 
-        return ranked.map((entry) => ({ name: label(entry), value: entry.id }));
+        return ranked.map((entry) => ({
+            name: label(entry),
+            value: entry.id,
+            checked: wasSupplied(entry),
+        }));
     },
     probe: async (ctx) => assertAppSelectionNotEmpty(ctx.answers, groupingKey, groupingLabel),
     fallback: { type: 'list', message: 'App id(s) (could not fetch the list)' },

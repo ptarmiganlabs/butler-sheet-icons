@@ -15,6 +15,7 @@ import {
     askedUnlessSkipLogin,
     askedAsGpuQuestion,
     askedAsSheetNames,
+    idsIn,
     isSupplied,
     appSourceQuestion,
     appPickerQuestion,
@@ -26,7 +27,6 @@ import {
     APP_SOURCES,
     SHEET_FILTER_KEYS,
 } from '../../interactive/spec-ops.js';
-import { toOptionValueList } from '../../util/option-values.js';
 import { labelForApp, labelForCollection } from '../../interactive/labels.js';
 
 // Re-exported so a reader following this wizard finds the labels and the route
@@ -217,7 +217,7 @@ export default {
                         name: labelForCollection(entry),
                         value: entry.id,
                     })),
-                    supplied: toOptionValueList(answers.collectionid),
+                    supplied: idsIn(answers.collectionid),
                     whenNotListed: () => 'supplied, but no longer on the tenant',
                     write: ctx.write,
                 });
