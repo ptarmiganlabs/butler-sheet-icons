@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, afterEach } from '@jest/globals';
-import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Command } from 'commander';
@@ -636,6 +636,42 @@ describe('saveEnvFile', () => {
 
         const mode = (await stat(join(dir, ENV_FILE))).mode & 0o777;
         expect(mode).toBe(0o600);
+    });
+
+    describe('the permissions of a file that is there already', () => {
+        const savedOver = async (before, secrets) => {
+            await writeFile(join(dir, ENV_FILE), "OTHER_KEY='not ours'\n");
+            await chmod(join(dir, ENV_FILE), before);
+            await saveEnvFile({
+                commandPath: PATH,
+                specs: specs(),
+                answers: ANSWERS,
+                runtime: runtimeAnswering([true, secrets]),
+                theme,
+                cwd: dir,
+            });
+
+            return Promise.all(
+                [ENV_FILE, BACKUP_FILE].map(
+                    async (name) => (await stat(join(dir, name))).mode & 0o777
+                )
+            );
+        };
+
+        posixOnly.each([0o600, 0o640, 0o644, 0o400])(
+            'without credentials they stay as they were (%#)',
+            async (before) => {
+                expect(await savedOver(before, false)).toEqual([before, before]);
+            }
+        );
+
+        posixOnly('with credentials the file is closed to others', async () => {
+            expect(await savedOver(0o644, true)).toEqual([0o600, 0o644]);
+        });
+
+        posixOnly('with credentials a stricter mode stays too', async () => {
+            expect(await savedOver(0o400, true)).toEqual([0o400, 0o400]);
+        });
     });
 
     test('reports whether credentials went in, so the caller can say so', async () => {

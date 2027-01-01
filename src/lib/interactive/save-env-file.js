@@ -14,13 +14,13 @@ export const BACKUP_FILE = '.env.bak';
  *
  * @param {string} path - Absolute path to check.
  *
- * @returns {Promise<{exists: boolean, size?: number, modified?: Date}>} What is there.
+ * @returns {Promise<{exists: boolean, size?: number, modified?: Date, mode?: number}>} What is there.
  */
 const existing = async (path) => {
     try {
         const info = await stat(path);
 
-        return { exists: true, size: info.size, modified: info.mtime };
+        return { exists: true, size: info.size, modified: info.mtime, mode: info.mode & 0o777 };
     } catch (err) {
         if (err?.code === 'ENOENT') {
             return { exists: false };
@@ -190,6 +190,10 @@ export const saveEnvFile = async ({
     // intact rather than a half-written one.
     const temporary = `${path}.tmp-${process.pid}`;
 
+    // A file that is there already may hold secrets of its own, so it is never given a looser mode
+    // than it had. With credentials, others get no access to it either.
+    const mode = (current.mode ?? 0o644) & (includeSecrets ? 0o600 : 0o777);
+
     let contents;
     let changed = { updated: [], added: [] };
 
@@ -204,7 +208,7 @@ export const saveEnvFile = async ({
     try {
         await writeFile(temporary, contents, {
             encoding: 'utf8',
-            mode: includeSecrets ? 0o600 : 0o644,
+            mode,
         });
         await rename(temporary, path);
     } catch (err) {

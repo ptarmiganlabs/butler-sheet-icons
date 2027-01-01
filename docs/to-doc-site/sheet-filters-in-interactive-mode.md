@@ -108,6 +108,8 @@ If you empty an answer about apps, tags, collections or sheets and then save, th
 
 A setting that you were not asked about stays in the file as it was.
 
+On Linux and macOS, saving now also keeps the permissions of the `.env` file. If you choose to write the credentials, only your user account can read the file, as before.
+
 ### When a file can't be updated
 
 Interactive mode checks that nothing else in your `.env` file changes its meaning, and that no old value is left behind. If it can't be sure, it saves nothing and says which setting is the reason:
