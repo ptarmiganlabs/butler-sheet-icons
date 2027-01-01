@@ -1,5 +1,47 @@
 # Changelog
 
+## [6.4.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.3.0...butler-sheet-icons-v6.4.0) (2027-01-01)
+
+
+### Features
+
+* say what the browser showed when an app or a sheet failed ([de83ae5](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/de83ae52e21830e53a5ce3be15539529423df907))
+* use several tags or collections in one run ([95479d6](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/95479d690786ca7c9cb0f50c18d1d2d1471547d4))
+* wait for a free session when Qlik Sense refuses the sign-in ([f2231ce](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/f2231cee15f54a6ce2017b33f443b12cc1b6ae7d))
+* warn when a Qlik Sense release is past its support ([07159dc](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/07159dc6b82320e64bffbeb61e3e75df241fc5aa))
+
+
+### Bug Fixes
+
+* ask about supplied sheet filters that could not be used ([94ab5fe](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/94ab5fe6f944737d29627ee1182955dc47ddcd55))
+* ask before saving when .env cannot hold every answer ([fc91e34](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/fc91e349f768c54f0512c664f75399b1612647ad))
+* do not save a tag with a comma in its name next to other tags ([08f006f](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/08f006ff0b4af6e007a248b16062ff20981ba88f))
+* keep credentials that are already in the .env file ([0442fac](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/0442facedd4d1eaac0b3d53f8969121eb7ee5e31))
+* keep going when one sheet page loads too slowly ([4d8cbb7](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4d8cbb7ae4cc8c6fb23017211609bed6bd469981))
+* keep sheet titles and tags with spaces whole in interactive mode ([44690ca](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/44690cad1de8bede1e00f8971395fe494254048a))
+* keep the app list row in the live view when it fails ([3aed63d](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/3aed63d606d4b1d798a95834ec12b32a47f6a73f))
+* keep the permissions of the .env file when saving ([4aa8bb9](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4aa8bb9106784f9fc90e05acd6a6d6c72b38fe7e))
+* keep wizard answers that start with a dash ([c74bb57](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/c74bb57acb0e9f5605a82180e12348e9702e250d))
+* open apps that a script has open without data ([71dd45c](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/71dd45c6ce021a9d38fc50805ab6c48dd3a4e1e4))
+* report the version in crash dumps ([6c906fb](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/6c906fbf122aecf818040cabec20a9262eae1f95))
+* show an interrupted app's sheets as captured, not updated ([9a86e0e](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/9a86e0e025f3a17db07d9df6b978b298c06093c1))
+* sign in once per run on client-managed Qlik Sense ([dd91fa1](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/dd91fa1ba13a035835fe96561c2a02574b41f9a0))
+* use --browser-page-timeout for sheets on Qlik Cloud ([218b4b0](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/218b4b093494b0bcf85ebf90977cddb8de9418e6))
+* use apps and sheet filters from the environment in the menu ([21685c3](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/21685c3c783d90ff22febad9f7d35ec4a7e6530a))
+
+
+### Miscellaneous
+
+* **deps:** bump the actions group across 1 directory with 7 updates ([81fed05](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/81fed0509d97385ef704461e7d898377e06e1f85))
+* let the Cloud round-trip test make the icons it needs ([07be4b6](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/07be4b61ab6d9ad92a8774727cb45945f5115041))
+
+
+### Documentation
+
+* archive the draft about the 24 months of support ([4af1b47](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/4af1b473c607a52370e4a7235fe062684e928321))
+* describe the one sign-in per run ([8ec8d63](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/8ec8d6324707bfb4643f1777ad1e5cbf51ba4766))
+* the app open fix also works on client-managed Sense ([9265771](https://github.com/ptarmiganlabs/butler-sheet-icons/commit/92657719ed0dddbf6dfd8844f6d65d4f609c4b51))
+
 ## [6.3.0](https://github.com/ptarmiganlabs/butler-sheet-icons/compare/butler-sheet-icons-v6.2.0...butler-sheet-icons-v6.3.0) (2026-12-29)
 
 
