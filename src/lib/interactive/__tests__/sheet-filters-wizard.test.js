@@ -1,8 +1,12 @@
 import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Command } from 'commander';
+import dotenv from 'dotenv';
 
 // The sheet filters from the first question to the run, for both platforms, started with `-i` and
-// from the menu (issue #1354). A filter that gets lost or changed on the way leaves a
+// from the menu (issues #1354 and #1355). A filter that gets lost or changed on the way leaves a
 // sheet readable that the operator meant to blur, so these tests look at what the run is given, not
 // at what a question shows.
 
@@ -443,6 +447,145 @@ describe('values on the command line', () => {
             });
         }
     );
+});
+
+describe.each(ROUTES)('saving to .env: $platform, started with $route', (start) => {
+    const { path, prefix } = PLATFORMS[start.platform];
+    const home = process.cwd();
+    let dir;
+
+    beforeEach(async () => {
+        dir = await mkdtemp(join(tmpdir(), 'bsi-wizard-'));
+        process.chdir(dir);
+    });
+
+    afterEach(async () => {
+        process.chdir(home);
+        await rm(dir, { recursive: true, force: true });
+    });
+
+    /**
+     * The answers that save to `.env` and then run.
+     *
+     * @param {boolean} [saveRest] - The answer when something cannot be saved.
+     *
+     * @returns {object} Answers by question.
+     */
+    const savingThenRunning = (saveRest = true) => {
+        const decisions = ['save', 'run'];
+
+        return {
+            _filtering: true,
+            _review: () => decisions.shift(),
+            _overwriteEnv: true,
+            _saveSecrets: true,
+            _saveRest: saveRest,
+        };
+    };
+
+    /**
+     * Run the command itself, with no options and nothing but the saved file.
+     *
+     * @returns {Promise<object>} The options the run was given.
+     */
+    const runWithFileAlone = async () => {
+        for (const key of Object.keys(process.env)) {
+            if (key.startsWith('BSI_')) delete process.env[key];
+        }
+        Object.assign(process.env, dotenv.parse(await readFile(join(dir, '.env'))));
+        run.mockClear();
+        await leafCommandAt(path).exitOverride().parseAsync([], { from: 'user' });
+        expect(run).toHaveBeenCalledTimes(1);
+
+        return run.mock.calls[0][0];
+    };
+
+    test('one value of each filter is in the next run', async () => {
+        const one = {
+            excludeSheetTitle: 'Sales overview',
+            blurSheetTitle: '"Margins, 2026"',
+            excludeSheetTag: "it's",
+            blurSheetTag: 'Not ready',
+            excludeSheetNumber: '3',
+            blurSheetNumber: '4',
+            blurSheetStatus: ['public'],
+        };
+        const { options, asked } = await wizard({
+            ...start,
+            typed: { ...savingThenRunning(), ...one, appid: 'app-a app-b' },
+        });
+        const next = await runWithFileAlone();
+
+        expect(asked).not.toHaveProperty('_saveRest');
+        expect(options.blurSheetTitle).toEqual(['Margins, 2026']);
+        for (const key of ['appid', ...Object.keys(one)]) {
+            expect([key, next[key]]).toEqual([key, options[key]]);
+        }
+    });
+
+    test('several are not, and the file and the question before it say so', async () => {
+        const several = {
+            excludeSheetTitle: 'Sales overview, Margins',
+            blurSheetTitle: 'Sales overview, Margins',
+            excludeSheetTag: 'a b, c',
+            blurSheetTag: 'a b, c',
+            excludeSheetNumber: '1, 2',
+            blurSheetNumber: '3, 4',
+            excludeSheetStatus: ['published', 'public'],
+            blurSheetStatus: ['published', 'public'],
+        };
+        await writeFile('.env', `${prefix}BLUR_SHEET_TITLE='Old'\nUNRELATED=1\n`);
+        const { options, asked, written } = await wizard({
+            ...start,
+            typed: { ...savingThenRunning(), ...several },
+        });
+        const file = await readFile('.env', 'utf8');
+        const next = await runWithFileAlone();
+        const command = leafCommandAt(path);
+
+        expect(asked._saveRest.default).toBe(false);
+        for (const key of Object.keys(several)) {
+            const option = command.options.find((each) => each.attributeName() === key);
+
+            expect(options[key]).toHaveLength(2);
+            expect([key, next[key] ?? []]).toEqual([key, []]);
+            expect(file).toContain(`# ${option.envVar} could not be written: `);
+            expect(file).toContain(`with ${option.long}.`);
+            expect(written).toContain(`    ${option.long}: it has several values`);
+        }
+        expect(written).toContain('then get readable thumbnails.');
+        expect(dotenv.parse(file)).toMatchObject({ UNRELATED: '1', [`${prefix}APP_ID`]: 'app-a' });
+    });
+
+    test('a no to saving the rest leaves no file, and goes back to the review', async () => {
+        const { options } = await wizard({
+            ...start,
+            typed: { ...savingThenRunning(false), blurSheetNumber: '3, 4' },
+        });
+
+        await expect(stat(join(dir, '.env'))).rejects.toThrow('ENOENT');
+        expect(options.blurSheetNumber).toEqual(['3', '4']);
+    });
+
+    test('a filter emptied in the wizard goes from the file, one not asked about stays', async () => {
+        await writeFile(
+            '.env',
+            `${prefix}BLUR_SHEET_TITLE='Old'\n${prefix}BLUR_SHEET_TAG='Keep'\n`
+        );
+        // Only the title reaches this run: the tag is in the file, and no question came up for it.
+        const { options, written } = await wizard({
+            ...start,
+            env: { BLUR_SHEET_TITLE: 'Old' },
+            typed: { ...savingThenRunning(), _filtering: false, blurSheetTitle: '' },
+        });
+
+        expect(options.blurSheetTitle ?? []).toEqual([]);
+        expect(dotenv.parse(await readFile('.env'))).toMatchObject({
+            [`${prefix}BLUR_SHEET_TAG`]: 'Keep',
+        });
+        expect(await readFile('.env', 'utf8')).not.toContain(`${prefix}BLUR_SHEET_TITLE`);
+        expect(written).toContain(`removed from it: ${prefix}BLUR_SHEET_TITLE.`);
+    });
 });
 
 test.each(['qseow', 'qscloud'])(

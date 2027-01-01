@@ -369,11 +369,18 @@ export const runInteractive = async ({
     }
 
     for (;;) {
+        const askedKeys = new Set();
         const raw = await askQuestions(
             // Seeded with what is already known, so a later `when` or `choices`
             // sees the pre-filled answers as well as the typed ones.
             ordered,
-            { symbols, theme, answers: { ...presetOptions }, supplied: suppliedInfo },
+            {
+                symbols,
+                theme,
+                answers: { ...presetOptions },
+                supplied: suppliedInfo,
+                asked: askedKeys,
+            },
             { runtime }
         );
         const answers = {
@@ -406,6 +413,7 @@ export const runInteractive = async ({
                     commandPath: path,
                     specs,
                     answers,
+                    asked: askedKeys,
                     runtime,
                     theme,
                     cwd,

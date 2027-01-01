@@ -150,15 +150,15 @@ const randomEnvFile = (rand) => {
     return lines.join(eol) + (rand() < 0.8 ? eol : '');
 };
 
+// A seeded generator, so a failure names a seed that reproduces it rather
+// than a run nobody can repeat.
+const seeded = (seed) => () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+
+    return seed / 2147483648;
+};
+
 describe('the invariants hold for randomly generated files', () => {
-    // A seeded generator, so a failure names a seed that reproduces it rather
-    // than a run nobody can repeat.
-    const seeded = (seed) => () => {
-        seed = (seed * 1103515245 + 12345) % 2147483648;
-
-        return seed / 2147483648;
-    };
-
     test.each([...Array.from({ length: 500 }, (_, index) => index)])('seed %i', (seed) => {
         const before = randomEnvFile(seeded(seed + 1));
         const { contents } = mergeEnvContents(before, OWNED);
@@ -179,5 +179,73 @@ describe('the invariants hold for randomly generated files', () => {
                 `seed ${seed}: ${key}=${value}`
             );
         }
+    });
+});
+
+/**
+ * The same two invariants for settings that get no value: nothing else changes, and nothing is left
+ * of theirs. There is a third way out here, as an old value left in force would be used without a
+ * word: the merge refuses, and nothing is saved.
+ */
+describe('a setting that gets no value keeps the invariants, or is refused', () => {
+    const TENANT = 'BSI_QSCLOUD_CST_TENANTURL';
+    const APP_ID = 'BSI_QSCLOUD_CST_APP_ID';
+    const comment = `# ${APP_ID} could not be written: why. Give it on the command line, with --appid.`;
+    const KINDS = {
+        'a comment in its place': [OWNED[0], { name: APP_ID, line: comment, unsaved: 'why' }],
+        'nothing in its place': [OWNED[0], { name: APP_ID }],
+        'neither has a value': [{ name: TENANT }, { name: APP_ID, line: comment, unsaved: 'why' }],
+    };
+
+    /**
+     * Merge, and check what comes out.
+     *
+     * @param {string} label - Names the file in a failure.
+     * @param {string} before - The file.
+     * @param {object[]} entries - What to apply.
+     *
+     * @returns {boolean} False when the merge refused.
+     */
+    const check = (label, before, entries) => {
+        let merged;
+
+        try {
+            merged = mergeEnvContents(before, entries);
+        } catch (err) {
+            expect(err.message).toMatch(/could not be taken out|would change/);
+            return false;
+        }
+
+        const expected = dotenv.parse(Buffer.from(before));
+        delete expected[TENANT];
+        delete expected[APP_ID];
+        if (entries[0].line) expected[TENANT] = EXPECTED[TENANT];
+
+        expect({ label, parsed: dotenv.parse(Buffer.from(merged.contents)) }).toEqual({
+            label,
+            parsed: expected,
+        });
+        expect({ label, text: mergeEnvContents(merged.contents, entries).contents }).toEqual({
+            label,
+            text: merged.contents,
+        });
+
+        return true;
+    };
+
+    describe.each(Object.entries(KINDS))('%s', (_kind, entries) => {
+        test.each(fixtures)('%s', (name) => {
+            expect(check(name, readFileSync(join(FIXTURES, name), 'utf8'), entries)).toBe(true);
+        });
+
+        test('500 random files, of which few are refused', () => {
+            let refused = 0;
+
+            for (let seed = 1; seed <= 500; seed += 1) {
+                if (!check(`seed ${seed}`, randomEnvFile(seeded(seed)), entries)) refused += 1;
+            }
+
+            expect(refused).toBeLessThan(25);
+        });
     });
 });

@@ -509,7 +509,8 @@ const normalized = (spec, raw) => {
  * are ordinary assertions rather than pty wrangling.
  *
  * @param {import('./option-introspect.js').QuestionSpec[]} specs - The questions, in order.
- * @param {object} [ctx] - Wizard context, passed to `when` and `choices`.
+ * @param {object} [ctx] - Wizard context, passed to `when` and `choices`. A Set in `ctx.asked` gets
+ *     the key of every question that was put to the user.
  * @param {object} [options] - Options.
  * @param {object} [options.runtime] - Prompt runtime. Defaults to the real one.
  *
@@ -575,6 +576,7 @@ export const askQuestions = async (specs, ctx = {}, { runtime = defaultRuntime }
 
         for (;;) {
             const raw = await runtime.ask(asked, configFor(asked, choices, theme));
+            ctx.asked?.add(spec.key);
 
             // Answers are written back as we go, so a later question's `when` or
             // `choices` sees everything said so far.

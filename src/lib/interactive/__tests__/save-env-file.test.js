@@ -229,7 +229,7 @@ describe('several tags in a saved file (issue #1093)', () => {
             commandPath: TAG_PATH,
             specs: tagSpecs(),
             answers: { qliksensetag: ['North, south', 'Sales'] },
-            runtime: runtimeAnswering([true, true]),
+            runtime: runtimeAnswering([true, true, true]),
             theme,
             cwd: dir,
         });
@@ -238,6 +238,217 @@ describe('several tags in a saved file (issue #1093)', () => {
         expect(file).toContain(`# ${TAG_VARIABLE} could not be written`);
         expect(dotenv.parse(Buffer.from(file))).toEqual({ OTHER: 'kept' });
         await expect(tagsOfNextRun(file)).resolves.toEqual({ tags: [], missing: [] });
+    });
+});
+
+describe('every option that takes several values (issue #1355)', () => {
+    const TWO = {
+        appid: ['app-a', 'app-b'],
+        collectionid: ['coll-1', 'coll-2'],
+        qliksensetag: ['Sales overview', 'Margins'],
+        SheetStatus: ['published', 'public'],
+        SheetNumber: ['1', '2'],
+        SheetTitle: ['Sales overview', 'Margins'],
+        SheetTag: ['Sales overview', 'Margins'],
+    };
+    const CASES = ['qseow', 'qscloud'].flatMap((platform) => {
+        const path = `${platform} create-sheet-thumbnails`;
+
+        return specsFromCommand(leafCommandAt(path), { env: {} })
+            .filter((spec) => spec.variadic)
+            .map((spec) => ({
+                path,
+                key: spec.key,
+                spec,
+                two: TWO[spec.key.replace(/^(exclude|blur)/, '')],
+                saved: ['appid', 'collectionid', 'qliksensetag'].includes(spec.key),
+            }));
+    });
+
+    /**
+     * What the option holds in the next run, with only this file in place.
+     *
+     * @param {object} spec - The question about the option.
+     * @param {string} file - The contents of the file.
+     *
+     * @returns {unknown} The value, undefined when the file has none.
+     */
+    const nextRun = (spec, file) => {
+        const before = process.env;
+        process.env = { ...dotenv.parse(Buffer.from(file)) };
+
+        try {
+            return new Command()
+                .addOption(spec.option)
+                .parse([], { from: 'user' })
+                .getOptionValue(spec.key);
+        } finally {
+            process.env = before;
+        }
+    };
+
+    test('they are all here', () => {
+        expect(CASES).toHaveLength(20);
+        expect(CASES.every(({ two }) => two?.length === 2)).toBe(true);
+    });
+
+    test.each(CASES)('$path $key: one value comes back', ({ path, key, spec, two }) => {
+        const file = formatEnvFile(path, [spec], { [key]: [two[0]] }, { env: {} });
+
+        expect(nextRun(spec, file)).toEqual([two[0]]);
+        expect(file).toContain('# options at all.');
+    });
+
+    test.each(CASES)('$path $key: two come back, or are missing', (args) => {
+        const { path, key, spec, two, saved } = args;
+        const file = formatEnvFile(path, [spec], { [key]: two }, { env: {} });
+        const read = nextRun(spec, file);
+
+        if (saved) {
+            // The run itself splits tags, after asking the server.
+            expect(key === 'qliksensetag' ? read[0].split(',') : read).toEqual(two);
+            expect(file).toContain('# options at all.');
+        } else {
+            expect(read ?? []).toEqual([]);
+            expect(file).toContain(
+                `# ${spec.option.envVar} could not be written: it has several values, and the variable can hold only one. Give it on the command line, with ${spec.option.long}.`
+            );
+            expect(file).not.toContain('# options at all.');
+        }
+    });
+
+    test('a single value that would come back changed is not saved', () => {
+        const title = specs().find((spec) => spec.key === 'blurSheetTitle');
+        // Single quote: double quotes around it. There, `\\n` is read as a line break.
+        const file = formatEnvFile(PATH, [title], { blurSheetTitle: [String.raw`it's C:\new`] });
+
+        expect(dotenv.parse(Buffer.from(file))).toEqual({});
+        expect(file).toContain('characters that a .env file cannot hold');
+    });
+});
+
+describe('what cannot be saved is said before saving', () => {
+    const TITLE = 'BSI_QSCLOUD_CST_BLUR_SHEET_TITLE';
+    const answers = {
+        tenanturl: 'acme.eu.qlikcloud.com',
+        blurSheetTitle: ['Sales overview', 'Margins'],
+        excludeSheetNumber: ['1', '2'],
+    };
+    const save = async (runtime, more = {}) =>
+        saveEnvFile({
+            commandPath: PATH,
+            specs: specs(),
+            answers,
+            runtime,
+            theme,
+            cwd: dir,
+            ...more,
+        });
+
+    test('a no leaves everything as it was', async () => {
+        const before = `${TITLE}='Old'\n`;
+        await writeFile(join(dir, ENV_FILE), before);
+        const runtime = runtimeAnswering([true, false, false]);
+
+        expect(await save(runtime)).toEqual({ saved: false, path: join(dir, ENV_FILE) });
+        expect(runtime.asked).toEqual(['_overwriteEnv', '_saveSecrets', '_saveRest']);
+        expect(await readFile(join(dir, ENV_FILE), 'utf8')).toBe(before);
+        await expect(stat(join(dir, BACKUP_FILE))).rejects.toThrow('ENOENT');
+
+        // The options by name, and what it means for the sheets to blur.
+        expect(runtime.output()).toContain('--blur-sheet-title: it has several values');
+        expect(runtime.output()).toContain('--exclude-sheet-number: it has several values');
+        expect(runtime.output()).toContain(
+            'The sheets to blur with --blur-sheet-title then get readable thumbnails.'
+        );
+    });
+
+    test('a password that cannot be saved is not said to be on the command line', async () => {
+        const runtime = runtimeAnswering([true, false]);
+        await save(runtime, { answers: { apikey: `p"w'd` } });
+
+        expect(runtime.output()).toContain('Set BSI_QSCLOUD_CST_APIKEY in another way');
+        expect(runtime.output()).not.toContain('Use the command line');
+        expect(runtime.output()).not.toContain(`p"w'd`);
+    });
+
+    test('with no file there, a no makes none', async () => {
+        expect((await save(runtimeAnswering([false, false]))).saved).toBe(false);
+        await expect(stat(join(dir, ENV_FILE))).rejects.toThrow('ENOENT');
+    });
+
+    test('no is the default, and blurring is only named when it is about blurring', async () => {
+        const configs = [];
+        const runtime = runtimeAnswering([false, false]);
+        const { ask } = runtime;
+        runtime.ask = (spec, config) => {
+            configs.push([spec.key, config.default]);
+            return ask(spec);
+        };
+        await save(runtime, { answers: { excludeSheetNumber: ['1', '2'] } });
+
+        expect(configs).toContainEqual(['_saveRest', false]);
+        expect(runtime.output()).not.toContain('readable');
+    });
+
+    test('a yes saves the rest, and no older value stays', async () => {
+        await writeFile(join(dir, ENV_FILE), `${TITLE}='Older'\nX=1\n${TITLE}='Old'\n`);
+        const runtime = runtimeAnswering([true, false, true]);
+
+        expect((await save(runtime)).saved).toBe(true);
+        const file = await readFile(join(dir, ENV_FILE), 'utf8');
+        expect(dotenv.parse(Buffer.from(file))).toEqual({
+            X: '1',
+            BSI_QSCLOUD_CST_TENANTURL: 'acme.eu.qlikcloud.com',
+        });
+        expect(file.match(/could not be written/g)).toHaveLength(2);
+        expect(runtime.output()).toContain(`1 setting(s) will be removed from it: ${TITLE}.`);
+        expect(runtime.output()).toContain(
+            '1 setting(s) belonging to this command will be updated'
+        );
+    });
+
+    test('nothing is asked when everything can be saved', async () => {
+        const runtime = runtimeAnswering([false]);
+
+        expect((await save(runtime, { answers: ANSWERS })).saved).toBe(true);
+        expect(runtime.asked).toEqual(['_saveSecrets']);
+    });
+
+    test('an old value that cannot be taken out stops the save before any question', async () => {
+        // dotenv reads this form, and the merge does not follow it.
+        const before = `${TITLE}: Old\n`;
+        await writeFile(join(dir, ENV_FILE), before);
+        const runtime = runtimeAnswering([]);
+
+        await expect(save(runtime)).rejects.toThrow(`the old value of ${TITLE} could not be taken`);
+        expect(runtime.asked).toEqual([]);
+        expect(await readFile(join(dir, ENV_FILE), 'utf8')).toBe(before);
+    });
+});
+
+describe('an answer that was emptied', () => {
+    const STATUS = 'BSI_QSCLOUD_CST_BLUR_SHEET_STATUS';
+    const save = (asked) =>
+        saveEnvFile({
+            commandPath: PATH,
+            specs: specs(),
+            answers: { blurSheetStatus: [] },
+            asked,
+            runtime: runtimeAnswering([true, false]),
+            theme,
+            cwd: dir,
+        });
+
+    test.each([
+        ['asked about: its setting goes', new Set(['blurSheetStatus']), ''],
+        ['not asked about: its setting stays', new Set(['blurSheetTitle']), `${STATUS}='public'\n`],
+        ['not known whether it was asked about: it stays', undefined, `${STATUS}='public'\n`],
+    ])('%s', async (_case, asked, left) => {
+        await writeFile(join(dir, ENV_FILE), `${STATUS}='public'\nX=1\n`);
+        await save(asked);
+
+        expect(await readFile(join(dir, ENV_FILE), 'utf8')).toBe(`${left}X=1\n`);
     });
 });
 
