@@ -121,6 +121,47 @@ describe('the help output ends with how to be asked instead (issue #1104)', () =
     });
 });
 
+/** What each word in an "advanced options" question stands for. */
+const ADVANCED_TOPICS = {
+    ports: ['engineport', 'qrsport', 'port', 'qpsport'],
+    TLS: ['secure', 'rejectUnauthorized'],
+    'virtual proxy': ['prefix'],
+    'schema version': ['schemaversion'],
+    timeouts: ['pagewait', 'browserPageTimeout'],
+    browser: ['browser', 'browserVersion', 'browserExecutablePath', 'browserGpu'],
+};
+
+describe('the advanced question names only what is behind it (issue #1011)', () => {
+    test.each([['qseow create-sheet-thumbnails'], ['qscloud create-sheet-thumbnails']])(
+        '%s',
+        async (path) => {
+            const wizard = await loadWizard(path);
+            const { command } = everyLeafCommand().find((leaf) => leaf.path === path);
+            const questions = wizard.refine(specsFromCommand(command), { answers: {} });
+            const { message } = questions.find(({ key }) => key === '_advanced');
+            const topics = /\(([^)]+)\)/.exec(message)[1].split(', ');
+
+            expect(topics.length).toBeGreaterThan(1);
+
+            for (const topic of topics) {
+                const keys = ADVANCED_TOPICS[topic];
+
+                // A word that is not in the list above has nothing behind it that is known.
+                expect(`${topic}: ${keys !== undefined}`).toBe(`${topic}: true`);
+
+                for (const key of keys) {
+                    const question = questions.find((spec) => spec.key === key);
+                    const asked = [true, false].map((answer) =>
+                        question?.when?.({ answers: { _advanced: answer } })
+                    );
+
+                    expect(`${topic}, ${key}: ${asked}`).toBe(`${topic}, ${key}: true,false`);
+                }
+            }
+        }
+    );
+});
+
 describe('the registered wizards', () => {
     test.each(REGISTERED.map((path) => [path]))(
         '%s loads and declares what it drives',
