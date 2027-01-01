@@ -63,7 +63,7 @@ const CHOICES = [
  * branch on, not a value forwarded anywhere, and every builder is entitled to
  * read it.
  */
-const GOVERNED_FIELDS = ['default', 'validate', 'required', 'split'];
+const GOVERNED_FIELDS = ['default', 'validate', 'required', 'split', 'join', 'option'];
 
 /** Read by every builder without needing a decision, being what selects one. */
 const DISCRIMINATOR_FIELDS = new Set(['type', 'key', 'message']);
@@ -95,6 +95,8 @@ const DECISIONS = {
             why: 'folded into validate: an optional question has to be leaveable, a required one not',
         },
         split: { verdict: 'ignores', why: 'the text is the answer, so there is nothing to cut up' },
+        join: { verdict: 'ignores', why: 'as for split' },
+        option: { verdict: 'ignores', why: 'only a list has to know whether it takes ids' },
     },
 
     list: {
@@ -108,6 +110,14 @@ const DECISIONS = {
             verdict: 'honours',
             why: 'how the typed text becomes entries, for names that may hold spaces or commas',
         },
+        join: {
+            verdict: 'honours',
+            why: 'the other way round: the text to open on, for the supplied names',
+        },
+        option: {
+            verdict: 'honours',
+            why: 'its parser says whether it takes ids, and a supplied id never has a space in it',
+        },
     },
 
     number: {
@@ -115,6 +125,8 @@ const DECISIONS = {
         validate: { verdict: 'emits', why: 'as for input' },
         required: { verdict: 'honours', why: 'folded into validate, as for input' },
         split: { verdict: 'ignores', why: 'a number is one value' },
+        join: { verdict: 'ignores', why: 'as for split' },
+        option: { verdict: 'ignores', why: 'only a list has to know whether it takes ids' },
     },
 
     password: {
@@ -131,6 +143,8 @@ const DECISIONS = {
         },
         required: { verdict: 'honours', why: 'folded into validate, as for input' },
         split: { verdict: 'ignores', why: 'the text is the answer, as for input' },
+        join: { verdict: 'ignores', why: 'as for split' },
+        option: { verdict: 'ignores', why: 'only a list has to know whether it takes ids' },
     },
 
     confirm: {
@@ -147,6 +161,8 @@ const DECISIONS = {
             why: 'a confirm always produces an answer, so there is nothing to require',
         },
         split: { verdict: 'ignores', why: 'yes or no is one value' },
+        join: { verdict: 'ignores', why: 'as for split' },
+        option: { verdict: 'ignores', why: 'only a list has to know whether it takes ids' },
     },
 
     select: {
@@ -166,6 +182,8 @@ const DECISIONS = {
             why: 'a select always returns one of its choices; no select question is required today',
         },
         split: { verdict: 'ignores', why: 'a select returns one of its choices' },
+        join: { verdict: 'ignores', why: 'as for split' },
+        option: { verdict: 'ignores', why: 'only a list has to know whether it takes ids' },
     },
 
     checkbox: {
@@ -185,6 +203,8 @@ const DECISIONS = {
             why: 'no checkbox question is required today; the prompt declares its own required option if one ever is',
         },
         split: { verdict: 'ignores', why: 'the ticked rows are the entries already' },
+        join: { verdict: 'ignores', why: 'as for split' },
+        option: { verdict: 'ignores', why: 'only a list has to know whether it takes ids' },
     },
 
     search: {
@@ -198,6 +218,8 @@ const DECISIONS = {
             why: 'a search always returns one of the entries its source produced',
         },
         split: { verdict: 'ignores', why: 'a search returns one of its entries' },
+        join: { verdict: 'ignores', why: 'as for split' },
+        option: { verdict: 'ignores', why: 'only a list has to know whether it takes ids' },
     },
 };
 

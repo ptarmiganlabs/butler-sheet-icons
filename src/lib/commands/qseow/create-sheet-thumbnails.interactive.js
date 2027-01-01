@@ -17,6 +17,7 @@ import {
     askedUnlessSkipLogin,
     askedOnlyWithChangeAppOwner,
     askedAsGpuQuestion,
+    askedAsSheetNames,
     isSupplied,
     appSourceQuestion,
     appPickerQuestion,
@@ -445,6 +446,7 @@ export default {
             // into PER_RUN_KEYS.
             .map(gatedBy(ADVANCED, ADVANCED_KEYS, answers))
             .map(gatedBy(FILTERING, SHEET_FILTER_KEYS, answers))
+            .map(askedAsSheetNames)
             .map(askedAsGpuQuestion)
             // After the gates, never before: gatedBy replaces a question's `when`.
             .map(askedOnlyWithChangeAppOwner);

@@ -23,6 +23,10 @@ const SECRET_KEYS = new Set(BSI_SECRET_KEYS.map((key) => key.toLowerCase()));
  * @property {string} [group] - Section heading this question belongs under.
  * @property {string[]} [needs] - Keys that must be answered before this one.
  * @property {QuestionSpec} [fallback] - Used when an async `choices` throws.
+ * @property {Function} [split] - `(text) => string[]`. How the text typed for a `list` question becomes
+ *     entries. Spaces and commas both separate without it.
+ * @property {Function} [join] - `(values) => string`. The text a `list` question opens on for the
+ *     values supplied. Goes with `split`, so that editing the text keeps the values left alone.
  * @property {string[]} [replaces] - Real option keys a synthetic question collects between them, so
  *     the wizard knows a value supplied for one of them is asked about rather than skipped.
  * @property {boolean} [checkOnly] - Set by the driver on a question whose answer was already

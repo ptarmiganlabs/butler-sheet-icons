@@ -95,3 +95,68 @@ export const splitEntries = (answer) => {
         .map((entry) => entry.trim())
         .filter((entry) => entry.length > 0);
 };
+
+/**
+ * Read one name in double quotes, where a `""` stands for a quote mark.
+ *
+ * @param {string} text - The text that was typed.
+ * @param {number} start - Where the opening quote mark is.
+ *
+ * @returns {{name: string, end: number}|undefined} The name, and where the separator after it is.
+ *     Undefined when the quotes are not around a whole name: never closed, or followed by more text.
+ */
+const quotedNameAt = (text, start) => {
+    const match = /"((?:[^"]|"")*)"\s*(?=,|$)/y;
+    match.lastIndex = start;
+    const found = match.exec(text);
+
+    return found
+        ? { name: found[1].replaceAll('""', '"'), end: start + found[0].length }
+        : undefined;
+};
+
+/**
+ * Split typed text into names, such as the titles or tags of sheets.
+ *
+ * Only commas separate, as a name may have spaces in it: cut at spaces, `Sales overview` would be
+ * two titles, and the sheet to blur would get a readable thumbnail (issue #1354). A name that has a
+ * comma in it goes in double quotes. Any other quote mark is part of the name.
+ *
+ * @param {string} text - The text that was typed.
+ *
+ * @returns {string[]} The names.
+ */
+export const splitNames = (text) => {
+    const typed = String(text ?? '');
+    const names = [];
+    let at = 0;
+
+    while (at < typed.length) {
+        const start = at + typed.slice(at).search(/\S|$/);
+        const quoted = typed[start] === '"' ? quotedNameAt(typed, start) : undefined;
+        const comma = typed.indexOf(',', start);
+        const end = quoted?.end ?? (comma === -1 ? typed.length : comma);
+
+        names.push(quoted?.name ?? typed.slice(start, end).trim());
+        at = end + 1;
+    }
+
+    return names.filter((name) => name.trim().length > 0);
+};
+
+/**
+ * Write names as the text that {@link splitNames} reads as the same names.
+ *
+ * @param {string[]} names - The names.
+ *
+ * @returns {string} The text, with quotes around the names that need them.
+ */
+export const joinNames = (names) =>
+    names
+        .map(String)
+        .map((name) =>
+            name.includes(',') || name.startsWith('"') || name !== name.trim()
+                ? `"${name.replaceAll('"', '""')}"`
+                : name
+        )
+        .join(', ');

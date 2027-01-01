@@ -3,6 +3,8 @@ import { defaultRuntime } from './prompt-runtime.js';
 import { buildTheme } from './theme.js';
 import { getSymbols } from './symbols.js';
 import { splitEntries } from './validators.js';
+import { collectAppIds } from '../commands/helpers.js';
+import { isSupplied } from '../util/option-values.js';
 import { withQuietLogging } from './quiet.js';
 
 /**
@@ -225,6 +227,45 @@ const describeFailedCheck = (spec, failure, ctx) => {
 // would be two tags.
 const entriesIn = (spec, text) => (spec.split ?? splitEntries)(text);
 
+/**
+ * What a `list` question opens on: the supplied values, and the text that stands for them.
+ *
+ * An id never has a space in it, so a variable such as `BSI_..._APP_ID="a b"` is two ids here.
+ *
+ * @param {import('./option-introspect.js').QuestionSpec} spec - The question.
+ *
+ * @returns {{values: string[], text: string}} The values, blank ones left out, and the text.
+ */
+const openingOf = (spec) => {
+    const opensOn = spec.default ?? [];
+    const supplied = (Array.isArray(opensOn) ? opensOn : entriesIn(spec, opensOn)).filter((value) =>
+        isSupplied(value)
+    );
+    const values =
+        spec.option?.parseArg === collectAppIds
+            ? supplied.flatMap((value) => splitEntries(String(value)))
+            : supplied;
+
+    return { values, text: spec.join ? spec.join(values) : values.join(', ') };
+};
+
+/**
+ * The entries a `list` question was answered with.
+ *
+ * The supplied values themselves when the text is the one the question opened on. Split again, they
+ * would not all come back: a title with a comma in it would be two (issue #1354).
+ *
+ * @param {import('./option-introspect.js').QuestionSpec} spec - The question.
+ * @param {string} text - The answer, as the prompt gives it.
+ *
+ * @returns {string[]} The entries.
+ */
+const answeredEntries = (spec, text) => {
+    const opening = openingOf(spec);
+
+    return text === opening.text ? opening.values : entriesIn(spec, text);
+};
+
 // The text shown for a choice, which may be a bare value or a {name, value}.
 const labelOf = (choice) =>
     typeof choice === 'object' && choice !== null ? choice.name : String(choice);
@@ -373,13 +414,14 @@ export const textConfig = (spec) => {
     // strongest form of the claim: not "no default came out" but "the value was
     // never touched".
     if (spec.type !== 'password' && hasDefault(spec)) {
-        config.default =
-            spec.type === 'list' ? splitEntries(spec.default).join(', ') : spec.default;
+        config.default = spec.type === 'list' ? openingOf(spec).text : spec.default;
     }
 
     if (spec.validate) {
         const validate =
-            spec.type === 'list' ? (value) => spec.validate(entriesIn(spec, value)) : spec.validate;
+            spec.type === 'list'
+                ? (value) => spec.validate(answeredEntries(spec, value))
+                : spec.validate;
 
         // An optional option has to be leaveable. `--port` on qseow is the case
         // that showed this up: it takes no default, so the CLI is happy without
@@ -537,7 +579,7 @@ export const askQuestions = async (specs, ctx = {}, { runtime = defaultRuntime }
             // Answers are written back as we go, so a later question's `when` or
             // `choices` sees everything said so far.
             answers[spec.key] =
-                asked.type === 'list' ? entriesIn(asked, raw) : normalized(spec, raw);
+                asked.type === 'list' ? answeredEntries(asked, raw) : normalized(spec, raw);
 
             if (!spec.probe) {
                 break;

@@ -13,7 +13,7 @@
  * a spec's `choices` or `probe`, which the driver invokes.
  */
 
-import { splitEntries } from './validators.js';
+import { splitEntries, splitNames, joinNames } from './validators.js';
 import { isSupplied, toOptionValueList } from '../util/option-values.js';
 
 /**
@@ -175,6 +175,40 @@ export const askedAsGpuQuestion = (spec) =>
               hint: 'A yes lets the browser use the GPU, or draw WebGL in software where there is none, so those charts appear in thumbnails instead of an error message. Leave it at no otherwise: GPU drivers on servers can make the browser unstable.',
           }
         : spec;
+
+/** The sheet filters that take names, and what the question calls one of them. */
+const SHEET_NAME_KEYS = new Map([
+    ['excludeSheetTag', 'tag'],
+    ['excludeSheetTitle', 'title'],
+    ['blurSheetTag', 'tag'],
+    ['blurSheetTitle', 'title'],
+]);
+
+/**
+ * Read the answer to a question about sheet titles or tags as names, and say how to write several.
+ *
+ * Both wizards use it, so the two platforms read the same answer alike (issue #1354).
+ *
+ * @param {object} spec - Any question.
+ *
+ * @returns {object} The question, with its own way of splitting when it asks for names.
+ */
+export const askedAsSheetNames = (spec) => {
+    const name = SHEET_NAME_KEYS.get(spec.key);
+
+    if (!name) {
+        return spec;
+    }
+
+    const howTo = `Separate several ${name}s with commas. A ${name} may have spaces in it. Put double quotes around one that has a comma in it.`;
+
+    return {
+        ...spec,
+        split: splitNames,
+        join: joinNames,
+        hint: spec.hint ? `${spec.hint} ${howTo}` : howTo,
+    };
+};
 
 /**
  * Refuse to go on when the run would have no apps to process.
