@@ -22,7 +22,7 @@ default_stages: [pre-commit]
 
 repos:
     - repo: https://github.com/gitguardian/ggshield
-      rev: v1.53.0
+      rev: faa02e4bc7218c28e0ccfdb8bf33309ed72dbb99 # frozen: v1.53.0
       hooks:
           - id: ggshield
             language_version: python3
@@ -97,7 +97,7 @@ repos:
             verbose: true
 
     - repo: https://github.com/pre-commit/pre-commit-hooks
-      rev: v6.0.0 # Use the ref you want to point at
+      rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c # frozen: v6.0.0
       hooks:
           - id: check-case-conflict
           - id: check-json
