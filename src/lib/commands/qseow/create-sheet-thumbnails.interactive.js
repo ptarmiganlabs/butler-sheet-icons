@@ -469,7 +469,7 @@ export default {
                 gate({
                     key: ADVANCED,
                     message:
-                        'Configure advanced options (ports, certificates, schema version, browser)?',
+                        'Configure advanced options (ports, TLS, virtual proxy, schema version, browser)?',
                 }),
                 ...rest,
             ].map(markPerRun),

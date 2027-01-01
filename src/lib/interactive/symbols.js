@@ -45,13 +45,12 @@ export const UNICODE_SYMBOLS = Object.freeze({
     stripFailed: '▒',
     // Contact-sheet furniture. `warning` is ASCII in both sets on purpose:
     // U+26A0 is emoji-presentation-prone, exactly the class this file bans.
-    // `dot` and `times` exist because U+00B7 and U+00D7 read as ASCII but are
-    // not - they leaked into an ASCII rendering once already (issue #1074).
+    // `dot` exists because U+00B7 reads as ASCII but is not - it leaked into an
+    // ASCII rendering once already (issue #1074).
     bulletOn: '●',
     bulletOff: '○',
     warning: '!',
     dot: '·',
-    times: '×',
     spinnerFrames: Object.freeze(['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']),
 });
 
@@ -77,7 +76,6 @@ export const ASCII_SYMBOLS = Object.freeze({
     bulletOff: 'o',
     warning: '!',
     dot: '-',
-    times: 'x',
     spinnerFrames: Object.freeze(['-', '\\', '|', '/']),
 });
 
