@@ -353,7 +353,23 @@ describe('the wordmark frame', () => {
         expect(frame).toContain('BUTLER SHEET ICONS');
         expect(frame).toContain('9.9.9-test');
         expect(frame).toContain('QSEoW sheet thumbnails');
-        expect(frame).toContain('410 × 270');
+    });
+
+    // Issue #1147. It said 410 x 270, with nothing to explain it, and no picture has that size. The
+    // plan says the real one.
+    test.each([
+        ['Unicode', uniCtx()],
+        ['ASCII', asciiCtx()],
+    ])('has a plain border, with no picture size in it: %s', (_name, ctx) => {
+        const lines = renderBoardHeader(
+            { version: 'test', jobLabel: 'QSEoW sheet thumbnails' },
+            ctx
+        )
+            .split('\n')
+            .filter((line) => line.trim() !== '');
+
+        expect(lines.join('\n')).not.toMatch(/\d/);
+        expect(lines[0].trim().slice(1, -1)).toBe(ctx.border.topBody.repeat(50));
     });
 
     test('a prerelease-length version is clipped instead of breaking the frame edge', () => {

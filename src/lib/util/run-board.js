@@ -42,9 +42,8 @@ import {
  */
 
 /**
- * Inner width of the wordmark frame, borders excluded. The frame is 410 x 270
- * in spirit - the real thumbnail size the code produces - but 52 terminal
- * columns wide in practice, inside the 72-column gate rung B is selected by.
+ * Inner width of the wordmark frame, borders excluded. With them it is 52
+ * terminal columns wide, inside the 72-column gate rung B is selected by.
  */
 const FRAME_INNER = 50;
 
@@ -224,9 +223,13 @@ export const boardContext = (overrides = {}) => ({
 });
 
 /**
- * The wordmark frame: a 410 x 270 thumbnail frame, because the frame is the
- * thing the tool makes. Replaces the plain run header on the terminal; the
- * plain header still goes to the log underneath.
+ * The wordmark frame: drawn like a thumbnail, because that is the thing the
+ * tool makes. Replaces the plain run header on the terminal; the plain header
+ * still goes to the log underneath.
+ *
+ * No picture size in its border: it said 410 x 270, which nothing explained and
+ * which stopped being true when the pictures became 3:2 (issue #1147). The plan
+ * underneath says the size, from the values the capture uses.
  *
  * @param {object} header - Header facts.
  * @param {string} header.version - The Butler Sheet Icons version.
@@ -236,12 +239,9 @@ export const boardContext = (overrides = {}) => ({
  * @returns {string} The frame, newline-terminated.
  */
 export const renderBoardHeader = ({ version, jobLabel }, ctx) => {
-    const { palette, symbols, border } = ctx;
+    const { palette, border } = ctx;
 
-    const title = ` 410 ${symbols.times} 270 `;
-    const top = `${border.topLeft}${border.topBody}${title}${border.topBody.repeat(
-        Math.max(1, FRAME_INNER - 1 - width(title))
-    )}${border.topRight}`;
+    const top = `${border.topLeft}${border.topBody.repeat(FRAME_INNER)}${border.topRight}`;
     const bottom = `${border.bottomLeft}${border.bottomBody.repeat(FRAME_INNER)}${border.bottomRight}`;
     const empty = ' '.repeat(FRAME_INNER);
 
