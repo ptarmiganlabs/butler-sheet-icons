@@ -173,10 +173,16 @@ export const runInteractive = async ({
     // and behind the gate the contribution declared, or last and ungated when it declared nothing.
     // After refine() rather than before, so a refine() that returns an explicit list cannot drop
     // them on the floor.
+    //
+    // A refused value opens its gate like a usable one. It is announced as asked about, and it may
+    // be a sheet to blur.
+    const refused = Object.fromEntries(
+        Object.entries(rejectedOptions).map(([key, { value }]) => [key, value])
+    );
     const refined = placeContributed(
-        wizard.refine ? wizard.refine(specs, { answers: presetOptions }) : specs,
+        wizard.refine ? wizard.refine(specs, { answers: presetOptions, refused }) : specs,
         specs,
-        presetOptions
+        { ...presetOptions, ...refused }
     );
 
     // Anything already given on the command line or through a BSI_* environment
@@ -244,10 +250,10 @@ export const runInteractive = async ({
             spec.key in presetOptions ? openingOn(spec, presetOptions[spec.key]) : spec
         )
         // A refused value is opened on too, so correcting it is an edit rather than
-        // a retype - but only where the prompt takes text. A select offered a value
-        // that is not one of its choices would not know what to do with it.
+        // a retype - but not in a select, which would not know what to do with a value
+        // that is not one of its choices. A checkbox ticks the rows it recognises in it.
         .map((spec) =>
-            spec.key in rejectedOptions && (spec.type === 'input' || spec.type === 'list')
+            spec.key in rejectedOptions && ['input', 'list', 'checkbox'].includes(spec.type)
                 ? openingOn(spec, rejectedOptions[spec.key].value)
                 : spec
         )

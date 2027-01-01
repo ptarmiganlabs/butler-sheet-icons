@@ -318,6 +318,20 @@ describe.each(ROUTES)('$platform, started with $route', (start) => {
         expect(options.blurSheetNumber).toEqual(['1', '2']);
     });
 
+    test('refused values are asked about after a "no" to filters as well', async () => {
+        const { options, asked } = await wizard({
+            ...start,
+            env: { BLUR_SHEET_NUMBER: '1,2', EXCLUDE_SHEET_STATUS: 'published,public' },
+            typed: { _filtering: false },
+        });
+
+        expect(Object.keys(asked)).toEqual(
+            expect.arrayContaining(['blurSheetNumber', 'excludeSheetStatus'])
+        );
+        expect(options.blurSheetNumber).toEqual(['1', '2']);
+        expect(options.excludeSheetStatus).toEqual(['published', 'public']);
+    });
+
     test.each(['typed', 'all'])(
         'app ids with a space between them in the variable are two apps (%s)',
         async (_appSource) => {
