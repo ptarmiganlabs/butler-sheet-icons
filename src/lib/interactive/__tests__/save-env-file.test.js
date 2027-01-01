@@ -452,6 +452,86 @@ describe('an answer that was emptied', () => {
     });
 });
 
+describe('credentials that are in the file already (issue #1359)', () => {
+    const PLATFORMS = [
+        ['qseow', 'BSI_QSEOW_CST_LOGON_PWD', 'logonpwd', { host: 'sense.acme.com' }],
+        ['qscloud', 'BSI_QSCLOUD_CST_APIKEY', 'apikey', { tenanturl: 'acme.eu.qlikcloud.com' }],
+    ];
+    const read = async (name) => dotenv.parse(await readFile(join(dir, name)));
+
+    describe.each(PLATFORMS)('%s', (platform, NAME, key, others) => {
+        const path = `${platform} create-sheet-thumbnails`;
+        const save = async (confirmations) => {
+            const runtime = runtimeAnswering(confirmations);
+            const result = await saveEnvFile({
+                commandPath: path,
+                specs: specsFromCommand(leafCommandAt(path), { env: {} }),
+                answers: { ...others, [key]: 'typed in the wizard' },
+                runtime,
+                theme,
+                cwd: dir,
+            });
+
+            return { ...result, written: runtime.output() };
+        };
+
+        test('two saves without credentials leave them in both files', async () => {
+            await writeFile(join(dir, ENV_FILE), `${NAME}='real one'\n`);
+
+            const first = await save([true, false]);
+            const second = await save([true, false]);
+
+            expect((await read(ENV_FILE))[NAME]).toBe('real one');
+            expect((await read(BACKUP_FILE))[NAME]).toBe('real one');
+            expect(first.kept).toEqual([NAME]);
+            expect(second.kept).toEqual([NAME]);
+            expect(first.written).toContain('. 1 setting(s) belonging to this command');
+        });
+
+        test.each([
+            ['over several lines', `${NAME}="one\ntwo"\nX=1\n`, 'one\ntwo'],
+            ['in backticks', `${NAME}=\`o'n"e\`\n`, `o'n"e`],
+            ['given twice', `${NAME}=old\nX=1\nexport ${NAME}='used'\n`, 'used'],
+            ['in a form the merge does not follow', `${NAME}: real\n`, 'real'],
+        ])('one written %s is left as it is', async (_how, before, value) => {
+            await writeFile(join(dir, ENV_FILE), before);
+            const { kept } = await save([true, false]);
+            const file = await readFile(join(dir, ENV_FILE), 'utf8');
+
+            expect(kept).toEqual([NAME]);
+            expect(file.startsWith(before)).toBe(true);
+            expect(file).not.toContain(SECRET_PLACEHOLDER);
+            expect((await read(ENV_FILE))[NAME]).toBe(value);
+        });
+
+        test.each([
+            ['no such variable', 'X=1\n'],
+            ['an empty one', `${NAME}=\n`],
+            ['a value and then an empty one, which is what counts', `${NAME}=old\n${NAME}=\n`],
+            ['the placeholder', `${NAME}='${SECRET_PLACEHOLDER}'\n`],
+        ])('a file with %s gets the placeholder', async (_what, before) => {
+            await writeFile(join(dir, ENV_FILE), before);
+            const { kept } = await save([true, false]);
+
+            expect(kept).toEqual([]);
+            expect((await read(ENV_FILE))[NAME]).toBe(SECRET_PLACEHOLDER);
+        });
+
+        test('a yes replaces it', async () => {
+            await writeFile(join(dir, ENV_FILE), `${NAME}='real one'\n`);
+            const { kept } = await save([true, true]);
+
+            expect(kept).toEqual([]);
+            expect((await read(ENV_FILE))[NAME]).toBe('typed in the wizard');
+        });
+
+        test('a new file gets the placeholder', async () => {
+            expect((await save([false])).kept).toEqual([]);
+            expect((await read(ENV_FILE))[NAME]).toBe(SECRET_PLACEHOLDER);
+        });
+    });
+});
+
 describe('quoteEnvValue', () => {
     test('leaves a plain value readable rather than over-quoting', () => {
         expect(quoteEnvValue('chrome')).toBe("'chrome'");

@@ -22,6 +22,12 @@ It happened in these cases:
 
 If you have used interactive mode for this, look at the thumbnails of the sheets that should be blurred, and at the sheet options in your `.env` file.
 
+### Passwords and API keys
+
+This is about everyone who has **saved without the credentials**, which is the default, to a `.env` file that had a password or an API key in it already. Up to version 6.3.0, that password or key was replaced with the text `<set this yourself>`. The next run that used the file could not sign in.
+
+If your `.env` file has that text, put the password or key back. The file `.env.bak` has the contents from before the most recent save, so the old value may still be there.
+
 ## Typing titles and tags
 
 Separate several titles or tags with commas. They may have spaces in them:
@@ -107,6 +113,16 @@ Some single values can't be saved either, because of the characters in them, for
 If you empty an answer about apps, tags, collections or sheets and then save, the setting is now removed from the `.env` file. Before, the old value stayed there and was used in the next run. The text before the question "Update .env?" names the settings that will be removed.
 
 A setting that you were not asked about stays in the file as it was.
+
+### Passwords and API keys in the file
+
+If you answer no to "Also write the credentials to the file?", a password or API key that is in the file already now stays as it is, also if you typed another one in interactive mode. You are told so after saving:
+
+```text
+Credentials that were in the file already have not been changed: BSI_QSEOW_CST_LOGON_PWD.
+```
+
+If the file has none, `<set this yourself>` is written in its place, as before. If you answer yes, the value in the file is replaced.
 
 On Linux and macOS, saving now also keeps the permissions of the `.env` file. If you choose to write the credentials, only your user account can read the file, as before.
 

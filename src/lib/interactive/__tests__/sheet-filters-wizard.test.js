@@ -567,6 +567,27 @@ describe.each(ROUTES)('saving to .env: $platform, started with $route', (start) 
         expect(options.blurSheetNumber).toEqual(['3', '4']);
     });
 
+    test('a credential in the file stays after a no to credentials, and the wizard says so', async () => {
+        const name = start.platform === 'qseow' ? 'LOGON_PWD' : 'APIKEY';
+        await writeFile('.env', `${prefix}${name}='real one'\n`);
+        const { written } = await wizard({
+            ...start,
+            typed: {
+                ...savingThenRunning(),
+                _filtering: false,
+                _saveSecrets: false,
+                ...(start.platform === 'qseow'
+                    ? { skipLogin: false, logonuserdir: 'ACME', logonuserid: 'joe', logonpwd: 'x' }
+                    : {}),
+            },
+        });
+
+        expect(dotenv.parse(await readFile('.env'))[`${prefix}${name}`]).toBe('real one');
+        expect(written).toContain(
+            `Credentials that were in the file already have not been changed: ${prefix}${name}.`
+        );
+    });
+
     test('a filter emptied in the wizard goes from the file, one not asked about stays', async () => {
         await writeFile(
             '.env',

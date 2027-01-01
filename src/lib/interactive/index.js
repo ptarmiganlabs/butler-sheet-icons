@@ -432,6 +432,12 @@ export const runInteractive = async ({
                     : `\n  ${symbols.failed} Not saved. ${ENV_FILE} was left as it was.\n`
             );
 
+            if (saved.saved && saved.kept.length > 0) {
+                runtime.write(
+                    `  ${theme.style.help(`Credentials that were in the file already have not been changed: ${saved.kept.join(', ')}.`)}\n`
+                );
+            }
+
             if (saved.saved && saved.superseded?.length > 0) {
                 // The old block is still in the file and no longer has any
                 // effect. Left alone rather than rewritten, because rewriting a

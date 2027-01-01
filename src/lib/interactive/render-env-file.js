@@ -131,6 +131,8 @@ const readsBack = (option, values) => {
  * @property {string} [line] - The line to write: the assignment, or a comment when there is none.
  *     Absent for an answer that was emptied: the variable then goes from the file.
  * @property {string} [unsaved] - Why the value could not be written.
+ * @property {boolean} [placeholder] - Set when the line only says that a credential is to be filled
+ *     in. It must not replace a credential that a file has already.
  */
 
 /**
@@ -221,7 +223,11 @@ export const envAssignments = (
                 continue;
             }
 
-            out.push(entryFor(spec, includeSecrets ? answer : SECRET_PLACEHOLDER));
+            out.push(
+                includeSecrets
+                    ? entryFor(spec, answer)
+                    : { ...entryFor(spec, SECRET_PLACEHOLDER), placeholder: true }
+            );
             continue;
         }
 

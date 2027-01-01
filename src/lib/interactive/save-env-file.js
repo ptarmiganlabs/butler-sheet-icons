@@ -74,12 +74,16 @@ const describeUnsaved = (unsaved, theme) => {
  *
  * @param {string} path - The file.
  * @param {import('./render-env-file.js').EnvEntry[]} entries - What is going to be saved.
- * @param {string[]} removed - The settings whose value goes from the file.
+ * @param {object} changes - What the merge says about it.
+ * @param {string[]} changes.removed - The settings whose value goes from the file.
+ * @param {string[]} changes.kept - The credentials that are in the file and stay as they are.
  *
  * @returns {string} The text to write.
  */
-const describeUpdate = (path, entries, removed) => {
-    const written = entries.filter((entry) => entry.line && !entry.unsaved).length;
+const describeUpdate = (path, entries, { removed, kept }) => {
+    const written = entries.filter(
+        (entry) => entry.line && !entry.unsaved && !kept.includes(entry.name)
+    ).length;
     const goes =
         removed.length > 0
             ? ` ${removed.length} setting(s) will be removed from it: ${removed.join(', ')}.`
@@ -117,8 +121,9 @@ const describeUpdate = (path, entries, removed) => {
  * @param {object} args.theme - Prompt theme.
  * @param {string} [args.cwd] - Directory to write into. Injectable for tests.
  *
- * @returns {Promise<{saved: boolean, path: string, includedSecrets?: boolean, backupPath?: string}>}
- *     What happened, including where the previous contents went if there were any.
+ * @returns {Promise<{saved: boolean, path: string, includedSecrets?: boolean, backupPath?: string,
+ *     kept?: string[]}>} What happened, including where the previous contents went if there were any,
+ *     and which credentials in the file were left as they were.
  */
 export const saveEnvFile = async ({
     commandPath,
@@ -140,9 +145,9 @@ export const saveEnvFile = async ({
         // longer "may I destroy this file" but the far smaller "may I change
         // these settings in it".
         const entries = envAssignments(specs, answers, { asked });
-        const { removed } = mergeEnvContents(await readFile(path, 'utf8'), entries);
+        const changes = mergeEnvContents(await readFile(path, 'utf8'), entries);
 
-        runtime.write(`\n${theme.style.help(describeUpdate(path, entries, removed))}\n`);
+        runtime.write(`\n${theme.style.help(describeUpdate(path, entries, changes))}\n`);
 
         const proceed = await runtime.ask(
             { key: '_overwriteEnv', type: 'confirm' },
@@ -195,7 +200,7 @@ export const saveEnvFile = async ({
     const mode = (current.mode ?? 0o644) & (includeSecrets ? 0o600 : 0o777);
 
     let contents;
-    let changed = { updated: [], added: [] };
+    let changed = { updated: [], added: [], kept: [] };
 
     if (current.exists) {
         changed = mergeEnvContents(await readFile(path, 'utf8'), entries);
@@ -225,5 +230,6 @@ export const saveEnvFile = async ({
         updated: changed.updated,
         added: changed.added,
         superseded: changed.superseded ?? [],
+        kept: changed.kept,
     };
 };

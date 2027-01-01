@@ -183,6 +183,40 @@ describe('the invariants hold for randomly generated files', () => {
 });
 
 /**
+ * A credential that is in the file already is not ours to replace with a placeholder, in any file.
+ */
+describe('a placeholder only goes where there is no value', () => {
+    const TENANT = 'BSI_QSCLOUD_CST_TENANTURL';
+    const entries = [{ ...OWNED[0], line: `${TENANT}='<fill in>'`, placeholder: true }, OWNED[1]];
+    const files = [
+        ...fixtures.map((name) => [name, readFileSync(join(FIXTURES, name), 'utf8')]),
+        ...Array.from({ length: 500 }, (_, index) => [
+            `seed ${index + 1}`,
+            randomEnvFile(seeded(index + 1)),
+        ]),
+    ];
+
+    test('both kinds of file are here', () => {
+        const filled = files.filter(([, text]) => dotenv.parse(Buffer.from(text))[TENANT]);
+
+        expect(filled.length).toBeGreaterThan(100);
+        expect(files.length - filled.length).toBeGreaterThan(100);
+    });
+
+    test.each(files)('%s', (_name, before) => {
+        const was = dotenv.parse(Buffer.from(before));
+        const { contents, kept } = mergeEnvContents(before, entries);
+
+        expect(dotenv.parse(Buffer.from(contents))).toEqual({
+            ...was,
+            ...EXPECTED,
+            [TENANT]: was[TENANT] || '<fill in>',
+        });
+        expect(kept).toEqual(was[TENANT] ? [TENANT] : []);
+    });
+});
+
+/**
  * The same two invariants for settings that get no value: nothing else changes, and nothing is left
  * of theirs. There is a third way out here, as an old value left in force would be used without a
  * word: the merge refuses, and nothing is saved.

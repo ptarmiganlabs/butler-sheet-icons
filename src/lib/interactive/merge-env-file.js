@@ -386,6 +386,32 @@ const assertTakenOut = (before, after, byName) => {
     }
 };
 
+/**
+ * The credentials in a file that a placeholder would replace.
+ *
+ * "No" to writing the credentials must not cost the operator the ones that the file has already
+ * (issue #1359). Asked of `dotenv`, so that it is about the value that the next run uses, however
+ * it is written.
+ *
+ * @param {string} current - The file as it is.
+ * @param {import('./render-env-file.js').EnvEntry[]} entries - What is going to be applied.
+ *
+ * @returns {Set<string>} The variables to leave alone.
+ */
+const credentialsToKeep = (current, entries) => {
+    const has = dotenv.parse(Buffer.from(current));
+
+    return new Set(
+        entries
+            .filter(
+                ({ name, line, placeholder }) =>
+                    // The placeholder of an earlier save is not a credential.
+                    placeholder && has[name] && has[name] !== dotenv.parse(Buffer.from(line))[name]
+            )
+            .map(({ name }) => name)
+    );
+};
+
 /** Header written above settings appended to a file that did not have them. */
 export const ADDED_HEADER = '# Added by the Butler Sheet Icons wizard';
 
@@ -393,18 +419,20 @@ export const ADDED_HEADER = '# Added by the Butler Sheet Icons wizard';
  * Merge a set of `NAME=value` assignments into an existing file's contents.
  *
  * An entry may also have a comment instead of a value, or no line at all. Then the setting has no
- * value in the file afterwards.
+ * value in the file afterwards. And one with a placeholder is left out when the file has a real value.
  *
  * @param {string} current - The existing file contents.
- * @param {import('./render-env-file.js').EnvEntry[]} entries - What to apply, already quoted.
+ * @param {import('./render-env-file.js').EnvEntry[]} allEntries - What to apply, already quoted.
  *
  * @returns {{contents: string, updated: string[], added: string[], superseded: string[],
- *     removed: string[]}} The new contents and what changed. `removed` has the settings that had a
- *     value and have none now.
+ *     removed: string[], kept: string[]}} The new contents and what changed. `removed` has the
+ *     settings that had a value and have none now, `kept` the credentials that were left alone.
  *
  * @throws {Error} When a setting that gets no value can't be taken out safely.
  */
-export const mergeEnvContents = (current, entries) => {
+export const mergeEnvContents = (current, allEntries) => {
+    const kept = credentialsToKeep(current, allEntries);
+    const entries = allEntries.filter((entry) => !kept.has(entry.name));
     const entriesByName = new Map(entries.map((entry) => [entry.name, entry]));
     const { lines, placed, removed } = takeOut(toLines(current), entriesByName);
     const assignments = entries.filter((entry) => entry.line && !placed.has(entry.name));
@@ -523,6 +551,7 @@ export const mergeEnvContents = (current, entries) => {
         updated,
         added,
         removed: [...removed],
+        kept: [...kept],
         // Left in place because their existing value spans several lines. The
         // new value is in the file and takes effect; the old block is stale and
         // worth telling the operator about.
